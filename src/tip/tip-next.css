@@ -1,0 +1,850 @@
+/* The tip page's layout. Reuses tip.css for the brand pieces (wordmark,
+   amount field, pills, dots, "Zaplaceno") and replaces the skeleton: one column
+   as wide as the card, header included. The base rules are a flat look where
+   every control is a fill; .tn--neo (the page's only variant) adds the ink
+   outlines and offset shadows on top. */
+
+.tn {
+  --tn-w: 440px;
+  --tn-card: var(--surface);
+  --tn-soft: color-mix(in srgb, var(--text-h) 7%, var(--tn-card));
+  --tn-soft-hover: color-mix(in srgb, var(--text-h) 12%, var(--tn-card));
+  --tn-dim: color-mix(in srgb, var(--text) 75%, transparent);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: 0 max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+}
+
+/* Dark: the plain surface barely separates from the page; lift the card a step. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tn {
+    --tn-card: color-mix(in srgb, var(--text-h) 6%, var(--surface));
+  }
+}
+:root[data-theme="dark"] .tn {
+  --tn-card: color-mix(in srgb, var(--text-h) 6%, var(--surface));
+}
+
+.tn-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: var(--tn-w);
+  margin: 0 auto;
+  padding: max(22px, env(safe-area-inset-top)) 0 18px;
+}
+
+.tn-toplink,
+.tn-textlink {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 5px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tn-textlink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .tn-toplink:hover,
+  .tn-textlink:hover:not(:disabled) {
+    color: var(--accent);
+  }
+}
+
+.tn-main {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 3vh;
+}
+
+.tn-card {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: var(--tn-w);
+  padding: 34px 32px 20px;
+  border-radius: 28px;
+  background: var(--tn-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 12px 40px -12px rgb(0 0 0 / 0.12);
+  text-align: center;
+  animation: tip-in 0.6s var(--tip-out) both;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tn-card {
+    box-shadow: none;
+  }
+}
+:root[data-theme="dark"] .tn-card {
+  box-shadow: none;
+}
+
+.tn-back {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--tn-soft);
+  color: var(--text-h);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  animation: tip-land 0.4s var(--tip-spring) both;
+}
+
+.tn-back svg {
+  width: 20px;
+  height: 20px;
+  transform: scaleX(-1);
+}
+
+/* ---------- recipient ---------- */
+
+.tn-who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.tn-avatar {
+  display: block;
+  width: 64px;
+  height: 64px;
+  line-height: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  animation: tip-land 0.4s var(--tip-spring) both;
+}
+
+.tn-avatar.is-heart {
+  border-radius: 0;
+  overflow: visible;
+  transform: rotate(-6deg);
+}
+
+.tn-avatar.is-heart svg {
+  width: 100%;
+  height: 100%;
+  fill: var(--accent);
+}
+
+.tn-name {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.tn-domain {
+  color: var(--text);
+  font-weight: 700;
+  opacity: 0.6;
+}
+
+.tn-note {
+  margin: 22px 0 14px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* ---------- pick ---------- */
+
+.tn-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: 24px;
+  animation: tip-in 0.45s var(--tip-out) both;
+}
+
+.tn-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  cursor: text;
+}
+
+/* Always underlined, softly: it reads as a field you can type into. */
+/* The line box is far taller than the digits, so the line is drawn at the baseline, not at the box edge. */
+.tn-amount-field {
+  position: relative;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.tn-amount-field::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.1em;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+  transition: background-color 0.2s ease;
+}
+
+.tn-amount-field:focus-within::after {
+  background: var(--accent);
+}
+
+.tn-amount-field,
+.tn-amount-field .tip-amount-input,
+.tn-amount-field .tip-amount-ghost {
+  font-size: calc(clamp(56px, 16vw, 76px) * var(--amt-fit, 1));
+}
+
+.tn-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  font-size: clamp(20px, 5.4vw, 24px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tn-unit svg {
+  width: 20px;
+  height: 20px;
+  transition: transform 0.2s var(--tip-out);
+}
+
+.tn-unit svg.is-open {
+  transform: rotate(180deg);
+}
+
+@media (hover: hover) {
+  .tn-unit:hover:not(.is-fixed) {
+    background: var(--tn-soft);
+  }
+}
+
+.tn-unit.is-fixed {
+  cursor: default;
+}
+
+.tn-sub {
+  margin: 8px 0 0;
+  min-height: 1.4em;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tn-dim);
+}
+
+.tn-sub.is-warn {
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.tn-presets {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.tn-msg {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.tn-msg input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 16px;
+  outline: 0;
+  background: var(--tn-soft);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tn-msg input::placeholder {
+  color: var(--tn-dim);
+}
+
+/* Room for the counter, so the text never runs under it. */
+.tn-msg.has-count input {
+  padding-right: 48px;
+}
+
+.tn-msg input:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.tn-msg-count {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tn-dim);
+}
+
+.tn-cta {
+  width: 100%;
+  margin-top: 18px;
+  font-size: 18px;
+  box-sizing: border-box;
+}
+
+.tn-cta.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.tn-cta + .tn-textlink {
+  margin-top: 10px;
+}
+
+/* ---------- invoice ---------- */
+
+.tn-shown {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tn-shown-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--text-h);
+}
+
+.tn-shown-unit {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+}
+
+.tn-sats {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tn-dim);
+}
+
+.tn-qr {
+  margin-top: 18px;
+  padding: 12px;
+  line-height: 0;
+  border-radius: 16px;
+  background: white;
+  animation: tip-land 0.5s var(--tip-spring) both;
+}
+
+.tn-qr svg {
+  width: min(240px, 64vw);
+  height: auto;
+}
+
+.tn-qr.is-small svg {
+  width: min(168px, 46vw);
+}
+
+.tn-scan {
+  margin: 14px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+.tn-wait {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-h);
+}
+
+.tn-or {
+  margin: 22px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tn-dim);
+}
+
+.tn-or + .tn-qr {
+  margin-top: 10px;
+}
+
+.tn-qr + .tn-textlink {
+  margin-top: 8px;
+}
+
+.tn-links {
+  display: flex;
+  gap: 22px;
+  margin-top: 10px;
+}
+
+.tn-done {
+  gap: 12px;
+  padding: 6px 0 4px;
+}
+
+.tn-done .tip-paid {
+  font-size: clamp(48px, 14vw, 64px);
+}
+
+.tn-quote {
+  margin: 0;
+  max-width: 32ch;
+  font-size: 16px;
+  font-weight: 600;
+  font-style: italic;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.tn-expired {
+  margin: 8px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-h);
+}
+
+/* ---------- footnote ---------- */
+
+.tn-foot {
+  margin: 22px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  text-wrap: pretty;
+  color: var(--tn-dim);
+}
+
+.tn-foot-why {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ---------- controls: fills instead of outlines ---------- */
+
+.tn .tip-chip,
+.tn .tip-pill,
+.tn .tip-pill-icon {
+  border: 0;
+  box-shadow: none;
+}
+
+.tn .tip-chip {
+  background: var(--tn-soft);
+  transition:
+    transform 0.14s var(--tip-spring),
+    background-color 0.14s ease;
+}
+
+.tn .tip-chip.is-on,
+.tn .tip-pill--primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.tn .tip-pill--primary {
+  text-decoration: none;
+}
+
+.tn .tip-pill--primary .tip-pill-icon {
+  background: color-mix(in srgb, var(--accent-ink) 14%, var(--accent));
+  color: var(--accent-ink);
+}
+
+@media (hover: hover) {
+  .tn .tip-chip:hover:not(:disabled):not(.is-on),
+  .tn .tn-back:hover {
+    background: var(--tn-soft-hover);
+  }
+  .tn .tip-chip:hover:not(:disabled),
+  .tn .tip-pill:hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+  .tn .tip-pill--primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+}
+
+.tn .tip-chip:active:not(:disabled),
+.tn .tip-pill:active:not(:disabled),
+.tn .tn-back:active {
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+/* ---------- phone: the screen is the card ---------- */
+
+@media (max-width: 520px) {
+  .tn {
+    --tn-card: var(--bg);
+  }
+  .tn-main {
+    padding-top: 1vh;
+  }
+  .tn-card {
+    padding: 10px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+  .tn-back {
+    top: 2px;
+    left: 0;
+  }
+}
+@media (max-width: 520px) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tn {
+    --tn-card: var(--bg);
+  }
+}
+@media (max-width: 520px) {
+  :root[data-theme="dark"] .tn {
+    --tn-card: var(--bg);
+  }
+}
+
+/* ---------- neobrutalist variant (the page always carries .tn--neo) ----------
+   The app's language: ink outline plus a hard offset shadow. In dark mode the
+   ink is cream, which read as harsh lines, so there the ink is toned down to a
+   fraction of itself instead of dropped. Same layout as the flat version. */
+
+.tn--neo {
+  --tn-ink: var(--border);
+  --tn-bw: 1.5px;
+  --tn-card: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tn.tn--neo {
+    --tn-ink: color-mix(in srgb, var(--border) 42%, var(--bg));
+    --tn-card: var(--surface);
+  }
+}
+:root[data-theme="dark"] .tn.tn--neo {
+  --tn-ink: color-mix(in srgb, var(--border) 42%, var(--bg));
+  --tn-card: var(--surface);
+}
+
+.tn.tn--neo .tn-card {
+  border: var(--tn-bw) solid var(--tn-ink);
+  box-shadow: 4px 4px 0 var(--tn-ink);
+  background: var(--surface);
+}
+
+.tn.tn--neo .tip-chip,
+.tn.tn--neo .tip-pill,
+.tn.tn--neo .tip-pill-icon {
+  border: var(--tn-bw) solid var(--tn-ink);
+  box-shadow: 2px 2px 0 var(--tn-ink);
+}
+
+.tn.tn--neo .tip-chip {
+  background: var(--surface);
+}
+
+.tn.tn--neo .tip-chip.is-on {
+  background: var(--accent);
+}
+
+.tn.tn--neo .tip-pill-icon {
+  box-shadow: 1.5px 1.5px 0 var(--tn-ink);
+}
+
+.tn.tn--neo .tip-pill--primary .tip-pill-icon {
+  background: var(--surface);
+  color: var(--text-h);
+}
+
+.tn.tn--neo .tn-msg input {
+  border: var(--tn-bw) solid var(--tn-ink);
+  background: var(--surface);
+}
+
+.tn.tn--neo .tn-msg input:focus {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+.tn.tn--neo .tn-qr {
+  border: var(--tn-bw) solid var(--tn-ink);
+}
+
+@media (hover: hover) {
+  .tn.tn--neo .tip-chip:hover:not(:disabled),
+  .tn.tn--neo .tip-pill:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--tn-ink);
+    filter: none;
+  }
+  .tn.tn--neo .tip-chip:hover:not(:disabled):not(.is-on) {
+    background: var(--surface);
+  }
+}
+
+.tn.tn--neo .tip-chip:active:not(:disabled),
+.tn.tn--neo .tip-pill:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--tn-ink);
+}
+
+/* Phone: the screen is the card, as in the app; the controls keep their outlines. */
+@media (max-width: 520px) {
+  .tn.tn--neo .tn-card {
+    border: 0;
+    box-shadow: none;
+    background: none;
+  }
+  .tn.tn--neo .tip-chip,
+  .tn.tn--neo .tn-msg input {
+    background: var(--surface);
+  }
+}
+
+
+/* Back keeps its outlined circle, without the offset shadow: next to the
+   card's own corner the shadow doubled the lines. */
+.tn.tn--neo .tn-back {
+  border: var(--tn-bw) solid var(--tn-ink);
+  box-shadow: none;
+  background: var(--surface);
+}
+
+@media (hover: hover) {
+  .tn.tn--neo .tn-back:hover {
+    background: var(--surface);
+    color: var(--accent);
+  }
+}
+
+.tn.tn--neo .tn-back:active {
+  transform: scale(0.96);
+  box-shadow: none;
+}
+
+/* Amount and unit chips: outline only, no offset shadow. */
+.tn.tn--neo .tip-chip,
+.tn.tn--neo .tip-chip:hover:not(:disabled),
+.tn.tn--neo .tip-chip:active:not(:disabled) {
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .tn.tn--neo .tip-chip:hover:not(:disabled) {
+    transform: none;
+    border-color: var(--accent);
+  }
+}
+
+.tn.tn--neo .tip-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* ---------- polish pass ---------- */
+
+/* A fixed step down from the header, not vertical centring: the invoice step is
+   taller, and centring would move the recipient between steps. */
+.tn-main {
+  align-items: flex-start;
+  padding-top: clamp(16px, 7vh, 72px);
+}
+
+/* Every other control on the card is a pill; the message field joins them. */
+.tn.tn--neo .tn-msg input,
+.tn .tn-msg input {
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 999px;
+}
+
+.tn .tn-msg.has-count input {
+  padding-right: 52px;
+}
+
+.tn-msg-count {
+  right: 18px;
+}
+
+/* Unit and chevron read as one control, centred on the unit's letters. */
+.tn-unit {
+  gap: 1px;
+  align-self: baseline;
+}
+
+.tn-unit svg {
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+}
+
+.tn-unit svg path {
+  stroke-width: 3;
+}
+
+/* Recipient to amount: one clear step, not a gap. */
+.tn-body {
+  margin-top: 18px;
+}
+
+/* The "≈ sat" line belongs to the amount above, not to the chips below. */
+.tn-sub {
+  margin-top: 6px;
+}
+
+.tn-presets {
+  margin-top: 20px;
+}
+
+/* The payer's message on the invoice step: quiet, under the amount. */
+.tn-note-line {
+  margin: 10px 0 0;
+  max-width: 32ch;
+  font-size: 15px;
+  font-weight: 600;
+  font-style: italic;
+  color: var(--tn-dim);
+  overflow-wrap: anywhere;
+}
+
+/* A primary pill without the arrow: the label keeps the middle column and the
+   pill keeps the height the icon gives it. */
+.tn-cta--plain .tip-pill-label {
+  grid-column: 2;
+  line-height: 40px;
+}
+
+/* Phone: the card sits lower, nearer the thumb. Still a fixed step, so the
+   recipient keeps its place between steps. */
+@media (max-width: 520px) {
+  .tn-main {
+    padding-top: clamp(16px, 12vh, 120px);
+  }
+}
+
+/* Paid: three levels only. The headline, one muted line with the amount, the
+   message; then air before the one action. */
+.tn-done.tn-end {
+  gap: 0;
+  padding-top: 14px;
+}
+
+.tn-end .tip-paid {
+  font-size: clamp(48px, 13vw, 60px);
+}
+
+.tn-end-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  margin: 12px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+.tn-end-alt {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--tn-dim);
+}
+
+.tn-end .tn-quote {
+  margin-top: 18px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tn-end .tn-end-again {
+  margin-top: 28px;
+}
+
+.tn-end .tn-expired {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+
+/* The /donate heart as on the live page: the shape drawn like the controls,
+   ink outline and hard offset shadow, tilted like the wordmark. Unlike the
+   profile picture, it is a drawn mark, not a photo, so it keeps the outline. */
+.tn.tn--neo .tn-avatar.is-heart {
+  width: 60px;
+  height: 56px;
+  margin-bottom: 4px;
+}
+
+.tn.tn--neo .tn-avatar.is-heart svg {
+  stroke: var(--tn-ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(2px 2px 0 var(--tn-ink));
+}
+
+/* An emptied amount shows a quiet 0, not a bare underline. */
+.tn-amount-field .tip-amount-input::placeholder {
+  color: color-mix(in srgb, var(--text) 30%, transparent);
+  opacity: 1;
+}

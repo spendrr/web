@@ -3,6 +3,7 @@ import "../fonts.css";
 import "../index.css";
 import "../design-v2.css";
 import "./tip.css";
+import "./tip-next.css";
 import { applyTheme, getThemePreference } from "../lib/ui/theme";
 import { applyColorTheme } from "../lib/ui/colorTheme";
 import TipPage from "./TipPage";

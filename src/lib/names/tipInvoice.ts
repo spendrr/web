@@ -53,9 +53,17 @@ export function readTipResponse(json: unknown, origin: string): TipResult {
   return { ok: true, invoice: { pr, verify } };
 }
 
-export async function requestTipInvoice(name: string, sats: number, signal?: AbortSignal): Promise<TipResult> {
+// comment: the payer's message (LUD-12), at most MAX_COMMENT_CHARS in worker/lnurl.ts.
+export async function requestTipInvoice(
+  name: string,
+  sats: number,
+  signal?: AbortSignal,
+  comment?: string,
+): Promise<TipResult> {
   try {
-    const res = await fetch(`/api/lnurlp/${encodeURIComponent(name)}/cb?amount=${sats * 1000}`, { signal });
+    const params = new URLSearchParams({ amount: String(sats * 1000) });
+    if (comment) params.set("comment", comment);
+    const res = await fetch(`/api/lnurlp/${encodeURIComponent(name)}/cb?${params}`, { signal });
     return readTipResponse(await res.json(), window.location.origin);
   } catch {
     return { ok: false, reason: null };

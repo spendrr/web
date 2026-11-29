@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import Avatar from "../components/Avatar";
 import { useCopyLink } from "../components/sheet/ShareLink";
-import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
-import { useT } from "../lib/i18n";
+import type { FiatCurrency } from "../lib/currency";
+import { tf, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { payName } from "./path";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
+import { decodeBolt11Expiry } from "../lib/send/destination";
+import { buildRequestUrl, generateRequestId } from "../lib/send/paymentRequest";
 import {
   TIP_MAX_SATS,
   TIP_MIN_SATS,
@@ -21,28 +23,106 @@ import {
 } from "../lib/names/tipInvoice";
 
 // Standalone page for sending a named Spendrr user a Lightning payment
-// (spendrr.app/tip/<name>, /donate): pick an amount, scan the invoice, see it
-// settle. It never touches a wallet or the SDK; the invoice comes from the same
-// LNURL callback any Lightning wallet uses, so the Worker's limiters and
-// ledger caps apply as for any payer.
+// (spendrr.app/tip/<name>, /donate): one card with the recipient fixed on top,
+// the amount in the payer's unit throughout, an optional message (LUD-12
+// comment), the invoice action chosen by device and an expired-invoice state.
+// It never touches a wallet or the SDK; the invoice comes from the same LNURL
+// callback any Lightning wallet uses, so the Worker's limiters and ledger caps
+// apply as for any payer. A browser that holds a Spendrr wallet is offered the
+// app's own request page (/r#…) instead.
 
 // Gaps between settlement checks: quick while a payer is most likely paying,
 // then slower. A hidden tab does not ask at all and checks once on return.
 // A check reads the paid marker on the CDN (no Worker request); when to also
-// ask verify is shouldAskVerify's call (tipInvoice.ts).
+// ask verify is shouldAskVerify's call (tipInvoice.ts). Checks stop at the
+// invoice's own expiry, or after POLL_GIVE_UP_MS when it carries none.
 const POLL_STEPS_MS = [2000, 2000, 3000, 3000, 5000];
 const POLL_GIVE_UP_MS = 10 * 60 * 1000;
+const MAX_NOTE = 140; // worker/lnurl.ts MAX_COMMENT_CHARS
+const COUNTDOWN_FROM_MS = 2 * 60 * 1000;
+const MAX_AMOUNT_CHARS = 7; // digits and the decimal separator, spaces not counted
 
-type Step =
-  | { kind: "pick" }
-  | { kind: "loading" }
-  | { kind: "invoice"; sats: number; fiat: string | null; invoice: TipInvoice; paid: boolean };
+type Unit = FiatCurrency | "sat";
+const UNITS: Unit[] = ["czk", "eur", "usd", "sat"];
+const SYMBOL: Record<Unit, string> = { eur: "€", usd: "$", czk: "Kč", sat: "sat" };
+const START: Record<Unit, string> = { eur: "5", czk: "100", usd: "5", sat: "5000" };
+const PRESETS: Record<Unit, string[]> = {
+  eur: ["2", "5", "20"],
+  czk: ["50", "100", "500"],
+  usd: ["2", "5", "20"],
+  sat: ["1000", "5000", "21000"],
+};
+const unitLabel = (u: Unit) => (u === "sat" ? "sat" : u.toUpperCase());
+
+// The payer's currency. A Spendrr user's own setting wins; otherwise the browser decides:
+// Czech language or a Prague clock is CZK, an American clock is USD, the rest EUR.
+// The clock, not "en-US": plenty of Europeans run an en-US browser.
+function payerFiat(): FiatCurrency {
+  const saved = localStorage.getItem("btc-wallet-currency"); // src/lib/currency.ts STORAGE_KEY
+  if (saved === "eur" || saved === "usd" || saved === "czk") return saved;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
+  if (tz === "Europe/Prague" || langs.some((l) => l.toLowerCase().startsWith("cs"))) return "czk";
+  if (tz.startsWith("America/")) return "usd";
+  return "eur";
+}
+
+// Same origin as the app: a stored vault means this browser has a Spendrr wallet.
+// Presence only, never read (keys from src/lib/vault/crypto.ts and deviceVault.ts).
+function browserHasWallet(): boolean {
+  return !!(localStorage.getItem("btc-wallet-vault") || localStorage.getItem("btc-wallet-device-vault"));
+}
+
+// alt: the amount in the other unit ("≈ 5 263 sat", or the fiat value when paying in sat).
+type Shown = { value: string; unit: Unit; sats: number; note: string; alt: string | null };
+type Live = { invoice: TipInvoice; expiresAt: number | null };
+type Step = { kind: "pick" } | { kind: "loading" } | { kind: "invoice"; shown: Shown; live: Live; paid: boolean };
+
+// Thousands grouped as everywhere else on the page ("5 000"); the state keeps the bare digits.
+function groupAmount(raw: string): string {
+  const i = raw.search(/[.,]/);
+  const whole = i === -1 ? raw : raw.slice(0, i);
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + (i === -1 ? "" : raw.slice(i));
+}
+
+// Caret position in the grouped text after `kept` digits or separators.
+function caretAfter(grouped: string, kept: number): number {
+  let seen = 0;
+  for (let i = 0; i < grouped.length; i++) {
+    if (seen === kept) return i;
+    if (/[0-9.,]/.test(grouped[i])) seen++;
+  }
+  return grouped.length;
+}
+
+// Digits only, plus one decimal separator for money. No leading zeros ("007" is 7),
+// but a lone "0" and "0,5" stay.
+function cleanAmount(raw: string, wholeOnly: boolean): string {
+  const kept = raw.replace(wholeOnly ? /[^0-9]/g : /[^0-9.,]/g, "").replace(/^0+(?=\d)/, "");
+  if (wholeOnly) return kept;
+  const i = kept.search(/[.,]/);
+  return i === -1 ? kept : kept.slice(0, i + 1) + kept.slice(i + 1).replace(/[.,]/g, "");
+}
+
+// A typed "5,0" still selects the "5" preset.
+function sameAmount(typed: string, preset: string): boolean {
+  const n = Number(typed.replace(",", "."));
+  return typed !== "" && Number.isFinite(n) && n === Number(preset);
+}
 
 function ArrowIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M5 12h12" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
       <path d="M13 7l5 5-5 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={open ? "is-open" : ""}>
+      <path d="M7 10l5 5 5-5" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -55,18 +135,15 @@ function HeartIcon() {
   );
 }
 
-function Pill({
-  children,
-  primary,
-  ...rest
-}: { children: ReactNode; primary?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+// The arrow marks moving the payment forward ("Poslat"); plain actions go without it.
+function Primary({ children, plain = false, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { plain?: boolean }) {
   return (
     <button
       type="button"
       {...rest}
-      className={`tip-pill${primary ? " tip-pill--primary" : ""} ${rest.className ?? ""}`}
+      className={`tip-pill tip-pill--primary tn-cta${plain ? " tn-cta--plain" : ""} ${rest.className ?? ""}`}
     >
-      {primary && (
+      {!plain && (
         <span className="tip-pill-icon">
           <ArrowIcon />
         </span>
@@ -78,12 +155,13 @@ function Pill({
 
 export default function TipPage({ name }: { name: string }) {
   const t = useT();
-  // Set by the picker while an invoice is showing: the header then offers a way back.
-  const [back, setBack] = useState<(() => void) | null>(null);
+  // Set by the flow while an invoice is open: the card then offers a way back.
   // A function passed straight to setState would be run as an updater, so it is wrapped.
+  const [back, setBack] = useState<(() => void) | null>(null);
   const offerBack = useCallback((fn: (() => void) | null) => setBack(() => fn), []);
-  const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<LookupOutcome | null>(null);
+  const [why, setWhy] = useState(false);
+  const [paid, setPaid] = useState(false);
 
   // The name the invoice is asked from; differs from `name` only for an alias (see path.ts).
   const payAs = payName(name);
@@ -96,115 +174,142 @@ export default function TipPage({ name }: { name: string }) {
     return () => {
       cancelled = true;
     };
-  }, [payAs, attempt]);
+  }, [payAs]);
 
-  let body;
-  if (!name || result?.kind === "absent" || (result?.kind === "found" && !result.lnAddress)) {
-    // A name nobody holds is most likely a typo in the link; a name without Lightning is a real name that cannot be paid here.
-    const unknown = !name || result?.kind === "absent";
-    body = (
-      <>
-        <h1 className="tip-name">{name ? `@${name}` : t("Poslat bitcoin")}</h1>
-        <p className="tip-note">
-          {unknown ? t("Takové jméno nikdo nemá. Zkontroluj překlepy.") : t("Tahle adresa nepřijímá Lightning platby.")}
-        </p>
-      </>
-    );
-  } else if (result === null) {
-    body = (
-      <>
-        <h1 className="tip-name">{name}</h1>
-        <p className="tip-note">{t("Načítám…")}</p>
-      </>
-    );
-  } else if (result.kind === "error") {
-    body = (
-      <>
-        <h1 className="tip-name">{name}</h1>
-        <p className="tip-note">{t("Jméno se nepodařilo načíst. Zkontroluj připojení a zkus to znovu.")}</p>
-        <Pill
-          primary
-          onClick={() => {
-            setResult(null);
-            setAttempt((n) => n + 1);
-          }}
-        >
-          {t("Zkusit znovu")}
-        </Pill>
-      </>
-    );
-  } else {
-    body = <Picker name={name} payAs={result.name} address={result.address} onBackChange={offerBack} />;
-  }
+  const ready = result?.kind === "found" && result.lnAddress ? result : null;
+  // An alias (/donate) is not a person: a heart instead of the holder's avatar.
+  const isAlias = payAs !== name;
 
   return (
-    <div className="tip">
-      <header className="tip-top">
-        <div className="tip-top-left">
+    <div className="tn tn--neo">
+      <header className="tn-top">
+        <a className="tip-brand" href="/learn" aria-label="Spendrr">
+          Spend<span className="tip-r tip-r1">r</span>
+          <span className="tip-r tip-r2">r</span>
+        </a>
+        <a className="tn-toplink" href="/learn">
+          {t("Co je Spendrr?")}
+        </a>
+      </header>
+
+      <main className="tn-main">
+        <section className="tn-card">
           {back && (
-            <button type="button" className="tip-back" onClick={back} aria-label={t("Jiná částka")}>
+            <button type="button" className="tn-back" onClick={back} aria-label={t("Jiná částka")}>
               <ArrowIcon />
             </button>
           )}
-          <a className="tip-brand" href="/learn" aria-label="Spendrr">
-            Spend<span className="tip-r tip-r1">r</span>
-            <span className="tip-r tip-r2">r</span>
-          </a>
-        </div>
-        <a className="tip-pill tip-pill--small" href="/">
-          <span className="tip-pill-label">{t("Otevřít")}</span>
-        </a>
-      </header>
-      <main className="tip-main">
-        <div className="tip-col">{body}</div>
+
+          <div className="tn-who">
+            {(isAlias || ready) && (
+              <span className={`tn-avatar${isAlias ? " is-heart" : ""}`}>
+                {isAlias ? <HeartIcon /> : <Avatar seed={ready!.address} size={64} />}
+              </span>
+            )}
+            <h1 className="tn-name">
+              {name || t("Poslat bitcoin")}
+              {name && <span className="tn-domain">@{NAME_DOMAIN}</span>}
+            </h1>
+          </div>
+
+          {ready ? (
+            <>
+              <Flow payAs={ready.name} address={ready.address} onBackChange={offerBack} onPaidChange={setPaid} />
+              {/* A note on trust before paying; after it, noise. */}
+              {!paid && (
+                <p className="tn-foot">
+                  {t("Spendrr platbu jen přepošle, utratit ji nemůže.")}{" "}
+                  {why ? (
+                    <span className="tn-foot-more">{t("Vidí ale částku a vzkaz.")}</span>
+                  ) : (
+                    <button type="button" className="tn-foot-why" onClick={() => setWhy(true)}>
+                      {t("Víc")}
+                    </button>
+                  )}
+                </p>
+              )}
+            </>
+          ) : (
+            // A name nobody holds is most likely a typo in the link; a name without Lightning is a real name that cannot be paid here.
+            <p className="tn-note">
+              {!name || result?.kind === "absent"
+                ? t("Takové jméno nikdo nemá. Zkontroluj překlepy.")
+                : result === null
+                  ? t("Načítám…")
+                  : result.kind === "error"
+                    ? t("Jméno se nepodařilo načíst.")
+                    : t("Tahle adresa nepřijímá Lightning platby.")}
+            </p>
+          )}
+        </section>
       </main>
-      <p className="tip-foot">
-        {t("Platbu přijme a hned pošle dál služba Spendrr. Nemůže ji utratit ani přesměrovat, ale vidí její výši.")}
-      </p>
     </div>
   );
 }
 
-type Unit = FiatCurrency | "sat";
-const UNITS: Unit[] = ["eur", "czk", "usd", "sat"];
-// After the number on the preset buttons, so "5" reads as five euros, not five of something.
-const SYMBOL: Record<Unit, string> = { eur: "€", usd: "$", czk: "Kč", sat: "" };
-const START: Record<Unit, string> = { eur: "5", czk: "100", usd: "5", sat: "5000" };
-const PRESETS: Record<Unit, string[]> = {
-  eur: ["2", "5", "10"],
-  czk: ["50", "100", "250"],
-  usd: ["2", "5", "10"],
-  sat: ["1000", "5000", "21000"],
-};
-
-// Digits only, plus one decimal separator for money; spaces and anything else are dropped as typed.
-function cleanAmount(raw: string, wholeOnly: boolean): string {
-  const kept = raw.replace(wholeOnly ? /[^0-9]/g : /[^0-9.,]/g, "");
-  if (wholeOnly) return kept;
-  const i = kept.search(/[.,]/);
-  return i === -1 ? kept : kept.slice(0, i + 1) + kept.slice(i + 1).replace(/[.,]/g, "");
-}
-
-function Picker({
-  name,
+function Flow({
   payAs,
   address,
   onBackChange,
+  onPaidChange,
 }: {
-  name: string;
   payAs: string;
   address: string;
   onBackChange: (back: (() => void) | null) => void;
+  onPaidChange: (paid: boolean) => void;
 }) {
   const t = useT();
+  const [startFiat] = useState(payerFiat);
+  const [hasWallet] = useState(browserHasWallet);
   const [step, setStep] = useState<Step>({ kind: "pick" });
-  const [unit, setUnit] = useState<Unit>(getFiatCurrency());
-  const [amount, setAmount] = useState(START[getFiatCurrency()]);
+  const [unit, setUnit] = useState<Unit>(startFiat);
+  const [amount, setAmount] = useState(START[startFiat]);
+  // The fiat a sat amount is shown in: the last one the payer picked.
+  const [lastFiat, setLastFiat] = useState<FiatCurrency>(startFiat);
+  const [note, setNote] = useState("");
+  const [pickingUnit, setPickingUnit] = useState(false);
   const [rates, setRates] = useState<Awaited<ReturnType<typeof fetchBtcRates>> | null>(null);
   const [ratesFailed, setRatesFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pop, setPop] = useState(0);
   const abort = useRef<AbortController | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // Regrouping rewrites the field; put the caret back after the same digit.
+  const pendingCaret = useRef<number | null>(null);
+  // A long amount ("1 000 000 sat") shrinks to fit the row instead of being clipped.
+  const amountRow = useRef<HTMLDivElement>(null);
+  const ghost = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState(1);
+  const fitRef = useRef(1);
+  const refit = useCallback(() => {
+    const row = amountRow.current;
+    const num = ghost.current;
+    const unitEl = row?.querySelector(".tn-unit");
+    if (!row || !num || !row.parentElement) return;
+    // The text's own width (a Range), not the box: the box is already squeezed to the row.
+    const text = document.createRange();
+    text.selectNodeContents(num);
+    const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+    // 12 px spare: the caret and the field's own edge need a little air.
+    const room = row.parentElement.clientWidth - (unitEl ? unitEl.getBoundingClientRect().width + gap : 0) - 12;
+    const natural = text.getBoundingClientRect().width / fitRef.current;
+    const next = Math.min(1, Math.max(0.5, room / natural));
+    if (Math.abs(next - fitRef.current) > 0.01) {
+      fitRef.current = next;
+      setFit(next);
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (pendingCaret.current === null || !el) return;
+    const at = caretAfter(el.value, pendingCaret.current);
+    pendingCaret.current = null;
+    el.setSelectionRange(at, at);
+  }, [amount]);
+  useLayoutEffect(refit, [amount, unit, step.kind, refit]);
+  useEffect(() => {
+    addEventListener("resize", refit);
+    return () => removeEventListener("resize", refit);
+  }, [refit]);
 
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
@@ -222,43 +327,53 @@ function Picker({
   const units = ratesFailed ? (["sat"] as Unit[]) : UNITS;
   const activeUnit: Unit = ratesFailed ? "sat" : unit;
   const sats = activeUnit === "sat" ? parseTipAmount(amount) : rates ? satsForFiat(amount, rates[activeUnit]) : null;
+  const alt =
+    sats === null
+      ? null
+      : activeUnit !== "sat"
+        ? `≈ ${sats.toLocaleString("cs-CZ")} sat`
+        : rates
+          ? `≈ ${formatFiat(satsToFiat(sats, rates[lastFiat]), lastFiat)}`
+          : null;
 
-  const choose = (nextUnit: Unit, nextAmount: string) => {
-    setUnit(nextUnit);
-    setAmount(nextAmount);
-    setError(null);
-    setPop((n) => n + 1);
-  };
+  // Paid has its own "Poslat znovu", so the corner back is only for an open invoice.
+  const invoiceOpen = step.kind === "invoice" && !step.paid;
+  useEffect(() => {
+    onBackChange(invoiceOpen ? () => setStep({ kind: "pick" }) : null);
+    return () => onBackChange(null);
+  }, [invoiceOpen, onBackChange]);
+  const isPaid = step.kind === "invoice" && step.paid;
+  useEffect(() => onPaidChange(isPaid), [isPaid, onPaidChange]);
 
-  const create = async () => {
-    if (sats === null) return;
+  const create = async (shown: Shown) => {
     abort.current?.abort();
     const ctl = new AbortController();
     abort.current = ctl;
     setError(null);
     setStep({ kind: "loading" });
-    const r = await requestTipInvoice(payAs, sats, ctl.signal);
+    const r = await requestTipInvoice(payAs, shown.sats, ctl.signal, shown.note || undefined);
     if (ctl.signal.aborted) return;
     if (!r.ok) {
       setError(r.reason ?? t("Fakturu se nepodařilo vytvořit."));
       setStep({ kind: "pick" });
       return;
     }
-    const typed = Number(amount.replace(",", "."));
-    setStep({
-      kind: "invoice",
-      sats,
-      fiat: activeUnit !== "sat" && Number.isFinite(typed) ? formatFiat(typed, activeUnit) : null,
-      invoice: r.invoice,
-      paid: false,
-    });
+    const live = { invoice: r.invoice, expiresAt: decodeBolt11Expiry(r.invoice.pr) };
+    setStep({ kind: "invoice", shown, live, paid: false });
   };
 
-  const invoiceOpen = step.kind === "invoice";
-  useEffect(() => {
-    onBackChange(invoiceOpen ? () => setStep({ kind: "pick" }) : null);
-    return () => onBackChange(null);
-  }, [invoiceOpen, onBackChange]);
+  if (step.kind === "invoice") {
+    return (
+      <InvoiceView
+        shown={step.shown}
+        live={step.live}
+        paid={step.paid}
+        onPaid={() => setStep({ ...step, paid: true })}
+        onRenew={() => void create(step.shown)}
+        onAgain={() => setStep({ kind: "pick" })}
+      />
+    );
+  }
 
   const busy = step.kind === "loading";
   const outOfRange = amount !== "" && sats === null && (activeUnit === "sat" || rates !== null);
@@ -270,139 +385,235 @@ function Picker({
           satsToFiat(TIP_MAX_SATS, rates[activeUnit]),
           activeUnit,
         )}`;
+  const shown: Shown | null = sats === null ? null : { value: amount, unit: activeUnit, sats, note: note.trim(), alt };
+  // Pays the holder's Ark address through the app's own request page (/r#…), which unlocks and pays.
+  const spendrrHref = shown
+    ? buildRequestUrl(location.origin, {
+        address,
+        amountSats: shown.sats,
+        note: shown.note || undefined,
+        id: generateRequestId(),
+      })
+    : undefined;
 
   return (
-    <>
-      <div className={`tip-to${step.kind === "invoice" ? " is-center" : ""}`}>
-        {/* An alias (/donate) is not a person: a heart instead of the holder's avatar. */}
-        <span className={`tip-avatar${payAs !== name ? " tip-avatar--heart" : ""}`}>
-          {payAs !== name ? <HeartIcon /> : <Avatar seed={address} size={52} />}
+    <form
+      className="tn-body"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (shown && !hasWallet) void create(shown);
+      }}
+    >
+      <div
+        ref={amountRow}
+        className="tn-amount"
+        style={{ "--amt-fit": fit } as CSSProperties}
+        onClick={() => input.current?.focus()}
+      >
+        <span className="tip-amount-field tn-amount-field">
+          <span ref={ghost} className="tip-amount-ghost" aria-hidden="true">
+            {groupAmount(amount) || "0"}
+          </span>
+          <input
+            ref={input}
+            className="tip-amount-input"
+            type="text"
+            inputMode={activeUnit === "sat" ? "numeric" : "decimal"}
+            autoComplete="off"
+            spellCheck={false}
+            value={groupAmount(amount)}
+            placeholder="0"
+            onChange={(e) => {
+              const el = e.target;
+              const kept = (el.value.slice(0, el.selectionStart ?? el.value.length).match(/[0-9.,]/g) ?? []).length;
+              const next = cleanAmount(el.value, activeUnit === "sat").slice(0, MAX_AMOUNT_CHARS);
+              pendingCaret.current = Math.min(kept, next.length);
+              setAmount(next);
+              setError(null);
+            }}
+            aria-label={t("Částka")}
+            disabled={busy}
+          />
         </span>
-        <div>
-          <span className="tip-to-label">{t("Pro")}</span>
-          <h1 className="tip-name">
-            {name}
-            <span className="tip-domain">@{NAME_DOMAIN}</span>
-          </h1>
-        </div>
+        {units.length > 1 ? (
+          <button
+            type="button"
+            className="tn-unit"
+            aria-expanded={pickingUnit}
+            aria-label={t("Měna")}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPickingUnit((v) => !v);
+            }}
+            disabled={busy}
+          >
+            {unitLabel(activeUnit)}
+            <Chevron open={pickingUnit} />
+          </button>
+        ) : (
+          <span className="tn-unit is-fixed">sat</span>
+        )}
       </div>
-      {step.kind === "invoice" ? (
-        <InvoiceView
-          sats={step.sats}
-          fiat={step.fiat}
-          invoice={step.invoice}
-          paid={step.paid}
-          onPaid={() => setStep({ ...step, paid: true })}
-          onBack={() => setStep({ kind: "pick" })}
-        />
-      ) : (
-        <form
-          className="tip-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void create();
-          }}
-        >
-          <div className={`tip-amount${pop > 0 ? " is-pop" : ""}`} key={pop}>
-            <span className="tip-amount-field">
-              <span className="tip-amount-ghost" aria-hidden="true">
-                {amount || "0"}
-              </span>
-              <input
-                className="tip-amount-input"
-                type="text"
-                inputMode={activeUnit === "sat" ? "numeric" : "decimal"}
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                maxLength={7}
-                value={amount}
-                onChange={(e) => {
-                  setAmount(cleanAmount(e.target.value, activeUnit === "sat"));
+
+      <p className={`tn-sub${outOfRange ? " is-warn" : ""}`}>{alt !== null ? alt : outOfRange ? rangeText : " "}</p>
+
+      {/* One row: amount shortcuts, or the units while the unit is being picked. */}
+      <div className="tn-presets" role={pickingUnit ? "group" : undefined}>
+        {pickingUnit
+          ? units.map((u) => (
+              <button
+                key={u}
+                type="button"
+                className={`tip-chip${u === activeUnit ? " is-on" : ""}`}
+                aria-pressed={u === activeUnit}
+                onClick={() => {
+                  if (u !== activeUnit) {
+                    setUnit(u);
+                    if (u !== "sat") setLastFiat(u);
+                    setAmount(START[u]);
+                  }
+                  setPickingUnit(false);
                   setError(null);
                 }}
-                aria-label={t("Částka")}
-                disabled={busy}
-              />
-            </span>
-            <span className="tip-amount-unit">{activeUnit === "sat" ? "sat" : activeUnit.toUpperCase()}</span>
-          </div>
-          <p className="tip-sub">
-            {activeUnit !== "sat" && sats !== null
-              ? `≈ ${sats.toLocaleString("cs-CZ")} sat`
-              : outOfRange
-                ? rangeText
-                : " "}
-          </p>
-          <div className="tip-row">
-            {PRESETS[activeUnit].map((p) => (
+              >
+                {unitLabel(u)}
+              </button>
+            ))
+          : PRESETS[activeUnit].map((p) => (
               <button
                 key={p}
                 type="button"
-                className={`tip-chip${amount === p ? " is-on" : ""}`}
+                className={`tip-chip${sameAmount(amount, p) ? " is-on" : ""}`}
+                aria-pressed={sameAmount(amount, p)}
                 disabled={busy}
-                onClick={() => choose(activeUnit, p)}
+                onClick={() => {
+                  setAmount(p);
+                  setError(null);
+                }}
               >
                 {Number(p).toLocaleString("cs-CZ")}
-                {SYMBOL[activeUnit] && `\u00a0${SYMBOL[activeUnit]}`}
+                {activeUnit !== "sat" && ` ${SYMBOL[activeUnit]}`}
               </button>
             ))}
-          </div>
-          {units.length > 1 && (
-            <div className="tip-units" role="group" aria-label={t("Měna")}>
-              {units.map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  className={`tip-unit${u === activeUnit ? " is-on" : ""}`}
-                  aria-pressed={u === activeUnit}
-                  onClick={() => choose(u, START[u])}
-                >
-                  {u === "sat" ? "sat" : u.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          )}
-          {error && <p className="tip-error">{error}</p>}
-          <button type="submit" className="tip-pill tip-pill--primary tip-cta" disabled={busy || sats === null}>
+      </div>
+
+      <label className={`tn-msg${note.length > MAX_NOTE - 30 ? " has-count" : ""}`}>
+        <input
+          className="tn-msg-input"
+          type="text"
+          value={note}
+          maxLength={MAX_NOTE}
+          placeholder={t("Vzkaz (nepovinné)")}
+          onChange={(e) => setNote(e.target.value)}
+          disabled={busy}
+          aria-label={t("Vzkaz")}
+        />
+        {note.length > MAX_NOTE - 30 && <span className="tn-msg-count">{MAX_NOTE - note.length}</span>}
+      </label>
+
+      {error && <p className="tip-error">{error}</p>}
+
+      {hasWallet ? (
+        <>
+          <a
+            className={`tip-pill tip-pill--primary tn-cta${shown ? "" : " is-disabled"}`}
+            href={spendrrHref}
+            aria-disabled={!shown}
+          >
             <span className="tip-pill-icon">
               <ArrowIcon />
             </span>
-            <span className="tip-pill-label">{busy ? t("Načítám…") : t("Poslat")}</span>
+            <span className="tip-pill-label">{t("Zaplatit ve Spendrru")}</span>
+          </a>
+          <button type="button" className="tn-textlink" disabled={busy || !shown} onClick={() => shown && void create(shown)}>
+            {busy ? t("Načítám…") : t("Jinou peněženkou")}
           </button>
-        </form>
+        </>
+      ) : (
+        <Primary type="submit" disabled={busy || !shown}>
+          {busy ? t("Načítám…") : t("Poslat")}
+        </Primary>
       )}
+    </form>
+  );
+}
+
+function ShownAmount({ shown }: { shown: Shown }) {
+  const value = shown.unit !== "sat" ? shown.value.replace(".", ",") : shown.sats.toLocaleString("cs-CZ");
+  return (
+    <div className="tn-shown">
+      <p className="tn-shown-main">
+        {value}
+        <span className="tn-shown-unit">{unitLabel(shown.unit)}</span>
+      </p>
+      {shown.alt && <p className="tn-sats">{shown.alt}</p>}
+    </div>
+  );
+}
+
+// Paid and expired end the same way: a headline, then one quiet line with the
+// amount and its other unit, then the message.
+function EndDetails({ shown }: { shown: Shown }) {
+  return (
+    <>
+      <p className="tn-end-amount">
+        {shown.unit === "sat" ? shown.sats.toLocaleString("cs-CZ") : shown.value.replace(".", ",")} {unitLabel(shown.unit)}
+        {shown.alt && <span className="tn-end-alt">{shown.alt}</span>}
+      </p>
+      {shown.note && <p className="tn-quote">„{shown.note}“</p>}
     </>
   );
 }
 
+// The payer's message under the amount, so they see it goes with the payment.
+function NoteLine({ note }: { note: string }) {
+  return note ? <p className="tn-note-line">„{note}“</p> : null;
+}
+
+function useNow(active: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return now;
+}
+
 function InvoiceView({
-  sats,
-  fiat,
-  invoice,
+  shown,
+  live,
   paid,
   onPaid,
-  onBack,
+  onRenew,
+  onAgain,
 }: {
-  sats: number;
-  fiat: string | null;
-  invoice: TipInvoice;
+  shown: Shown;
+  live: Live;
   paid: boolean;
   onPaid: () => void;
-  onBack: () => void;
+  onRenew: () => void;
+  onAgain: () => void;
 }) {
   const t = useT();
+  const { invoice, expiresAt } = live;
   const { copied, copy } = useCopyLink(invoice.pr);
+  // Phone: the wallet is on this device. Computer: the wallet is on a phone.
+  const [isPhone] = useState(() => matchMedia("(pointer: coarse)").matches);
+  const now = useNow(!paid && expiresAt !== null);
+  const left = expiresAt === null ? null : expiresAt - now;
+  const expired = !paid && left !== null && left <= 0;
   const onPaidRef = useRef(onPaid);
   useEffect(() => {
     onPaidRef.current = onPaid;
   }, [onPaid]);
 
   useEffect(() => {
-    if (paid || !invoice.verify) return;
+    if (paid || expired || !invoice.verify) return;
     const verify = invoice.verify;
     const ctl = new AbortController();
     const started = Date.now();
+    const stopAt = expiresAt ?? started + POLL_GIVE_UP_MS;
     let step = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
@@ -414,7 +625,7 @@ function InvoiceView({
     };
     const check = async () => {
       if (done) return;
-      if (Date.now() - started > POLL_GIVE_UP_MS) return;
+      if (Date.now() > stopAt) return;
       if (document.hidden || inFlight) return; // visibilitychange resumes
       inFlight = true;
       const settled = await (async () => {
@@ -447,57 +658,78 @@ function InvoiceView({
       document.removeEventListener("visibilitychange", onVisible);
       ctl.abort();
     };
-  }, [invoice.verify, paid]);
+  }, [invoice.verify, expiresAt, paid, expired]);
 
-  return (
-    <div className="tip-invoice">
-      {paid ? (
-        <>
-          <p className="tip-paid">
-            {t("Zaplaceno")}
-            <span className="tip-paid-dot">.</span>
-          </p>
-          <p className="tip-sub">
-            {sats.toLocaleString("cs-CZ")} sat. {t("Díky!")}
-          </p>
-        </>
-      ) : (
-        <>
-          <div className="tip-invoice-head">
-            <p className="tip-invoice-amount">
-              {sats.toLocaleString("cs-CZ")}
-              <span className="tip-amount-unit">sat</span>
-            </p>
-            {fiat && <p className="tip-sub">≈ {fiat}</p>}
-          </div>
-          <div className="tip-qr">
-            <QRCodeSVG value={`lightning:${invoice.pr.toUpperCase()}`} size={256} />
-          </div>
-          <div className="tip-actions">
-            <button type="button" className="tip-btn" onClick={copy}>
-              {copied ? t("Zkopírováno") : t("Kopírovat")}
-            </button>
-            <a className="tip-btn tip-btn--accent" href={`lightning:${invoice.pr}`}>
-              {t("Otevřít v peněžence")}
-            </a>
-          </div>
-          {invoice.verify && (
-            <p className="tip-sub tip-wait">
-              {t("Čekám na platbu")}
-              <span className="tip-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            </p>
-          )}
-        </>
-      )}
-      {paid && (
-        <button type="button" className="tip-textlink" onClick={onBack}>
+  if (paid) {
+    return (
+      <div className="tn-body tn-done tn-end">
+        <p className="tip-paid">
+          {t("Zaplaceno")}
+          <span className="tip-paid-dot">.</span>
+        </p>
+        <EndDetails shown={shown} />
+        <button type="button" className="tn-textlink tn-end-again" onClick={onAgain}>
           {t("Poslat znovu")}
         </button>
-      )}
+      </div>
+    );
+  }
+
+  if (expired) {
+    return (
+      <div className="tn-body tn-done tn-end">
+        <p className="tn-expired">{t("Faktura vypršela.")}</p>
+        <EndDetails shown={shown} />
+        <Primary onClick={onRenew} plain className="tn-end-again">
+          {t("Vytvořit novou")}
+        </Primary>
+      </div>
+    );
+  }
+
+  const mmss =
+    left !== null && left < COUNTDOWN_FROM_MS
+      ? `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`
+      : null;
+  // No "waiting" line: the card turns to "Zaplaceno" by itself. Only the last minutes are worth saying.
+  const status = mmss && <p className="tn-wait">{tf(t("Platí ještě {t}"), { t: mmss })}</p>;
+  const qr = (
+    <div className={`tn-qr${isPhone ? " is-small" : ""}`}>
+      <QRCodeSVG value={`lightning:${invoice.pr.toUpperCase()}`} size={256} />
+    </div>
+  );
+
+  // Phone: opening the wallet is the action and the QR is the fallback.
+  // Computer: the QR is the action and the links are the fallback.
+  return isPhone ? (
+    <div className="tn-body">
+      <ShownAmount shown={shown} />
+      <NoteLine note={shown.note} />
+      <a className="tip-pill tip-pill--primary tn-cta tn-cta--plain" href={`lightning:${invoice.pr}`}>
+        <span className="tip-pill-label">{t("Otevřít v peněžence")}</span>
+      </a>
+      {status}
+      <p className="tn-or">{t("nebo naskenuj z jiného telefonu")}</p>
+      {qr}
+      <button type="button" className="tn-textlink" onClick={copy}>
+        {copied ? t("Zkopírováno") : t("Kopírovat fakturu")}
+      </button>
+    </div>
+  ) : (
+    <div className="tn-body">
+      <ShownAmount shown={shown} />
+      <NoteLine note={shown.note} />
+      {qr}
+      <p className="tn-scan">{t("Naskenuj v Lightning peněžence")}</p>
+      {status}
+      <div className="tn-links">
+        <button type="button" className="tn-textlink" onClick={copy}>
+          {copied ? t("Zkopírováno") : t("Kopírovat fakturu")}
+        </button>
+        <a className="tn-textlink" href={`lightning:${invoice.pr}`}>
+          {t("Otevřít v peněžence")}
+        </a>
+      </div>
     </div>
   );
 }
