@@ -2,7 +2,8 @@
   max-width: 440px;
   margin: 0 auto;
   min-height: 100svh;
-  padding: 56px 24px;
+  /* Below the status bar in standalone (viewport-fit=cover); 0 in a browser tab. */
+  padding: calc(56px + env(safe-area-inset-top, 0px)) 24px 56px;
   display: flex;
   flex-direction: column;
   justify-content: center;

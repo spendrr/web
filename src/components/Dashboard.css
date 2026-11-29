@@ -1,7 +1,9 @@
+/* Standalone (Home Screen) runs edge to edge under a translucent status bar
+   (viewport-fit=cover); the inset is 0 in a browser tab. */
 .dashboard {
   max-width: 420px;
   margin: 0 auto;
-  padding: 24px 20px 64px;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 20px 64px;
   text-align: left;
 }
 

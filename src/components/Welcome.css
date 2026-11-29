@@ -7,7 +7,7 @@
      which the sideways card scroller blows past. */
   margin: 0 auto;
   min-height: 100svh;
-  padding: 28px 24px 20px;
+  padding: calc(28px + env(safe-area-inset-top, 0px)) 24px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
