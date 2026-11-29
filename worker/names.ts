@@ -202,6 +202,12 @@ export type SetResult =
       error: "invalid" | "reserved" | "bad-address" | "taken" | "quarantined" | "rate-limited" | "banned" | "closed";
     };
 
+export interface ClaimBudget {
+  globalCap: number;
+  source?: string;
+  sourceCap?: number;
+}
+
 export type ReleaseResult = { ok: true; name: string } | { ok: false; error: "not-found" };
 
 export type MineResult = { name: string; address: string; lnAddress: boolean; chatPubkey?: string } | null;
@@ -211,6 +217,8 @@ export type SetChatPubkeyResult = { ok: true; chatPubkey: string } | { ok: false
 export type SetLnAddressResult = { ok: true; lnAddress: boolean } | { ok: false; error: "no-name" };
 
 const nameKey = (name: string) => `n:${name}`;
+// Stale daily counter keys (`c:<day>:...`) dropped per capped call.
+const COUNTER_PRUNE_BATCH = 20;
 const mailboxKey = (mailboxId: string) => `m:${mailboxId}`;
 const quarantineKey = (name: string) => `q:${name}`;
 const blockedKey = (name: string) => `b:${name}`;
@@ -271,6 +279,29 @@ export class NameRegistryCore {
     return this.now() - this.lastSeen(record) > NAME_INACTIVITY_MS;
   }
 
+  private static dayOf(ms: number): string {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+
+  private counterKey(name: string, ms: number = this.now()): string {
+    return `c:${NameRegistryCore.dayOf(ms)}:${name}`;
+  }
+
+  // Runs on every capped call, like the `p:` cleanup, so the counters stay
+  // bounded: a call adds at most two keys and drops up to COUNTER_PRUNE_BATCH
+  // stale ones. Keys sort by day, so the stale ones come first in the listing.
+  private async pruneDailyCounters(): Promise<void> {
+    // Yesterday stays too, for requests near UTC midnight.
+    const keepFrom = `c:${NameRegistryCore.dayOf(this.now() - 24 * 60 * 60 * 1000)}:`;
+    const page = await this.storage.list<number>({ prefix: "c:", limit: COUNTER_PRUNE_BATCH });
+    const stale: string[] = [];
+    for (const key of page.keys()) {
+      if (key >= keepFrom) break;
+      stale.push(key);
+    }
+    if (stale.length > 0) await Promise.all(stale.map((key) => this.storage.delete(key)));
+  }
+
   async lookup(raw: string): Promise<LookupResult> {
     const check = checkHandle(raw, { allowReserved: true });
     if (!check.ok) return { status: "invalid", problem: check.problem };
@@ -328,10 +359,18 @@ export class NameRegistryCore {
 
   // Claim a name, rename, or change the address behind the current one, in a
   // single call. `mailboxId` must already have been proven by the caller.
-  // `allowNewName: false` (the caller's daily budget for taking names is spent)
-  // still lets a mailbox change the address behind the name it already holds,
-  // but refuses claiming, renaming and taking over: "closed".
-  async set(input: { name: string; mailboxId: string; address: string; allowNewName?: boolean }): Promise<SetResult> {
+  // `claimBudget` is the caller's daily budget for taking names (global and per
+  // source), checked and charged here only for a claim, rename or takeover.
+  // When it is spent, or with `allowNewName: false`, a mailbox can still change
+  // the address behind the name it already holds, but claiming, renaming and
+  // taking over get "closed".
+  async set(input: {
+    name: string;
+    mailboxId: string;
+    address: string;
+    allowNewName?: boolean;
+    claimBudget?: ClaimBudget;
+  }): Promise<SetResult> {
     const check = checkHandle(input.name, { allowReserved: true });
     if (!check.ok) return { ok: false, error: "invalid" };
     const name = check.handle;
@@ -376,8 +415,28 @@ export class NameRegistryCore {
     // Anything past the very first claim is a change and is limited.
     if (m && recent.length >= NAME_MAX_CHANGES) return { ok: false, error: "rate-limited" };
 
+    const budgetWrites: Promise<unknown>[] = [];
+    if (input.claimBudget) {
+      await this.pruneDailyCounters();
+      const claimKey = this.counterKey("claim", now);
+      const claimCount = (await this.storage.get<number>(claimKey)) ?? 0;
+      if (claimCount >= input.claimBudget.globalCap) return { ok: false, error: "closed" };
+
+      let srcKey: string | undefined;
+      let srcCount = 0;
+      if (input.claimBudget.source && input.claimBudget.sourceCap !== undefined) {
+        srcKey = this.counterKey(`src:${input.claimBudget.source}`, now);
+        srcCount = (await this.storage.get<number>(srcKey)) ?? 0;
+        if (srcCount >= input.claimBudget.sourceCap) return { ok: false, error: "closed" };
+      }
+
+      budgetWrites.push(this.storage.put(claimKey, claimCount + 1));
+      if (srcKey !== undefined) budgetWrites.push(this.storage.put(srcKey, srcCount + 1));
+    }
+
     const previousName = m?.name ?? null;
     const writes: Promise<unknown>[] = [
+      ...budgetWrites,
       this.storage.put(nameKey(name), {
         name,
         mailboxId,
@@ -494,11 +553,31 @@ export class NameRegistryCore {
   // that leaks (a log, a proxy) is dead as soon as the real request has used it.
   // The DO runs one request at a time, so the check and the write cannot race.
   async consumeProof(hash: string): Promise<boolean> {
+    return (await this.consumeProofWithCap(hash)).ok;
+  }
+
+  async consumeProofWithCap(
+    hash: string,
+    writeCap?: number,
+  ): Promise<{ ok: true } | { ok: false; reason: "replay" | "cap" }> {
     const now = this.now();
     const key = `p:${hash}`;
     const seen = await this.storage.get<number>(key);
-    if (seen !== undefined && seen > now) return false;
-    await this.storage.put(key, now + NAME_PROOF_MEMORY_MS);
+    if (seen !== undefined && seen > now) return { ok: false, reason: "replay" };
+
+    let writeKey: string | undefined;
+    let writeCount = 0;
+    if (writeCap !== undefined) {
+      await this.pruneDailyCounters();
+      writeKey = this.counterKey("write", now);
+      writeCount = (await this.storage.get<number>(writeKey)) ?? 0;
+      if (writeCount >= writeCap) return { ok: false, reason: "cap" };
+    }
+
+    const writes: Promise<unknown>[] = [this.storage.put(key, now + NAME_PROOF_MEMORY_MS)];
+    if (writeKey !== undefined) writes.push(this.storage.put(writeKey, writeCount + 1));
+
+    await Promise.all(writes);
     // Keep the memory bounded: drop a few expired entries on every use.
     const page = await this.storage.list<number>({ prefix: "p:", limit: 50 });
     let dropped = 0;
@@ -508,7 +587,7 @@ export class NameRegistryCore {
         dropped++;
       }
     }
-    return true;
+    return { ok: true };
   }
 
   // ---- admin -------------------------------------------------------------
@@ -754,7 +833,22 @@ export class NameRegistry {
       const mailboxId = str("mailboxId");
       const address = str("address");
       if (name === null || mailboxId === null || address === null) return json({ error: "Invalid body" }, 400);
-      return json(await this.core.set({ name, mailboxId, address, allowNewName: body.allowNewName !== false }));
+      let claimBudget: ClaimBudget | undefined;
+      if (typeof body.claimBudget === "object" && body.claimBudget !== null) {
+        const b = body.claimBudget as Record<string, unknown>;
+        if (typeof b.globalCap === "number" && Number.isInteger(b.globalCap) && b.globalCap >= 1) {
+          claimBudget = {
+            globalCap: b.globalCap,
+            ...(typeof b.source === "string" && /^[0-9a-f]{64}$/.test(b.source) ? { source: b.source } : {}),
+            ...(typeof b.sourceCap === "number" && Number.isInteger(b.sourceCap) && b.sourceCap >= 1
+              ? { sourceCap: b.sourceCap }
+              : {}),
+          };
+        }
+      }
+      return json(
+        await this.core.set({ name, mailboxId, address, allowNewName: body.allowNewName !== false, claimBudget }),
+      );
     }
     if (path === "/release") {
       const mailboxId = str("mailboxId");
@@ -785,7 +879,11 @@ export class NameRegistry {
     if (path === "/consume") {
       const hash = str("hash");
       if (hash === null || !/^[0-9a-f]{64}$/.test(hash)) return json({ error: "Invalid body" }, 400);
-      return json({ ok: await this.core.consumeProof(hash) });
+      const writeCap =
+        typeof body.writeCap === "number" && Number.isInteger(body.writeCap) && body.writeCap >= 1
+          ? body.writeCap
+          : undefined;
+      return json(await this.core.consumeProofWithCap(hash, writeCap));
     }
     // Admin routes. index.ts checks the admin token before forwarding here.
     if (path === "/admin/get") {

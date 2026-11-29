@@ -792,3 +792,79 @@ describe("chatPubkey", () => {
     expect(await core.lookup("petr")).not.toHaveProperty("chatPubkey");
   });
 });
+
+describe("daily caps in NameRegistryCore", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const MB3 = "02" + "c".repeat(64);
+  const H = (n: number) => n.toString(16).padStart(64, "0");
+
+  it("enforces daily writeCap in consumeProofWithCap, resets on next UTC day, and allows unlimited when omitted", async () => {
+    const { core, advance } = setup();
+    expect(await core.consumeProofWithCap(H(1), 2)).toEqual({ ok: true });
+    expect(await core.consumeProofWithCap(H(1), 2)).toEqual({ ok: false, reason: "replay" });
+    expect(await core.consumeProofWithCap(H(2), 2)).toEqual({ ok: true });
+    expect(await core.consumeProofWithCap(H(3), 2)).toEqual({ ok: false, reason: "cap" });
+    // Rejected cap call did not consume H(3), and omitting writeCap (e.g. mine) still succeeds.
+    expect(await core.consumeProofWithCap(H(3))).toEqual({ ok: true });
+
+    advance(DAY_MS);
+    expect(await core.consumeProofWithCap(H(4), 2)).toEqual({ ok: true });
+  });
+
+  it("enforces global and per-source claimBudget atomically, spares address updates and failed claims, and prunes old days", async () => {
+    const { core, storage, advance } = setup();
+    const SRC1 = H(10);
+    const SRC2 = H(20);
+
+    // Failed claim (already taken) must not burn budget.
+    await core.set({ name: "pavel", mailboxId: MB1, address: A });
+    expect(
+      await core.set({ name: "pavel", mailboxId: MB2, address: B, claimBudget: { globalCap: 2, source: SRC1, sourceCap: 1 } }),
+    ).toEqual({ ok: false, error: "taken" });
+
+    // Address update on owned name must not burn or be blocked by claimBudget.
+    expect(
+      await core.set({ name: "pavel", mailboxId: MB1, address: B, claimBudget: { globalCap: 2, source: SRC1, sourceCap: 1 } }),
+    ).toMatchObject({ ok: true, action: "address-updated" });
+
+    // First claim from SRC1 succeeds and hits per-source cap (1).
+    expect(
+      await core.set({ name: "honza", mailboxId: MB2, address: B, claimBudget: { globalCap: 2, source: SRC1, sourceCap: 1 } }),
+    ).toMatchObject({ ok: true, action: "claimed" });
+    expect(
+      await core.set({ name: "jana", mailboxId: MB3, address: C, claimBudget: { globalCap: 2, source: SRC1, sourceCap: 1 } }),
+    ).toEqual({ ok: false, error: "closed" });
+
+    // SRC2 can still use the remaining global slot (2nd of 2).
+    expect(
+      await core.set({ name: "jana", mailboxId: MB3, address: C, claimBudget: { globalCap: 2, source: SRC2, sourceCap: 1 } }),
+    ).toMatchObject({ ok: true, action: "claimed" });
+
+    // Global cap reached.
+    expect(
+      await core.set({ name: "petr", mailboxId: MB3, address: C, claimBudget: { globalCap: 2, source: SRC2, sourceCap: 5 } }),
+    ).toEqual({ ok: false, error: "closed" });
+
+    // Two days later, old counter keys are pruned and budget resets.
+    advance(2 * DAY_MS);
+    expect(
+      await core.set({ name: "petr", mailboxId: MB3, address: C, claimBudget: { globalCap: 2, source: SRC1, sourceCap: 1 } }),
+    ).toMatchObject({ ok: true, action: "renamed" });
+    const oldCounterKeys = [...storage.data.keys()].filter((k) => k.startsWith("c:") && !k.includes("1970-01-03"));
+    expect(oldCounterKeys).toEqual([]);
+  });
+
+  it("drains a stale counter backlog larger than one prune batch, a few keys per capped call", async () => {
+    const { core, storage, advance } = setup();
+    for (let i = 0; i < 500; i++) await storage.put(`c:1970-01-01:src:${H(i)}`, 1);
+    advance(2 * DAY_MS);
+    const stale = () => [...storage.data.keys()].filter((k) => k.startsWith("c:1970-01-01")).length;
+    let calls = 0;
+    while (stale() > 0 && calls < 100) {
+      await core.consumeProofWithCap(H(1000 + calls), 1000);
+      calls++;
+    }
+    expect(stale()).toBe(0);
+    expect(calls).toBeLessThanOrEqual(25);
+  });
+});

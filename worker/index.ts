@@ -2537,19 +2537,20 @@ async function proveNameMailbox(
   // bounds unverified attempts (each one a call to the Ark server) is the
   // per-IP limiter in readAuthorizedNameWrite.
   //
-  // `mine` is not a name write from the registry's
-  // point of view (mine only refreshes lastSeenAt, at most once a day per
-  // name), so it skips it: the cap is a KV write per call, and the account
-  // has a small daily KV write budget in total. Counting `mine` let a thousand throwaway
-  // wallets' profile opens lock every real name write out and starve the push
-  // subscription writes that share the same budget.
-  if (countsAsWrite && !(await allowUnderDailyCap(env, "name-write-cap", DAILY_NAME_WRITE_CAP))) {
-    return jsonError(429, "Daily name limit reached, try again tomorrow.");
-  }
-  // Last, so a request that failed anything above does not use up the token.
-  const used = await callNameRegistry<{ ok: boolean }>(env, "/consume", { hash: await sha256Hex(mailboxAuthorization) });
+  // `mine` is not a name write from the registry's point of view (mine only
+  // refreshes lastSeenAt, at most once a day per name), so it skips the daily
+  // write cap. Counting `mine` would let throwaway wallets' profile opens lock
+  // real name writes out. Both proof consumption and the cap check run
+  // atomically inside NameRegistry's /consume call.
+  const used = await callNameRegistry<{ ok: boolean; reason?: "replay" | "cap" }>(env, "/consume", {
+    hash: await sha256Hex(mailboxAuthorization),
+    ...(countsAsWrite ? { writeCap: DAILY_NAME_WRITE_CAP } : {}),
+  });
   if (!used) return jsonError(502, "Name registry unavailable.");
-  if (!used.ok) return jsonError(403, "Invalid mailbox authorization.");
+  if (!used.ok) {
+    if (used.reason === "cap") return jsonError(429, "Daily name limit reached, try again tomorrow.");
+    return jsonError(403, "Invalid mailbox authorization.");
+  }
   return null;
 }
 
@@ -2580,21 +2581,21 @@ async function handleNameSet(request: Request, env: Env, ctx: ExecutionContext):
   if (proofError) return proofError;
 
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const sourceKey = `name-claim-src:${await sha256Hex(guardPrefix(ip))}:${utcDay()}`;
-  const globalKey = `name-claim-cap:${utcDay()}`;
-  const allowNewName =
-    (await dailyCount(env, globalKey)) < DAILY_NAME_CLAIM_CAP &&
-    (ip === "unknown" || (await dailyCount(env, sourceKey)) < DAILY_NAME_CLAIM_CAP_PER_SOURCE);
+  const source = ip === "unknown" ? undefined : await sha256Hex(guardPrefix(ip));
 
   const result = await callNameRegistry<
     { ok: true; action: string; name: string; address: string } | { ok: false; error: string }
-  >(env, "/set", { name: check.handle, mailboxId, address, allowNewName });
+  >(env, "/set", {
+    name: check.handle,
+    mailboxId,
+    address,
+    claimBudget: {
+      globalCap: DAILY_NAME_CLAIM_CAP,
+      ...(source ? { source, sourceCap: DAILY_NAME_CLAIM_CAP_PER_SOURCE } : {}),
+    },
+  });
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(NAME_SET_STATUS[result.error] ?? 400, result.error);
-  if (result.action === "claimed" || result.action === "renamed") {
-    await bumpDailyCount(env, globalKey);
-    if (ip !== "unknown") await bumpDailyCount(env, sourceKey);
-  }
   // The writer must see the new state at once (nameLookupCache.ts). A rename's
   // old name expires by itself within the cache TTL.
   await invalidateNameLookup(caches.default, check.handle);
