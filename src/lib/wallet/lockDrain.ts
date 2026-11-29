@@ -1,6 +1,6 @@
-// Decides whether a lock may terminate the wallet worker right away or must let the queue drain first.
-// Terminating drops everything queued behind a slow sync, which is what keeps the next unlock from waiting on it; it is
-// only allowed while everything queued or running is safe to kill halfway.
+// Decides when a lock may terminate the wallet worker. Terminating drops everything queued behind a slow sync, which
+// is what keeps the next unlock from waiting on it. A queued request has done nothing and is always dropped; only a
+// running one can be cut halfway, so the worker waits for a running request that is not safe to kill (createLockHalt).
 //
 // Not the spend policy's read sets: those mean "no money leaves to a third party", and several of their methods still
 // write state that a kill mid-call can leave half done. maintenanceDelegated can submit a round participation and die
@@ -61,7 +61,45 @@ export function mustFinishBeforeLock(payload: { type?: unknown; target?: unknown
   return true;
 }
 
-export function canTerminateOnLock(pending: Iterable<{ payload: { type?: unknown; target?: unknown; method?: unknown } }>): boolean {
-  for (const p of pending) if (mustFinishBeforeLock(p.payload)) return false;
-  return true;
+type LockPayload = { type?: unknown; target?: unknown; method?: unknown };
+
+// The worker side of a lock. Once halted, nothing queued may start (the caller checks `halted`), and each halt
+// callback fires as soon as no running request must finish first: a request that never started has done nothing.
+export interface LockHalt {
+  readonly halted: boolean;
+  halt(onSafeToTerminate: () => void): void;
+  // Wraps a request from the moment it starts running until it settles.
+  track<T>(payload: LockPayload, run: () => Promise<T>): Promise<T>;
+}
+
+export function createLockHalt(): LockHalt {
+  let halted = false;
+  const running = new Set<LockPayload>();
+  let waiters: (() => void)[] = [];
+  const release = (): void => {
+    if (!halted) return;
+    for (const r of running) if (mustFinishBeforeLock(r)) return;
+    const ready = waiters;
+    waiters = [];
+    for (const w of ready) w();
+  };
+  return {
+    get halted() {
+      return halted;
+    },
+    halt(onSafeToTerminate) {
+      halted = true;
+      waiters.push(onSafeToTerminate);
+      release();
+    },
+    track(payload, run) {
+      // A fresh object per call, so the same payload running twice is counted twice.
+      const entry = { ...payload };
+      running.add(entry);
+      return run().finally(() => {
+        running.delete(entry);
+        release();
+      });
+    },
+  };
 }

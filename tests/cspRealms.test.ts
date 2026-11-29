@@ -115,6 +115,16 @@ describe("per-realm CSP in public/_headers", () => {
     expect(directive(csp, "script-src")).toEqual(["'self'"]);
   });
 
+  it("the tip and donate pages add only the paid marker prefix to the page's policy", () => {
+    const page = cspOf(ruleFor("/*"));
+    for (const path of ["/tip*", "/donate"]) {
+      const csp = cspOf(ruleFor(path));
+      const connect = directive(csp, "connect-src");
+      expect(connect, path).toEqual([...directive(page, "connect-src").slice(0, 1), "https://data.spendrr.app/paid/", ...directive(page, "connect-src").slice(1)]);
+      expect(csp.replace(" https://data.spendrr.app/paid/", ""), path).toBe(page);
+    }
+  });
+
   it("the status page may reach only the probe Worker beside itself", () => {
     expect(directive(cspOf(ruleFor("/status*")), "connect-src")).toEqual([
       "'self'",

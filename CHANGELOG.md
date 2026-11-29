@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. "(beta)" marks what is behind the beta switch in Settings.
 
+## 2026-11-29: New bottom bar
+
+Codename: Frugal Ferret
+
+- Profile, Messages and Settings now sit in a bar at the bottom, within thumb reach.
+- On Receive, add an amount with one tap and pick the format from a menu.
+
 ## 2026-11-26: Messages for everyone
 
 Codename: Eager Egret

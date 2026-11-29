@@ -52,8 +52,18 @@
       ALLOWED_CROSS_ORIGIN[PUBLIC_DATA + "/history/" + currency + "-" + days + ".json"] = true;
     });
   });
+  // The tip page (/tip/<name>, /donate) also watches for its own invoice's paid
+  // marker, data.spendrr.app/paid/<payment hash> (worker/lnPaid.ts). The one
+  // pattern-shaped exception, and only in that realm: decided once, here, from
+  // the URL the page loaded with, before any other script runs, so a later
+  // history.pushState in the wallet page cannot switch it on. Exactly 64 hex
+  // characters, GET only, still our own bucket's domain.
+  var TIP_REALM = /^\/(tip(\/|$)|donate\/?$)/.test(window.location.pathname || "");
+  var PAID_MARKER_URL = /^https:\/\/data\.spendrr\.app\/paid\/[0-9a-f]{64}$/;
   function isAllowedCrossOrigin(request) {
-    return request.method === "GET" && Object.prototype.hasOwnProperty.call(ALLOWED_CROSS_ORIGIN, request.url);
+    if (request.method !== "GET") return false;
+    if (Object.prototype.hasOwnProperty.call(ALLOWED_CROSS_ORIGIN, request.url)) return true;
+    return TIP_REALM && PAID_MARKER_URL.test(request.url);
   }
 
   var realFetch = window.fetch.bind(window);

@@ -1,5 +1,6 @@
 // The dark manifest is a static copy of the light one with the two colours of
-// src/index.css's dark --bg; public/manifest-pick.js links one of them.
+// src/index.css's dark --bg; a Cloudflare URL Rewrite rule serves it for
+// /manifest.json when the spendrr_scheme cookie is dark (public/_headers).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

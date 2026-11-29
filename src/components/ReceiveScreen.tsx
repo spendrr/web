@@ -2,8 +2,11 @@
 // the screen, because every common wallet can pay it and the payer's wallet
 // asks for the amount itself. Ark and on-chain sit in a quiet row at the
 // bottom. Without a working address (none registered, switched off, or the
-// service refusing invoices) Ark is the default and Lightning becomes an
-// invoice made here for an amount.
+// service refusing invoices) Ark is the default.
+//
+// "+ Částka" on the default screen asks for an amount and shows a Lightning
+// invoice for it instead, also while the address works: some payers
+// (exchanges, merchants, wallets that cannot pay an address) need one.
 //
 // A payment to the address arrives as an Ark payment through the mailbox, so
 // Dashboard's Ark watch sees it like any other and the screen dissolves the
@@ -20,6 +23,8 @@ import { withTimeout } from "../lib/wallet/walletCall";
 import { surfaceError } from "../lib/appErrors";
 import { AmountField, useAmountEntry } from "./sheet/PaySheet";
 import { TruncatedAddress } from "./TruncatedAddress";
+import { OnchainIcon } from "./dashboard/icons";
+import "./ActionMenu.css";
 import "./ReceiveScreen.css";
 
 // "ln" is the Lightning address, "lightning" an invoice from this wallet.
@@ -74,6 +79,65 @@ function CopiedIcon() {
   );
 }
 
+function PlusIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+// Lightning and Ark in the format menu are Lucide's (ISC, https://lucide.dev)
+// "zap" and "ship" from lucide-static 1.83.0, on its 24 grid with its 2 line.
+// On-chain keeps the app's filled Bitcoin mark (dashboard/icons.tsx).
+const LUCIDE = {
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+} as const;
+
+function LightningIcon() {
+  return (
+    <svg {...LUCIDE}>
+      <path d="M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z" />
+    </svg>
+  );
+}
+
+function ArkIcon() {
+  return (
+    <svg {...LUCIDE}>
+      <path d="M12 2v2" />
+      <path d="M12 9.189V13" />
+      <path d="M19 12V6a2 2 0 00-2-2H7a2 2 0 00-2 2v6" />
+      <path d="M19.38 19A11.6 11.6 0 0021 13l-8.188-3.639a2 2 0 00-1.624 0L3 13.001a11.6 11.6 0 002.81 7.76" />
+      <path d="M2 20c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1s1.2 1 2.5 1c2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+    </svg>
+  );
+}
+
+const FORMAT_ICON = { ln: <LightningIcon />, ark: <ArkIcon />, onchain: <OnchainIcon /> } as const;
+
+function ChevronIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="m7 10 5 5 5-5" />
+    </svg>
+  );
+}
+
 function ShareIcon() {
   return (
     <svg {...ICON}>
@@ -101,6 +165,7 @@ export default function ReceiveScreen({
   currency,
   onQrCopied,
   dissolving,
+  formatPicker = "menu",
 }: {
   wallet: WalletClient;
   format: ReceiveFormat;
@@ -120,6 +185,9 @@ export default function ReceiveScreen({
   currency: FiatCurrency;
   onQrCopied: () => void;
   dissolving: boolean;
+  // Lab only while the two are compared: a segmented switch, or one quiet
+  // button that opens a small menu.
+  formatPicker?: "switch" | "menu";
 }) {
   const t = useT();
   const lang = useLang();
@@ -225,14 +293,64 @@ export default function ReceiveScreen({
     setInvoiceError(null);
   };
 
-  const others = (
+  // The amount is not a format: it belongs to the main screen (the address,
+  // or Ark without one) and turns its QR into an invoice for that amount. The
+  // bottom row only ever lists where to pay, never "how much".
+  const home: ReceiveFormat = lnUsable ? "ln" : "ark";
+  const composing = shown === "lightning" && !invoice;
+  const paid = shown === "lightning" && invoice?.status === "paid" && !dissolving;
+  const withoutAmount = () => {
+    onCancelInvoice();
+    amount.reset();
+    setNote("");
+    setInvoiceError(null);
+    onFormatChange(home);
+  };
+  // Every format a payer can use from here, the current one included, so the
+  // switch also says where you are. The amount step and the invoice belong
+  // to the default format.
+  const formats = (
     [
-      { key: "ln", label: "Lightning" },
-      { key: "lightning", label: "Lightning" },
-      { key: "ark", label: "Ark" },
-      { key: "onchain", label: "On-chain" },
+      { key: "ln", label: "Lightning", hint: t("Většina peněženek") },
+      { key: "ark", label: "Ark", hint: t("Jen Spendrr a Ark peněženky") },
+      { key: "onchain", label: "On-chain", hint: t("Z burzy, pomalejší") },
     ] as const
-  ).filter((o) => o.key !== shown && (o.key === "ln" ? lnUsable : o.key === "lightning" ? !lnUsable : true));
+  ).filter((o) => o.key !== "ln" || lnUsable);
+  const pickFormat = (key: ReceiveFormat) => {
+    if (key === selected && shown !== "lightning") return;
+    if (key === home && shown === "lightning") withoutAmount();
+    else onFormatChange(key);
+  };
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+  const selected: ReceiveFormat = shown === "lightning" ? home : shown;
+
+  // Adds or removes the amount; sits first in the bottom row, before the
+  // format menu, since both change what the QR is.
+  const amountToggle =
+    shown === home ? (
+      <button type="button" className="rcv-chip" onClick={() => onFormatChange("lightning")}>
+        <PlusIcon />
+        {t("Částka")}
+      </button>
+    ) : paid ? (
+      <button type="button" className="rcv-chip" onClick={newInvoice}>
+        <PlusIcon />
+        {t("Další částka")}
+      </button>
+    ) : shown === "lightning" && invoice ? (
+      <button type="button" className="rcv-chip" onClick={withoutAmount}>
+        <CloseIcon />
+        {t("Bez částky")}
+      </button>
+    ) : null;
 
   const subline =
     shown === "ark" && lnUsable
@@ -281,7 +399,7 @@ export default function ReceiveScreen({
     );
 
   let body;
-  if (shown === "lightning" && !invoice) {
+  if (composing) {
     body = (
       <form
         className="rcv-compose"
@@ -301,7 +419,7 @@ export default function ReceiveScreen({
         />
         {invoiceError && <p className="sht-error">{invoiceError}</p>}
         <button type="submit" className="primary rcv-create" disabled={creating}>
-          {creating ? t("Vytvářím fakturu…") : t("Vytvořit fakturu")}
+          {creating ? t("Vytvářím…") : t("Vytvořit QR")}
         </button>
       </form>
     );
@@ -309,23 +427,24 @@ export default function ReceiveScreen({
     const sats = invoice.invoice.amountSats;
     const invoiceNote = noteFor?.hash === invoice.invoice.paymentHash ? noteFor.note : null;
     const sub = [rate ? `≈ ${formatFiat(satsToFiat(sats, rate), currency)}` : null, invoiceNote].filter(Boolean).join(" · ");
-    body =
-      invoice.status === "paid" && !dissolving ? (
-        <p className="rcv-paid">{t("Faktura zaplacena")}</p>
-      ) : (
-        <>
-          {qr}
-          {/* No "waiting" line: the QR being up is the waiting state, and the
-              payment's arrival has its own animation. */}
-          <div className="sht-bigamount">
-            <div className="sht-bigamount-sats">
-              {fmt(sats)} <span className="sht-bigamount-unit">sats</span>
-            </div>
-            {sub && <div className="rcv-invoice-sub">{sub}</div>}
-          </div>
-          {actions}
-        </>
-      );
+    body = paid ? (
+      <>
+        <p className="rcv-paid">{t("Zaplaceno")}</p>
+      </>
+    ) : (
+      <>
+        {qr}
+        {/* The amount takes the address's place; tapping it goes back to the
+            amount step with the same amount and note. */}
+        <button type="button" className="sht-bigamount rcv-amount" onClick={onCancelInvoice} title={t("Změnit částku")}>
+          <span className="sht-bigamount-sats">
+            {fmt(sats)} <span className="sht-bigamount-unit">sats</span>
+          </span>
+          {sub && <span className="rcv-invoice-sub">{sub}</span>}
+        </button>
+        {actions}
+      </>
+    );
   } else {
     body = (
       <>
@@ -363,27 +482,80 @@ export default function ReceiveScreen({
       <div key={`${shown}:${invoice ? invoice.invoice.paymentHash : ""}`} className="rcv-body">
         {body}
       </div>
-      <nav className="rcv-formats" aria-label={t("Jiný formát")}>
-        {shown === "lightning" && invoice && (
-          <span>
-            <button type="button" className="rcv-format" onClick={newInvoice}>
-              {invoice.status === "paid" ? t("Nová faktura") : t("Jiná částka")}
-            </button>
-          </span>
-        )}
-        {others.map((o, i) => (
-          <span key={o.key}>
-            {(i > 0 || (shown === "lightning" && invoice)) && (
-              <span className="rcv-dot" aria-hidden="true">
-                ·
-              </span>
-            )}
-            <button type="button" className="rcv-format" onClick={() => onFormatChange(o.key)}>
-              {o.label}
-            </button>
-          </span>
-        ))}
-      </nav>
+      {composing ? (
+        <nav className="rcv-formats">
+          <button type="button" className="rcv-format" onClick={withoutAmount}>
+            {t("Zrušit")}
+          </button>
+        </nav>
+      ) : (
+        formatPicker === "switch" ? (
+          <div className="rcv-formats rcv-formats-stack">
+            {amountToggle}
+            <div className="mode-toggle rcv-switch" role="tablist" aria-label={t("Formát")}>
+              {formats.map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={o.key === selected}
+                  className={o.key === selected ? "active" : undefined}
+                  onClick={() => pickFormat(o.key)}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="rcv-formats rcv-formats-row">
+            {amountToggle}
+            <div className="amenu-host rcv-menu-host">
+              <button
+                type="button"
+                className={`rcv-chip rcv-more${menuOpen ? " is-open" : ""}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                {t("Jiný formát")}
+                <ChevronIcon />
+              </button>
+              {menuOpen && (
+                <>
+                  <div className="amenu-scrim" onClick={() => setMenuOpen(false)} />
+                  <div className="amenu rcv-menu" role="menu">
+                    {formats.map((o) => (
+                      <button
+                        key={o.key}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={o.key === selected}
+                        className={`amenu-item${o.key === selected ? " is-current" : ""}`}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          pickFormat(o.key);
+                        }}
+                      >
+                        <span className="amenu-item-icon">{FORMAT_ICON[o.key]}</span>
+                        <span className="amenu-item-text">
+                          <span className="amenu-item-label">{o.label}</span>
+                          <span className="amenu-item-hint">{o.hint}</span>
+                        </span>
+                        {o.key === selected && (
+                          <span className="rcv-menu-check">
+                            <CopiedIcon />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )
+      )}
     </div>
   );
 }

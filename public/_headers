@@ -37,6 +37,17 @@
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'none'
 
+# The tip page (/tip/<name>, /donate): the page's own files plus the paid markers
+# of its invoices (a path prefix, data.spendrr.app/paid/; fetch-guard.js narrows it
+# to 64 hex characters and to this realm only).
+/tip*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://data.spendrr.app/paid/ https://data.spendrr.app/price.json https://data.spendrr.app/fees.json https://data.spendrr.app/tip.json https://data.spendrr.app/lnaddr.json https://data.spendrr.app/names.bin https://data.spendrr.app/history/czk-1.json https://data.spendrr.app/history/czk-7.json https://data.spendrr.app/history/czk-30.json https://data.spendrr.app/history/czk-90.json https://data.spendrr.app/history/czk-365.json https://data.spendrr.app/history/eur-1.json https://data.spendrr.app/history/eur-7.json https://data.spendrr.app/history/eur-30.json https://data.spendrr.app/history/eur-90.json https://data.spendrr.app/history/eur-365.json https://data.spendrr.app/history/usd-1.json https://data.spendrr.app/history/usd-7.json https://data.spendrr.app/history/usd-30.json https://data.spendrr.app/history/usd-90.json https://data.spendrr.app/history/usd-365.json; worker-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+
+/donate
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://data.spendrr.app/paid/ https://data.spendrr.app/price.json https://data.spendrr.app/fees.json https://data.spendrr.app/tip.json https://data.spendrr.app/lnaddr.json https://data.spendrr.app/names.bin https://data.spendrr.app/history/czk-1.json https://data.spendrr.app/history/czk-7.json https://data.spendrr.app/history/czk-30.json https://data.spendrr.app/history/czk-90.json https://data.spendrr.app/history/czk-365.json https://data.spendrr.app/history/eur-1.json https://data.spendrr.app/history/eur-7.json https://data.spendrr.app/history/eur-30.json https://data.spendrr.app/history/eur-90.json https://data.spendrr.app/history/eur-365.json https://data.spendrr.app/history/usd-1.json https://data.spendrr.app/history/usd-7.json https://data.spendrr.app/history/usd-30.json https://data.spendrr.app/history/usd-90.json https://data.spendrr.app/history/usd-365.json; worker-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+
 # The status page reads the probe Worker on its own account (public/status.js).
 /status*
   ! Content-Security-Policy
@@ -47,3 +58,20 @@
 # index.html keeps max-age=0, which is what picks up a new deploy.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Light or dark manifest on ONE URL. An installed Android app (WebAPK) bakes its
+# system bar colours from the manifest at the URL it was installed with, so the
+# page linking a second file in dark mode never reaches it. A Cloudflare URL
+# Rewrite rule on the zone (dashboard, not in this repo) sends /manifest.json to
+# /manifest-dark.json when the spendrr_scheme cookie is dark (src/lib/ui/theme.ts),
+# before the Worker, so it stays a plain asset request. A cookie, not the
+# Sec-CH-Prefers-Color-Scheme hint: the hint follows the OS, not the in-app
+# theme, and Brave never sends it.
+# Both manifest paths are listed because a rule may match the rewritten path.
+/manifest.json
+  Cache-Control: no-cache
+  Vary: Cookie
+
+/manifest-dark.json
+  Cache-Control: no-cache
+  Vary: Cookie

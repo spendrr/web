@@ -64,6 +64,7 @@ import {
   type PrepareResult,
   type PrepareSource,
   type SpendAuth,
+  WALLET_LOCKED_MESSAGE,
   WALLET_NOT_OPEN,
 } from "./walletSession";
 import {
@@ -82,6 +83,7 @@ import { createIdbLimitsStore, deriveLimitsKey } from "./limitsStorage";
 import { RECORD_UNVERIFIED, acceptUnverified, deriveRecordSealKey, listUnverified, recordSeal } from "./recordSeal";
 import type { LimitChange, LimitChangeOutcome } from "./spendLimits";
 import { refreshAndRelease } from "./refreshSubmit";
+import { createLockHalt } from "./lockDrain";
 import { pendingRoundInputIds } from "./roundInputs";
 
 const NETWORK: Network = IS_REGTEST ? "Regtest" : IS_SIGNET ? "Signet" : "Bitcoin";
@@ -166,6 +168,8 @@ export type Request =
   | { id: number; type: "recordSeal"; op: { kind: "status" } | { kind: "accept"; auth?: SpendAuth; only: string[] } }
   | { id: number; type: "call"; target: "wallet" | "onchain"; method: string; args: unknown[]; auth?: SpendAuth }
   | { id: number; type: "close" }
+  // A lock (bark.ts closeWallet): answered outside the queue once the worker may be terminated (createLockHalt).
+  | { id: number; type: "lockHalt" }
   // Money chat (beta): posts the session's chat key into `port`. See
   // sessionChatKey below for what that does and does not protect.
   | { id: number; type: "chatKey"; port: MessagePort }
@@ -994,7 +998,21 @@ async function exportChatNsec(auth: SpendAuth | undefined): Promise<string> {
   return nsec;
 }
 
+// A lock terminates this worker (bark.ts closeWallet). Decided here, where "running" is known exactly: once halted,
+// no queued call starts, and lockHalt is answered as soon as nothing that must not be cut halfway is running.
+const lockHalt = createLockHalt();
+
 export function handleMessage(msg: Request) {
+  if (msg.type === "lockHalt") {
+    self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
+    lockHalt.halt(() => self.postMessage({ id: msg.id, ok: true, result: undefined } satisfies Response));
+    return;
+  }
+  // Nothing new starts once halted: the page has locked and is about to terminate this worker.
+  if (lockHalt.halted) {
+    self.postMessage({ id: msg.id, ok: false, error: WALLET_LOCKED_MESSAGE } satisfies Response);
+    return;
+  }
   // The chat key is answered at once, not behind the queue: it touches no
   // wallet and no WASM, only the session's key (set and dropped by queued
   // open/close), and right after an unlock the queue can be busy syncing for
@@ -1011,7 +1029,7 @@ export function handleMessage(msg: Request) {
   }
   if (msg.type === "chatNsec") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
-    exportChatNsec(msg.auth).then(
+    lockHalt.track(msg, () => exportChatNsec(msg.auth)).then(
       (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
       (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
     );
@@ -1019,20 +1037,24 @@ export function handleMessage(msg: Request) {
   }
   if (msg.type === "limits") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
-    runLimitsOp(msg.op).then(
+    lockHalt.track(msg, () => runLimitsOp(msg.op)).then(
       (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
       (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
     );
     return;
   }
   queue = queue.then(async () => {
+    if (lockHalt.halted) {
+      self.postMessage({ id: msg.id, ok: false, error: WALLET_LOCKED_MESSAGE } satisfies Response);
+      return;
+    }
     // Before any await inside runRequest: this is the transition from
     // "queued" to "running", and the client rearms its watchdog on it.
     const started: StartedNotice = { id: msg.id, started: true };
     self.postMessage(started);
     const sealMark = recordSeal.violationCount();
     try {
-      const result = await runRequest(msg);
+      const result = await lockHalt.track(msg, () => runRequest(msg));
       const response: Response = { id: msg.id, ok: true, result, seal: recordSeal.violationCount() };
       self.postMessage(response);
     } catch (err) {

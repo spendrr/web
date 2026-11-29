@@ -258,6 +258,19 @@ function dayGroupHeader(d: Date, t: (cs: string) => string, lang: Lang): { label
 
 const HISTORY_ROW_HANDLE_MAX = 5;
 
+// Home list: the row says when in words a person uses ("Dnes 10:31", "Včera 09:43", "26. 11. 10:23"),
+// since that list has no day headers and a bare time reads as today.
+function rowDayTime(d: Date, t: (cs: string) => string, lang: Lang): string {
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86_400_000);
+  const time = d.toLocaleTimeString(localeFor(lang), { hour: "2-digit", minute: "2-digit" });
+  if (diffDays === 0) return `${t("Dnes")} ${time}`;
+  if (diffDays === 1) return `${t("Včera")} ${time}`;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const date = d.toLocaleDateString(localeFor(lang), sameYear ? { day: "numeric", month: "numeric" } : { day: "numeric", month: "numeric", year: "numeric" });
+  return `${date} ${time}`;
+}
+
 // Motion design: the home list staggers in only on the first history read of
 // a page load, not every time Home is shown again.
 let homeListStaggered = false;
@@ -401,7 +414,12 @@ export const HistoryPanel = memo(function HistoryPanel({
   let rowIndex = 0;
   const renderRow = (
     m: Movement,
-    { dateInHeader, seconds = true, leavingRow = false }: { dateInHeader: boolean; seconds?: boolean; leavingRow?: boolean },
+    {
+      dateInHeader,
+      seconds = true,
+      leavingRow = false,
+      homeRow = false,
+    }: { dateInHeader: boolean; seconds?: boolean; leavingRow?: boolean; homeRow?: boolean },
   ) => {
     const staggerIndex = rowIndex++;
     const positive = m.effectiveBalanceSats >= 0;
@@ -436,11 +454,14 @@ export const HistoryPanel = memo(function HistoryPanel({
     ) : (
       <div className={positive ? "amount positive" : "amount negative"}>
         {positive ? "+" : ""}
-        {m.effectiveBalanceSats.toLocaleString(localeFor(lang))} sats
+        {m.effectiveBalanceSats.toLocaleString(localeFor(lang))}
+        <span className="history-unit"> sats</span>
       </div>
     );
     const createdAt = new Date(m.createdAt);
-    const timeLabel = dateInHeader
+    const timeLabel = homeRow
+      ? rowDayTime(createdAt, t, lang)
+      : dateInHeader
       ? createdAt.toLocaleTimeString(localeFor(lang), seconds ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" })
       : createdAt.toLocaleString(localeFor(lang), {
           day: "numeric",
@@ -500,29 +521,67 @@ export const HistoryPanel = memo(function HistoryPanel({
           {statusTone === "pending" && <HistoryIconRing tone={statusTone} />}
         </div>
         <div className="history-info">
-          <div className="history-kind">
-            {isRefreshMovement(m)
-              ? t("Obnova mincí")
-              : failed && PAYMENT_KINDS.has(movementKind(m))
-                ? canceled
-                  ? t("Platba zrušena")
-                  : t("Platba selhala")
-                : historyKindName(movementKind(m), t)}
-            {!isRefreshMovement(m) && !LIGHTNING_KINDS.has(movementKind(m)) && !m.lightningInvoice && (() => {
-              const n = (positive ? null : nameForPayment(m)) ?? (isBeta ? chatPayments.get(m.id)?.name : null) ?? null;
-              // A long name would crowd the amount out of the row; the detail still shows it.
-              return n && n.length <= HISTORY_ROW_HANDLE_MAX ? <span className="history-handle"> @{n}</span> : null;
-            })()}
-          </div>
-          <div className="muted small history-sub">
-            {isBeta && chatPayments.get(m.id)?.note && (
+          {(() => {
+            const kind = movementKind(m);
+            const lightning = LIGHTNING_KINDS.has(kind) || !!m.lightningInvoice;
+            const peer =
+              isRefreshMovement(m) || lightning
+                ? null
+                : ((positive ? null : nameForPayment(m)) ?? (isBeta ? chatPayments.get(m.id)?.name : null) ?? null);
+            const note = isBeta ? chatPayments.get(m.id)?.note : undefined;
+            if (homeRow) {
+              // Home list: who, or what happened, as the title; the rail (Ark, Lightning) is left to the detail.
+              const plainPayment = !failed && !isRefreshMovement(m) && PAYMENT_KINDS.has(kind) && kind !== "board";
+              const title = isRefreshMovement(m)
+                ? t("Obnova mincí")
+                : failed && PAYMENT_KINDS.has(kind)
+                  ? canceled
+                    ? t("Platba zrušena")
+                    : t("Platba selhala")
+                  : peer
+                    ? `@${peer}`
+                    : plainPayment
+                      ? positive
+                        ? t("Přijato")
+                        : t("Odesláno")
+                      : historyKindName(kind, t);
+              return (
+                <>
+                  <div className="history-kind history-kind--home">{title}</div>
+                  <div className="muted small history-sub history-sub--home">
+                    <span className="history-note">
+                      {timeLabel}
+                      {note ? ` · ${note}` : null}
+                    </span>
+                  </div>
+                </>
+              );
+            }
+            return (
               <>
-                <span className="history-note">{chatPayments.get(m.id)?.note}</span>
-                {" · "}
+                <div className="history-kind">
+                  {isRefreshMovement(m)
+                    ? t("Obnova mincí")
+                    : failed && PAYMENT_KINDS.has(kind)
+                      ? canceled
+                        ? t("Platba zrušena")
+                        : t("Platba selhala")
+                      : historyKindName(kind, t)}
+                  {/* A long name would crowd the amount out of the row; the detail still shows it. */}
+                  {peer && peer.length <= HISTORY_ROW_HANDLE_MAX ? <span className="history-handle"> @{peer}</span> : null}
+                </div>
+                <div className="muted small history-sub">
+                  {note && (
+                    <>
+                      <span className="history-note">{note}</span>
+                      {" · "}
+                    </>
+                  )}
+                  {timeLabel}
+                </div>
               </>
-            )}
-            {timeLabel}
-          </div>
+            );
+          })()}
         </div>
         {statusTone && titleSaysFailed ? (
           amountEl
@@ -577,10 +636,10 @@ export const HistoryPanel = memo(function HistoryPanel({
         ))
       ) : mergedCard ? (
         <div className="history-home-bundle">
-          {history.map((m) => renderRow(m, { dateInHeader: true, seconds: false }))}
+          {history.map((m) => renderRow(m, { dateInHeader: true, seconds: false, homeRow: true }))}
           {leaving
             .filter((m) => !history.some((h) => h.id === m.id))
-            .map((m) => renderRow(m, { dateInHeader: true, seconds: false, leavingRow: true }))}
+            .map((m) => renderRow(m, { dateInHeader: true, seconds: false, leavingRow: true, homeRow: true }))}
         </div>
       ) : (
         history.map((m) => renderRow(m, { dateInHeader: false }))
@@ -820,20 +879,29 @@ function TxDetailModal({
   // it reads "Odesláno", which is all that is known.
   const onchainTone = onchainStatusTone(m.status);
   const statusCell = (() => {
-    if (!isOnchainKind) return <code>{movementStatusLabel(m.status, t)}</code>;
-    if (onchainTone !== "confirmed") return <code>{onchainStatusLabel(onchainTone, t, true)}</code>;
+    if (!isOnchainKind) return <strong>{movementStatusLabel(m.status, t)}</strong>;
+    if (onchainTone !== "confirmed") return <strong>{onchainStatusLabel(onchainTone, t, true)}</strong>;
     if (onchainDetail === undefined) return <span className="txd-skeleton" aria-label={t("Načítám…")} />;
     if (onchainDetail === null) {
-      return <code>{m.effectiveBalanceSats < 0 ? t("Odesláno") : movementStatusLabel(m.status, t)}</code>;
+      return <strong>{m.effectiveBalanceSats < 0 ? t("Odesláno") : movementStatusLabel(m.status, t)}</strong>;
     }
-    if (!onchainDetail.inBlock) return <code>{onchainStatusLabel("pending", t, true)}</code>;
+    if (!onchainDetail.inBlock) return <strong>{onchainStatusLabel("pending", t, true)}</strong>;
     if (onchainDetail.confirmations !== null) {
       return (
-        <code>{tf(t("{n} potvrzení"), { n: onchainDetail.confirmations.toLocaleString(localeFor(lang)) })}</code>
+        <strong>{tf(t("{n} potvrzení"), { n: onchainDetail.confirmations.toLocaleString(localeFor(lang)) })}</strong>
       );
     }
-    return <code>{onchainStatusLabel("confirmed", t)}</code>;
+    return <strong>{onchainStatusLabel("confirmed", t)}</strong>;
   })();
+  // An arkoor payment is instant and a Lightning one usually settles within
+  // seconds, so both times would read the same: then one row, just "Čas".
+  // Its subsystem is "bark.arkoor", the kind is just send/receive.
+  const showCreated = !(
+    m.completedAt &&
+    (m.subsystemName === "bark.arkoor" ||
+      m.subsystemKind === "arkoor" ||
+      Math.abs(new Date(m.completedAt).getTime() - new Date(m.createdAt).getTime()) < 60_000)
+  );
   const summary = (
     <div className="confirm-summary">
       <div className="info-row">
@@ -854,15 +922,7 @@ function TxDetailModal({
           </div>
         )
       )}
-      {/* An arkoor payment is instant and a Lightning one usually settles
-          within seconds, so both times would read the same. Its subsystem is
-          "bark.arkoor", the kind is just send/receive. */}
-      {!(
-        m.completedAt &&
-        (m.subsystemName === "bark.arkoor" ||
-          m.subsystemKind === "arkoor" ||
-          Math.abs(new Date(m.completedAt).getTime() - new Date(m.createdAt).getTime()) < 60_000)
-      ) && (
+      {showCreated && (
         <div className="info-row">
           <span>{t("Vytvořeno")}</span>
           <strong>{new Date(m.createdAt).toLocaleString(localeFor(lang))}</strong>
@@ -870,7 +930,7 @@ function TxDetailModal({
       )}
       {m.completedAt && (
         <div className="info-row">
-          <span>{t("Dokončeno")}</span>
+          <span>{showCreated ? t("Dokončeno") : t("Čas")}</span>
           <strong>{new Date(m.completedAt).toLocaleString(localeFor(lang))}</strong>
         </div>
       )}

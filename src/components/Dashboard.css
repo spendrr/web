@@ -1,7 +1,9 @@
+/* Standalone (Home Screen) runs edge to edge under a translucent status bar
+   (viewport-fit=cover); the inset is 0 in a browser tab. */
 .dashboard {
   max-width: 420px;
   margin: 0 auto;
-  padding: 24px 20px 64px;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 20px 64px;
   text-align: left;
 }
 
@@ -289,9 +291,8 @@
      .rd-col ghost trick below is what makes that safe to use again. */
   align-items: baseline;
   gap: 10px;
-  /* 0.85 is the size the headline already had from 100k sats up; every balance now starts there, so the steps
-     below (1M and up) still compound from it and 100k no longer shrinks anything. */
-  --balance-scale: 0.85;
+  /* Every balance starts at 0.75; the 1M step compounds from it and 100k shrinks nothing. */
+  --balance-scale: 0.75;
   /* Pinned to the tallest possible rendering (scale 1, i.e. unscaled) so
      the row's own height never depends on --balance-scale or on subtle
      baseline differences the rolling-digit markup introduces (an
@@ -323,14 +324,14 @@
   white-space: nowrap;
 }
 
-/* Compounding on purpose ("dalších 15%" from the already-reduced size, not
-   from the original) — 0.85 at 100k sats, 0.85 * 0.85 = 0.7225 at 1M. */
+/* Compounding on purpose ("dalších 15%" from the base size, not from the
+   unscaled one): 0.75 up to 1M sats, 0.75 * 0.85 = 0.6375 from 1M. */
 .balance-main--scale-100k {
-  --balance-scale: 0.85;
+  --balance-scale: 0.75;
 }
 
 .balance-main--scale-1m {
-  --balance-scale: 0.7225;
+  --balance-scale: 0.6375;
 }
 
 /* Hand-fitted, not compounding: "10 000 000" and "100 000 000" with "sats"
@@ -526,6 +527,9 @@
    item. State rules carry the .big-actions prefix to outrank App.css's
    generic button:hover/:active and ActionMenu.css's .amenu-anchor.is-holding. */
 .big-actions {
+  /* Outline and hard shadow. In dark the plain --border cream is lighter than the
+     page, so the shadow read as a glowing edge; a step toward the page calms it. */
+  --ba-line: var(--border);
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -542,8 +546,8 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 2.5px solid var(--border);
-  box-shadow: 2px 2px 0 var(--border);
+  border: 2.5px solid var(--ba-line);
+  box-shadow: 2px 2px 0 var(--ba-line);
   background: var(--surface);
   color: var(--text-h);
   transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.14s ease;
@@ -586,7 +590,7 @@
    pointers, since a touch :hover stays matched after the tap. */
 .big-actions .big-action-btn:hover:not(:disabled) {
   transform: none;
-  box-shadow: 2px 2px 0 var(--border);
+  box-shadow: 2px 2px 0 var(--ba-line);
 }
 
 @media (hover: hover) {
@@ -602,7 +606,7 @@
 .big-actions .big-action-btn.is-holding,
 .big-actions .big-action-btn.is-menu-open {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--border);
+  box-shadow: 0 0 0 var(--ba-line);
 }
 
 /* The same hard offset shadow every other button casts, so it presses the
@@ -615,10 +619,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2.5px solid var(--border);
+  border: 2.5px solid var(--ba-line);
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 2px 2px 0 var(--border);
+  box-shadow: 2px 2px 0 var(--ba-line);
   transition:
     transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1),
     box-shadow 0.14s ease;
@@ -636,19 +640,51 @@
 
 .big-actions .big-action-scan:hover:not(:disabled) {
   transform: none;
-  box-shadow: 2px 2px 0 var(--border);
+  box-shadow: 2px 2px 0 var(--ba-line);
 }
 
 @media (hover: hover) {
   .big-actions .big-action-scan:hover:not(:disabled) {
     transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--border);
+    box-shadow: 3px 3px 0 var(--ba-line);
   }
 }
 
 .big-actions .big-action-scan:active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--border);
+  box-shadow: 0 0 0 var(--ba-line);
+}
+
+/* Dark: a fainter line, and a fill lifted off the page so the button keeps its shape without a bright edge. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .big-actions {
+    --ba-line: color-mix(in srgb, var(--border) 32%, var(--bg));
+  }
+
+  :root:not([data-theme="light"]) .big-actions .big-action-btn {
+    background: #29241b;
+  }
+}
+
+:root[data-theme="dark"] .big-actions {
+  --ba-line: color-mix(in srgb, var(--border) 32%, var(--bg));
+}
+
+:root[data-theme="dark"] .big-actions .big-action-btn {
+  background: #29241b;
+}
+
+/* The lifted fill would otherwise outrank the pointer hover tint. */
+@media (hover: hover) {
+  :root[data-theme="dark"] .big-actions .big-action-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, #29241b 92%, var(--accent));
+  }
+}
+
+@media (hover: hover) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .big-actions .big-action-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, #29241b 92%, var(--accent));
+  }
 }
 
 /* The hold menu drops a little further below the row, clear of the taller
@@ -3192,4 +3228,227 @@ button.qr-torch-a11y {
   font-size: 15px;
   font-weight: 600;
   color: var(--success);
+}
+
+/* Home dock (experiment): Zprávy and Nastavení at the thumb, Profil as the
+   avatar in the header. Icon and label side by side, so it reads as two
+   buttons and not as tabs. Home only. */
+.dashboard.has-bottom-bar {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+/* Full-width strip behind the dock: the page colour fades in above it, so a
+   scrolled history row runs out under the dock instead of being cut by it. */
+.bottom-bar-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding: 22px 20px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 0%, transparent), var(--bg) 22px);
+  pointer-events: none;
+}
+
+/* The tap-to-pay pairing bubble (BumpOverlay.css) sits where the dock is: on a home with the dock it floats above
+   it instead, 12px clear of the dock's 66px. */
+.dashboard.has-bottom-bar .bump-bubble {
+  bottom: calc(78px + max(env(safe-area-inset-bottom), var(--kb, 0px)));
+}
+
+/* Under the Utility overlay (z-index 30): it slides over the dock and uncovers it again. */
+.bottom-bar-wrap--under {
+  z-index: 29;
+}
+
+.bottom-bar {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  margin: 0 auto;
+  padding: 4px;
+  background: var(--bg);
+  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.bottom-bar-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: 44px;
+  margin: 0;
+  padding: 0 18px 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-h);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.bottom-bar-btn:has(.cht-badge) {
+  gap: 13px;
+}
+
+.bottom-bar-btn:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+/* Tints only with a real pointer, like the header icons (design-v2.css): on
+   touch :active can stay matched after the tap, which left Zprávy looking
+   stuck once its full-screen panel opened over it. */
+@media (hover: hover) {
+  .bottom-bar-btn:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
+
+  .bottom-bar-btn:active:not(:disabled) {
+    background: var(--border-soft);
+  }
+}
+
+.bottom-bar-btn .cht-btn-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.bottom-bar-btn svg {
+  width: 20.33px;
+  height: 20.33px;
+}
+
+.bottom-bar-btn svg :is(path, circle, rect) {
+  stroke-width: 1.8;
+}
+
+/* Same optical centring as the header gear (design-v2.css). */
+.bottom-bar-gear svg {
+  transform: translateY(calc(-1.05 / 24 * 20.33px));
+}
+
+.bottom-bar-btn .cht-badge {
+  top: -8px;
+  right: -7px;
+  left: auto;
+}
+
+.bottom-bar-label {
+  line-height: 1;
+}
+
+.bottom-bar-sep {
+  width: 1.5px;
+  height: 22px;
+  background: color-mix(in srgb, var(--border) 18%, transparent);
+}
+
+/* Profil: the user's own avatar in the header's right corner. */
+.dashboard-header .header-me {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  box-shadow: none;
+  color: var(--text-h);
+  overflow: hidden;
+  transition:
+    opacity 0.22s var(--ease-out),
+    transform 0.22s var(--ease-out);
+}
+
+/* On Send and Receive: faded and out of reach (inert in Dashboard.tsx), so it eases in and out with the view. */
+.dashboard-header .header-me--away {
+  opacity: 0;
+  transform: scale(0.9);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-header .header-me {
+    transition: none;
+  }
+}
+
+.header-me-skeleton {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--border-soft) 37%, var(--surface-2) 63%);
+  background-size: 400% 100%;
+  animation: skeleton-pulse 1.4s ease infinite;
+}
+
+.dashboard-header .header-me:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.dashboard-header .header-me svg {
+  display: block;
+}
+
+/* The unit is a label, not an accent: orange stays for actions. */
+.balance-unit {
+  color: var(--muted);
+}
+
+.history-home-bundle .history-unit {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Home rows: name or result as the title, one line each. */
+.history-home-bundle .history-info {
+  min-width: 0;
+}
+
+.history-home-bundle .history-kind--home {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Missing backup: the one warning on the screen, one tappable pill. */
+button.gift-seed-banner {
+  width: auto;
+  margin: -26px auto 22px;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1.7px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+button.gift-seed-banner:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+button.gift-seed-banner svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+button.gift-seed-banner strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-h);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { encryptVaultBytes, saveVault, zeroBytes } from "../lib/vault/crypto";
 import { clearDeviceVault, decryptDeviceVaultBytes, markDeviceVaultChosen } from "../lib/vault/deviceVault";
 import { isPasswordStrong, passwordProblem, passwordStrengthLevel } from "../lib/vault/password";
-import { markNeedsSeedBackup } from "../lib/gift/giftStore";
+import { markNeedsSeedBackup, needsSeedBackup } from "../lib/gift/giftStore";
 import { useT } from "../lib/i18n";
 import { VAULT_PASSWORD_SET_EVENT, type PasswordSetupReason } from "../lib/vault/vaultAccess";
 import { SeedWordsScreen } from "./SeedBackupSheet";
@@ -12,8 +12,9 @@ import { COARSE_POINTER } from "../lib/ui/touch";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 
 // Turns a passwordless gift wallet (deviceVault.ts) into an ordinary one: the user picks a password, the seed is
-// re-encrypted under it, and then the 12 words are shown once with a "write it down" confirmation. Not dismissable:
-// it is shown on every open until it is done (except when opened from the dashboard banner, see the Sheet below).
+// re-encrypted under it, and then, unless the backup is already done, the 12 words are shown once with a "write it
+// down" confirmation. Not dismissable: it is shown on every open until it is done (except when opened from the
+// dashboard banner, see the Sheet below).
 //
 // Order matters: once the password vault is saved the device vault is dropped, so a close in the middle leaves a
 // normal password wallet plus the existing "back up your seed" banner (markNeedsSeedBackup) instead of a half state.
@@ -29,6 +30,10 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
   // Offered everywhere except where a payment needs the password: someone who chose no password still has to be able
   // to read the words (from the banner's "Zálohovat"), which are read straight from the device vault, left as it is.
   const [skip, setSkip] = useState(false);
+  // The words follow the password only while the seed is not backed up yet (a gift, the backup itself, or a wallet
+  // that never wrote them down). A wallet whose backup is done just gets the password: showing the words again would
+  // also flag the backup as missing until they are confirmed a second time.
+  const [withWords] = useState(() => reason === "gift" || reason === "backup" || needsSeedBackup());
 
   const mismatch = pw2.length > 0 && pw !== pw2;
   const problem = passwordProblem(pw);
@@ -70,11 +75,13 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
       }
       try {
         // The words are shown on the next screen; the vault itself is written first.
-        const phrase = new TextDecoder().decode(bytes);
+        const phrase = withWords ? new TextDecoder().decode(bytes) : "";
         const vault = await encryptVaultBytes(bytes, pw);
         saveVault(vault);
-        markNeedsSeedBackup();
-        setWords(phrase.trim().split(/\s+/));
+        if (withWords) {
+          markNeedsSeedBackup();
+          setWords(phrase.trim().split(/\s+/));
+        }
       } finally {
         zeroBytes(bytes);
       }
@@ -86,7 +93,8 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
       }
       setPw("");
       setPw2("");
-      setStage("seed");
+      if (withWords) setStage("seed");
+      else closeThen(onDone);
     } catch (e) {
       console.error("[password setup]", e);
       setDone(false);

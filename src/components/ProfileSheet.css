@@ -18,6 +18,7 @@
 
 /* The suggested name sits under the explanation as a field-like row: the name is what you take, the link swaps it. */
 .prf-suggest {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -84,8 +85,12 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+/* App.css's button:disabled brings back the offset shadow, which outranks the plain class: without this the swap
+   button grows an outline while the name is being claimed. */
 .prf-suggest-swap:disabled {
   opacity: 0.5;
+  box-shadow: none;
+  transform: none;
 }
 
 .prf-preview {
@@ -174,6 +179,26 @@
   font-size: 17px;
   font-weight: 700;
   text-align: center;
+}
+
+/* The Lightning address step's claim: the whole address on one line, never broken at the name's hyphen, sized down
+   to fit beside the swap button (the box minus its padding, gap and the 40 px button; ~0.6 em per character). */
+.prf-suggest-addr {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-size: min(22px, calc((100cqw - 74px) / (var(--chars) * 0.6)));
+}
+
+/* The domain muted after the name, the service note above the button. */
+.prf-suggest-domain {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.prf-claim-note {
+  margin: 0;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .prf-ln-confirm .prf-ln-note {

@@ -1118,12 +1118,12 @@ function App() {
     // Capture the live wallet (if any is open) before flipping the screen —
     // Dashboard's own unmount cleanup also calls closeWallet(), but that's
     // fire-and-forget from a React cleanup function, so it can't be awaited
-    // here. closeWallet() waits for the worker's request queue to drain
-    // before it calls wallet.free(), so deleting the IndexedDB only after
-    // that resolves is deterministic — no guessed delay, and no risk of the
-    // delete request landing while the worker still has the DB open, which
-    // would make Wallet.open reject a different future mnemonic as
-    // "incorrect mnemonic".
+    // here. closeWallet() resolves only once the worker that held the wallet
+    // is terminated (after any running call that must not be cut, see
+    // lockDrain.ts), so the delete never starts while a live worker still
+    // uses the DB, which would make Wallet.open reject a different future
+    // mnemonic as "incorrect mnemonic". A connection the terminated worker
+    // has not closed yet only delays the delete (onblocked, deleteDb).
     const liveWallet = screen.kind === "ready" ? screen.wallet : null;
     backupTriggerRef.current?.cancel();
     backupTriggerRef.current = null;

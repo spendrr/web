@@ -2,6 +2,11 @@
 // calls any LNURL wallet makes (callback, then LUD-21 verify), driven from the
 // public profile page so a visitor without a Lightning wallet at hand can still
 // get an invoice for a chosen amount. Nothing here spends anything.
+//
+// Watching for the payment reads the invoice's paid marker on the CDN
+// (worker/lnPaid.ts), which costs no Worker request; verify is only the slow
+// fallback.
+import { PUBLIC_DATA_ORIGIN } from "../publicData";
 
 export const TIP_MIN_SATS = 100; // mirrors MIN_SENDABLE_MSAT in worker/lnurl.ts
 export const TIP_MAX_SATS = 1_000_000; // mirrors MAX_SENDABLE_MSAT
@@ -66,4 +71,42 @@ export async function tipSettled(verify: string, signal?: AbortSignal): Promise<
   } catch {
     return false;
   }
+}
+
+// The payment hash at the end of our own verify URL (readTipResponse accepts no other).
+export function paidMarkerUrl(verify: string): string | null {
+  const m = /\/api\/lnurlp\/verify\/([0-9a-f]{64})$/.exec(verify);
+  return m ? `${PUBLIC_DATA_ORIGIN}/paid/${m[1]}` : null;
+}
+
+export type PaidMarker = "paid" | "unpaid" | "unreadable";
+
+/**
+ * "paid" once the invoice's paid marker exists, "unpaid" on a 404, and
+ * "unreadable" for anything else (a CORS or network failure, another status):
+ * the page then cannot see the marker at all and must lean on verify.
+ */
+export async function tipPaidMarker(verify: string, signal?: AbortSignal): Promise<PaidMarker> {
+  const url = paidMarkerUrl(verify);
+  if (!url) return "unreadable";
+  try {
+    // no-store: a remembered 404 would hide the marker once it appears.
+    const res = await fetch(url, { signal, cache: "no-store" });
+    if (res.ok) return "paid";
+    return res.status === 404 ? "unpaid" : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+// Verify is a Worker request. While the marker reads fine it is only the slow
+// fallback for a failed marker write; while the marker cannot be read it is the
+// page's only signal, at the pace the page polled before markers existed.
+export const VERIFY_FALLBACK_MS = 60_000;
+export const VERIFY_UNREADABLE_MS = 3000;
+
+export function shouldAskVerify(marker: PaidMarker, nowMs: number, lastVerifyMs: number): boolean {
+  if (marker === "paid") return false;
+  const gap = marker === "unreadable" ? VERIFY_UNREADABLE_MS : VERIFY_FALLBACK_MS;
+  return nowMs - lastVerifyMs >= gap;
 }

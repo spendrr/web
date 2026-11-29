@@ -26,9 +26,24 @@ function resolvedTheme(pref: ThemePreference): "light" | "dark" {
 // has an explicit in-app override, or the system theme flips while the app
 // is open), the icons can end up invisible against the real background.
 function syncThemeColorMeta(pref: ThemePreference): void {
+  const theme = resolvedTheme(pref);
+  syncManifestCookie(theme);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) return;
-  meta.setAttribute("content", resolvedTheme(pref) === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
+  meta.setAttribute("content", theme === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
+}
+
+// The Android system bars of an installed app take their colour from the
+// manifest, which the browser fetches itself, so it cannot see the in-app
+// theme. This cookie carries the theme actually on screen; index.html links
+// the manifest with crossorigin="use-credentials" so the cookie goes along,
+// and a Cloudflare URL Rewrite rule on the zone serves /manifest-dark.json
+// for /manifest.json when it says dark (public/_headers). Nothing else reads
+// it. Renaming it or its values breaks that rule.
+const MANIFEST_SCHEME_COOKIE = "spendrr_scheme";
+
+function syncManifestCookie(theme: "light" | "dark"): void {
+  document.cookie = `${MANIFEST_SCHEME_COOKIE}=${theme}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
 }
 
 export function applyTheme(pref: ThemePreference): void {

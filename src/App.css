@@ -2,7 +2,8 @@
   max-width: 440px;
   margin: 0 auto;
   min-height: 100svh;
-  padding: 56px 24px;
+  /* Below the status bar in standalone (viewport-fit=cover); 0 in a browser tab. */
+  padding: calc(56px + env(safe-area-inset-top, 0px)) 24px 56px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -933,6 +934,12 @@ textarea:focus {
     color 0.35s var(--ease-out),
     border-color 0.35s var(--ease-out),
     box-shadow 0.35s var(--ease-out);
+}
+
+/* In a sheet it spans the sheet like its other main buttons (.sht-wide); onboarding's column already does that. */
+.sht-sheet .mnemonic-next {
+  width: 100%;
+  margin: 4px 0 0;
 }
 
 .mnemonic-next-label {

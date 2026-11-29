@@ -32,9 +32,12 @@ function BellMark() {
 
 export default function NotificationsSheet({
   wallet,
+  channels,
   onClose,
 }: {
   wallet: WalletClient;
+  // Which switches come on (Settings turns on one at a time); both by default.
+  channels?: { payments: boolean; expiry: boolean };
   onClose: () => void;
 }) {
   const t = useT();
@@ -44,10 +47,14 @@ export default function NotificationsSheet({
   const [denied, setDenied] = useState(notificationPermission() === "denied");
 
   const close = () => closeThen(onClose);
+  // The copy names exactly what comes on: both (the default, setup and
+  // onboarding), or one switch from Settings. What the server sees follows.
+  const both = channels === undefined || (channels.payments && channels.expiry);
+  const expiryOnly = !both && channels.expiry;
 
   const enable = async () => {
     setBusy(true);
-    const ok = await enableNotifications(wallet);
+    const ok = await enableNotifications(wallet, channels);
     setBusy(false);
     if (ok) {
       hapticSuccess();
@@ -76,10 +83,28 @@ export default function NotificationsSheet({
     <Sheet closing={closing} onBackdrop={busy ? undefined : close} screenKey="intro">
       <Screen>
         <BellMark />
-        <h2 className="sht-title">{t("Oznámení o platbách")}</h2>
-        <p className="sht-sub">{t("Dá vědět o příchozí platbě, i se zavřenou appkou. Připíše se po otevření.")}</p>
-
-        <p className="nts-note">{t("Server Spendrru uvidí, že a kolik ti přišlo. Zprávy ani klíč ne.")}</p>
+        {both ? (
+          <>
+            {/* Both on: the reminder is the one that keeps money from being lost, so it comes first. */}
+            <h2 className="sht-title">{t("Oznámení")}</h2>
+            <p className="sht-sub">
+              {t("Připomene, než ti vyprší mince, a dá vědět o příchozí platbě. I se zavřenou appkou.")}
+            </p>
+            <p className="nts-note">{t("Server Spendrru uvidí, kolik ti přišlo a kdy ti vyprší mince. Zprávy ani klíč ne.")}</p>
+          </>
+        ) : expiryOnly ? (
+          <>
+            <h2 className="sht-title">{t("Připomínka expirace")}</h2>
+            <p className="sht-sub">{t("Připomene, než ti vyprší mince. I se zavřenou appkou.")}</p>
+            <p className="nts-note">{t("Server Spendrru uvidí, kdy ti vyprší mince. Platby, zprávy ani klíč ne.")}</p>
+          </>
+        ) : (
+          <>
+            <h2 className="sht-title">{t("Oznámení o platbách")}</h2>
+            <p className="sht-sub">{t("Dá vědět o příchozí platbě, i se zavřenou appkou. Připíše se po otevření.")}</p>
+            <p className="nts-note">{t("Server Spendrru uvidí, že a kolik ti přišlo. Zprávy ani klíč ne.")}</p>
+          </>
+        )}
 
         {denied && <p className="nts-denied">{t("Blokováno v prohlížeči. Povol oznámení v jeho nastavení.")}</p>}
 

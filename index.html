@@ -4,11 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- Light or dark manifest (splash and status bar colour of an installed
-         app), picked from the system setting by a static script because the
-         CSP allows no inline scripts. Both files are plain assets. -->
-    <script src="/manifest-pick.js"></script>
-    <noscript><link rel="manifest" href="/manifest.json" /></noscript>
+    <!-- One manifest URL for both colour schemes: an installed Android app keeps
+         the URL it was installed with, so the dark variant has to come from the
+         same URL. A Cloudflare URL Rewrite rule serves /manifest-dark.json for
+         /manifest.json when the spendrr_scheme cookie is dark (src/lib/ui/theme.ts);
+         use-credentials makes the browser send that cookie with the manifest fetch. -->
+    <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- Default until src/lib/ui/theme.ts takes over on load — kept in sync with
          the light/dark values there. A single plain tag (no `media` query) so

@@ -151,7 +151,7 @@ describe("writes and the cache", () => {
       },
     };
     // the Ark server accepts the authorization
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200, headers: { "content-type": "application/grpc" } })));
 
     const lookup = async () => (await get(env, "/api/names/pavel")).json();
     expect(await lookup()).toEqual({ status: "free" });

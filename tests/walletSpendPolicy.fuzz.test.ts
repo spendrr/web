@@ -259,6 +259,21 @@ describe("classifyWalletCall — spend authorization", () => {
     expect(classifyWalletCall("payLightningAddress", [{ amountSats: 5_000_000 }]).kind).toBe("needs-auth");
   });
 
+  it("prices an invoice send at the larger of the invoice amount and amountSats", () => {
+    // BOLT11 spec test vector: 2500u = 250,000 sat.
+    const invoice =
+      "lnbc2500u1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpuaztrnwngzn3kdzw5hydlzf03qdgm2hdq27cqv3agm2awhz5se903vruatfhq77w3ls4evs3ch9zw97j25emudupq63nyw24cg27h2rspfj9srp";
+    expect(sendAmountSats("payLightningInvoice", [{ invoice }])).toBe(250_000);
+    expect(sendAmountSats("payLightningInvoice", [{ invoice, amountSats: 1 }])).toBe(250_000);
+    expect(sendAmountSats("payLightningInvoice", [{ invoice, amountSats: 300_000 }])).toBe(300_000);
+    // A small typed amount must not price a large invoice under the threshold.
+    expect(classifyWalletCall("payLightningInvoice", [{ invoice, amountSats: 1 }], 1000).kind).toBe("needs-auth");
+    expect(classifyWalletCall("payLightningInvoice", [{ invoice, amountSats: 1 }], 250_001)).toEqual({
+      kind: "capped",
+      amountSats: 250_000,
+    });
+  });
+
   it("requires auth for a send whose amount cannot be read from the arguments", () => {
     // No amountSats and no decodable invoice — treated as large, never as zero.
     expect(classifyWalletCall("sendArkoorPayment", ["ark1x"]).kind).toBe("needs-auth");
@@ -287,6 +302,16 @@ describe("classifyWalletCall — spend authorization", () => {
   it("allows the exit bookkeeping reads", () => {
     expect(classifyWalletCall("estimateEmergencyExitFee", [[], null, null]).kind).toBe("allow");
     expect(classifyWalletCall("syncExitLocks", []).kind).toBe("allow");
+  });
+
+  it("an invoice send with a present but non-number amountSats needs auth, not the invoice's amount", () => {
+    const invoice = "lnbc10u1pabcdefghjklmnpqrstuvwxyz0123456789"; // 1000 sats
+    expect(classifyWalletCall("payLightningInvoice", [{ invoice }])).toEqual({ kind: "capped", amountSats: 1000 });
+    expect(classifyWalletCall("payLightningInvoice", [{ invoice, amountSats: undefined }])).toEqual({ kind: "capped", amountSats: 1000 });
+    expect(classifyWalletCall("payLightningInvoice", [{ invoice, amountSats: null }])).toEqual({ kind: "capped", amountSats: 1000 });
+    for (const bad of [1999n, "1999", -1, NaN, Infinity, {}]) {
+      expect(classifyWalletCall("payLightningInvoice", [{ invoice, amountSats: bad }]).kind, String(bad)).toBe("needs-auth");
+    }
   });
 
   it("negative / NaN / non-number amounts are unreadable ⇒ needs-auth, never capped low", () => {
@@ -400,6 +425,21 @@ describe("createUnauthorizedSpendBudget", () => {
     expect(b.tryReserve(100_000, 2)).toBe(true);
     expect(b.tryReserve(1, 3)).toBe(false);
     expect(b.tryReserve(100_000, 3 + DAY)).toBe(true);
+  });
+
+  // Wall-clock timestamps: tiny values like 1, 2, 3 hide window arithmetic
+  // that only goes wrong once `now` itself is larger than the window.
+  it("holds the cap and resets after the window with real timestamps", () => {
+    const t0 = 1_764_000_000_000;
+    const b = createUnauthorizedSpendBudget(100_000, DAY);
+    b.bindToSeed("a");
+    expect(b.tryReserve(60_000, t0)).toBe(true);
+    expect(b.tryReserve(40_000, t0 + 60_000)).toBe(true);
+    expect(b.canReserve(1, t0 + DAY)).toBe(false);
+    expect(b.tryReserve(1, t0 + DAY)).toBe(false);
+    expect(b.canReserve(100_000, t0 + DAY + 1)).toBe(true);
+    expect(b.tryReserve(100_000, t0 + DAY + 1)).toBe(true);
+    expect(b.tryReserve(1, t0 + DAY + 2)).toBe(false);
   });
 
   it("never lets the total inside one window exceed the cap", () => {

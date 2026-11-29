@@ -47,7 +47,6 @@ import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spend
 import type { ExitLockSync, ExitStartResult } from "../exit/exitLocks";
 import { createDelegatedMaintenanceScheduler, createSettleMaintenance } from "../maintenance/delegatedMaintenance";
 import { watchdogDelayFor } from "./workerWatchdog";
-import { canTerminateOnLock } from "./lockDrain";
 import { classifyGiftScan, type GiftScan } from "../gift/giftScanReport";
 import { recordProgressKilled } from "../exit/exitProgressGuard";
 import {
@@ -307,21 +306,28 @@ export { WALLET_LOCKED_MESSAGE } from "./walletSession";
 
 // A deliberate lock: same teardown as resetWorker() minus the "worker lost"
 // handler and the progressExits-killed record (an ordinary lock mid-call is not
-// a failure, see exitProgressGuard.ts). What is still pending is read-only work
-// (lockDrain.ts) and is rejected.
-function dropWorkerForLock(): void {
-  if (worker) {
-    worker.terminate();
-    worker = null;
-  }
+// a failure, see exitProgressGuard.ts). Only the halted worker's own requests are
+// rejected: one that waited out the halt (lockHaltGate) belongs to the next worker.
+function dropWorkerForLock(halted: Worker): void {
+  if (worker === halted) worker = null;
+  halted.terminate();
   const err = new Error(WALLET_LOCKED_MESSAGE);
   for (const [id, pending] of pendingRequests) {
+    if (pending.sentTo !== halted) continue;
     window.clearTimeout(pending.timer);
     pendingRequests.delete(id);
     pending.reject(err);
   }
   settleAllNetProbes();
 }
+
+// Set while a lock waits for the halted worker (closeWallet). Requests made meanwhile (the next unlock) are held
+// back and posted to a fresh worker afterwards, never to the halted one, and never alongside it: the halted worker
+// still has the wallet DB open until it is terminated.
+let lockHaltGate: Promise<void> | null = null;
+
+// Long on purpose: a running call that hangs is caught by its own watchdog, which resets the worker and settles this.
+const LOCK_HALT_TIMEOUT_MS = 30 * 60_000;
 
 function getWorker(): Worker {
   if (!worker) {
@@ -346,6 +352,7 @@ function getWorker(): Worker {
       // armWatchdog for why the two phases need different deadlines.
       if (started) {
         pending.started = true;
+        pending.onStarted?.();
         armWatchdog(id, pending);
         return;
       }
@@ -396,6 +403,9 @@ interface PendingRequest {
   // False while the request is still sitting in the worker's FIFO queue,
   // true once the worker has posted its "started" ack.
   started: boolean;
+  onStarted?: () => void;
+  // The worker this went to; null while held back by lockHaltGate.
+  sentTo: Worker | null;
 }
 
 const pendingRequests = new Map<number, PendingRequest>();
@@ -615,7 +625,11 @@ export interface CallLogEntry {
   readonly label: string;
   args?: unknown[];
   status: "pending" | "ok" | "error";
+  // Total, from posting to the reply: queue wait plus the call itself.
   durationMs?: number;
+  // Part of durationMs spent waiting in the worker's FIFO queue (until its
+  // "started" ack). Absent when the worker never started it.
+  queueMs?: number;
   error?: string;
 }
 
@@ -921,23 +935,36 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
       payload,
       effectiveTimeoutMs,
       started: false,
+      onStarted: () => {
+        logEntry.queueMs = Math.round(performance.now() - startedAt);
+      },
+      sentTo: null,
     };
     pendingRequests.set(id, pending);
     armWatchdog(id, pending);
-    try {
-      getWorker().postMessage({ id, ...payload }, transfer);
-    } catch (e) {
-      // A payload the structured-clone algorithm refuses (the biometric
-      // unlock posts a CryptoKey, for instance). The throw inside this
-      // executor already rejects the promise, but without this the pending
-      // entry and its armed timer would stay behind and the watchdog would
-      // later tear down a perfectly healthy worker over a request that was
-      // never actually sent.
-      window.clearTimeout(pending.timer);
-      pendingRequests.delete(id);
-      settle("error", e instanceof Error ? e.message : String(e));
-      throw e;
-    }
+    const send = (): void => {
+      try {
+        const target = getWorker();
+        pending.sentTo = target;
+        target.postMessage({ id, ...payload }, transfer);
+      } catch (e) {
+        // A payload the structured-clone algorithm refuses (the biometric
+        // unlock posts a CryptoKey, for instance). Without this the pending
+        // entry and its armed timer would stay behind and the watchdog would
+        // later tear down a perfectly healthy worker over a request that was
+        // never actually sent.
+        window.clearTimeout(pending.timer);
+        pendingRequests.delete(id);
+        loggedReject(e);
+      }
+    };
+    // lockHalt itself goes to the worker being halted (closeWallet posts it before setting the gate).
+    if (lockHaltGate === null) send();
+    else
+      void lockHaltGate.then(() => {
+        // Settled meanwhile: a worker reset rejected it.
+        if (pendingRequests.has(id)) send();
+      });
   });
 }
 
@@ -1171,13 +1198,11 @@ export async function closeWallet(_client?: WalletClient): Promise<void> {
   terminateGiftWorker();
   const epoch = sessionEpoch;
   try {
-  // Queueing "close" behind earlier calls made the next unlock wait for them
-  // too (a sync or maintenance still running at lock time held prepareSession
-  // back for as long as it took), and left the keys in the old worker's
-  // memory. Terminating drops all of that. Only while nothing that moves money
-  // or changes locks is queued or running (lockDrain.ts): then the old path
-  // below lets it finish first, as before. Not an unresponsive worker, so no
-  // onWorkerLost: the caller is the one locking.
+  // A lock terminates the worker, which drops the keys and everything still
+  // queued; waiting for the queue made the next unlock wait for all of it. The
+  // worker itself says when (lockHalt): at once, or after the running call if
+  // that one must not be cut halfway (lockDrain.ts). Not an unresponsive
+  // worker, so no onWorkerLost: the caller is the one locking.
   //
   // Synchronous up to here, so no other session can have started since the
   // epoch was read. No worker means nothing holds a wallet; do not spawn one
@@ -1189,8 +1214,16 @@ export async function closeWallet(_client?: WalletClient): Promise<void> {
   // Only a lock of a session that was open (Dashboard, resetWallet pass its
   // client). The failed-open cleanup passes none: no wallet is open there, and
   // a wrong password must not cost a worker restart per attempt.
-  if (_client !== undefined && canTerminateOnLock(pendingRequests.values())) {
-    dropWorkerForLock();
+  if (_client !== undefined) {
+    if (lockHaltGate === null) {
+      const halting = worker;
+      const halted = request({ type: "lockHalt" }, LOCK_HALT_TIMEOUT_MS).catch(() => {});
+      lockHaltGate = halted.then(() => {
+        dropWorkerForLock(halting);
+        lockHaltGate = null;
+      });
+    }
+    await lockHaltGate;
     if (sessionEpoch === epoch) walletTabLock.release();
     // The unlock screen is next: compile the WASM while the password is typed,
     // as the first mount does (App.tsx), instead of on the unlock click.

@@ -370,3 +370,84 @@ describe("MailboxWatcher subscribe: how long a mailbox is watched", () => {
     expect((await subscribe(w, authFor(id(7), NOW_S() - 1))).status).toBe(403);
   });
 });
+
+describe("MailboxWatcher: payment pushes switched off", () => {
+  const RELAY_ENV = {
+    PUSH_RELAY_URL: "https://relay.example",
+    PUSH_RELAY_TOKEN: "t",
+    PUSH_RELAY_HOOK_SECRET: "s",
+    CF_ACCESS_CLIENT_ID: "i",
+    CF_ACCESS_CLIENT_SECRET: "c",
+  };
+  const MAILBOX = id(9);
+  const subscribe = (w: ReturnType<typeof makeWatcher>, extra: Record<string, unknown>) =>
+    w.watcher.fetch(
+      new Request("https://mailbox-watcher.internal/subscribe", {
+        method: "POST",
+        body: JSON.stringify({
+          mailboxId: MAILBOX,
+          mailboxAuthorization: authFor(MAILBOX, NOW_S() + 3600),
+          subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" } },
+          shard: "shard-0",
+          ...extra,
+        }),
+      }),
+    );
+  const relayCalls = () =>
+    (vi.mocked(fetch).mock.calls as unknown as [Request | string][]).map(([r]) => new URL(typeof r === "string" ? r : r.url).pathname);
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    return () => vi.unstubAllGlobals();
+  });
+
+  it("the sweep skips the payment read but still checks expiry; a record without the flag keeps payments", async () => {
+    const w = makeWatcher([1, 2]);
+    w.data.set(`record:${id(1)}`, { ...record(), payments: false });
+    await w.watcher.alarm();
+    expect(checkPayments).toHaveBeenCalledTimes(1);
+    expect(checkPayments.mock.calls[0][1]).toBe(id(2));
+    expect(checkExpiry).toHaveBeenCalledTimes(2);
+  });
+
+  it("a poke does not read a mailbox with payments off", async () => {
+    const w = makeWatcher([1]);
+    w.data.set(`record:${id(1)}`, { ...record(), payments: false });
+    await w.watcher.fetch(new Request("https://mailbox-watcher.internal/poke", { method: "POST", body: JSON.stringify({ ids: [id(1)] }) }));
+    expect(checkPayments).not.toHaveBeenCalled();
+  });
+
+  it("stores the flag, never registers with the relay, and unregisters a mailbox that had payments on", async () => {
+    const w = makeWatcher([], RELAY_ENV);
+    expect((await subscribe(w, {})).status).toBe(204);
+    expect(relayCalls()).toEqual(["/register"]);
+    vi.mocked(fetch).mockClear();
+    expect((await subscribe(w, { payments: false })).status).toBe(204);
+    expect((w.data.get(`record:${MAILBOX}`) as { payments?: boolean }).payments).toBe(false);
+    expect(relayCalls()).toEqual(["/unregister"]);
+    vi.mocked(fetch).mockClear();
+    // A renewal while off asks the relay nothing.
+    await subscribe(w, { payments: false });
+    expect(relayCalls()).toEqual([]);
+  });
+
+  it("back on: drains what arrived meanwhile without notifying, and registers again", async () => {
+    const w = makeWatcher([], RELAY_ENV);
+    await subscribe(w, { payments: false });
+    const off = w.data.get(`record:${MAILBOX}`) as Record<string, unknown>;
+    w.data.set(`record:${MAILBOX}`, { ...off, checkpoint: "42" });
+    vi.mocked(fetch).mockClear();
+    await subscribe(w, {});
+    const on = w.data.get(`record:${MAILBOX}`) as { payments?: boolean; backfilling?: boolean; checkpoint: string };
+    expect(on.payments).toBeUndefined();
+    expect(on.backfilling).toBe(true);
+    expect(on.checkpoint).toBe("42");
+    expect(relayCalls()).toEqual(["/register"]);
+  });
+
+  it("anything but an explicit false keeps payments on", async () => {
+    const w = makeWatcher([]);
+    await subscribe(w, { payments: "false" });
+    expect((w.data.get(`record:${MAILBOX}`) as { payments?: boolean }).payments).toBeUndefined();
+  });
+});

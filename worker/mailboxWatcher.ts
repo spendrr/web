@@ -41,6 +41,7 @@ import type { Env, PushSubscriptionRecord, RecordStore } from "./index";
 import { applyHeightUpdate } from "./pushHeight";
 import { applyReminder, dueReminders, isRemindAt, isStaleReminder, REMINDER_BLOB_RE, REMINDER_RETRY_SECONDS, REMINDERS_PER_ALARM } from "./reminder";
 import { relayConfigured, relayRegister, relayUnregister, SWEEP_INTERVAL_MS } from "./pushRelay";
+import { paymentsFields, paymentsFlagFromBody, paymentsOn } from "./pushPayments";
 
 interface DurableObjectStorage {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -130,6 +131,8 @@ interface SubscribeBody {
   // SHA-256 of the client's height token (pushHeight.ts); index.ts hashes it.
   heightTokenHash?: string;
   shard?: string;
+  // Only ever false (index.ts forwards nothing else); absent means on.
+  payments?: false;
 }
 
 // Runs `fn` at most once and hands every caller the same promise.
@@ -168,7 +171,7 @@ export class MailboxWatcher {
     return this.serialize(mailboxId, async () => {
       const store = this.recordStoreFor(mailboxId);
       const record = await store.get();
-      if (!record || record.authExpiresAt <= now) return false;
+      if (!record || record.authExpiresAt <= now || !paymentsOn(record)) return false;
       return checkMailboxForPayments(this.env, mailboxId, record, store).catch((e) => {
         console.error("checkMailboxForPayments failed", mailboxId, e instanceof Error ? e.stack : e);
         return false;
@@ -341,8 +344,9 @@ export class MailboxWatcher {
         subscription: { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
         checkpoint: existing?.checkpoint ?? "0",
         // A renewal in the middle of a spread-out first read must not forget it
-        // is one (see PushSubscriptionRecord.backfilling).
-        ...(existing?.backfilling ? { backfilling: true } : {}),
+        // is one (see PushSubscriptionRecord.backfilling), and payments coming
+        // back on drain what arrived while they were off (pushPayments.ts).
+        ...paymentsFields(existing, paymentsFlagFromBody(body.payments)),
         lastSeenAt: now,
         lastKnownPriceUsd: validPriceUsd ?? existing?.lastKnownPriceUsd,
         // Only set here, after verifyMailboxAuthorization passed: the one
@@ -387,6 +391,12 @@ export class MailboxWatcher {
     // sends the next one at its next trigger instead of hours later).
     if (typeof body.shard === "string") {
       if ((await this.shardName()) !== body.shard) await this.state.storage.put(SHARD_KEY, body.shard);
+      // Payments off: nothing for the relay to stream, and a registration left
+      // from before would only poke for reads this shard skips.
+      if (!paymentsOn(record)) {
+        if (paymentsOn(existing)) await relayUnregister(this.env, mailboxId, body.shard);
+        return new Response(null, { status: 204 });
+      }
       const registered = await relayRegister(this.env, mailboxId, mailboxAuthorization, record.checkpoint, body.shard);
       if (!registered && relayConfigured(this.env)) return new Response(null, { status: 202 });
     }
@@ -421,7 +431,8 @@ export class MailboxWatcher {
   private async readCost(mailboxId: string): Promise<number> {
     try {
       const record = await this.recordStoreFor(mailboxId).get();
-      return record && (record.checkpoint === "0" || record.backfilling) ? MAX_BACKLOG_PAGES_PER_TICK : 1;
+      // Payments off still costs one: the expiry check may send a push.
+      return record && paymentsOn(record) && (record.checkpoint === "0" || record.backfilling) ? MAX_BACKLOG_PAGES_PER_TICK : 1;
     } catch {
       return 1;
     }

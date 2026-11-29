@@ -55,6 +55,56 @@ export function isNotifyEnabled(): boolean {
   return isNotificationSupported() && Notification.permission === "granted" && localStorage.getItem(STORAGE_KEY) === "1";
 }
 
+// Two kinds of push on the one subscription: payments (the Worker reads the
+// mailbox) and the coin expiry reminder (the Worker watches a height). Each
+// has its own switch; "0" turns one off, anything else (absent included) is
+// on, so a browser that had notifications on before the split keeps both.
+// The subscription itself exists while at least one of them is on.
+export type NotifyChannel = "payments" | "expiry";
+const CHANNEL_KEYS: Record<NotifyChannel, string> = {
+  payments: "btc-wallet-notify-payments",
+  expiry: "btc-wallet-notify-expiry",
+};
+
+function channelPref(channel: NotifyChannel): boolean {
+  try {
+    return localStorage.getItem(CHANNEL_KEYS[channel]) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function setChannelPref(channel: NotifyChannel, on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(CHANNEL_KEYS[channel]);
+    else localStorage.setItem(CHANNEL_KEYS[channel], "0");
+  } catch {
+    // Storage blocked: the channel stays on, as before the split.
+  }
+}
+
+export function isChannelOn(channel: NotifyChannel): boolean {
+  return isNotifyEnabled() && channelPref(channel);
+}
+
+// Pure, exported for tests. What one switch change does to the subscription:
+// "subscribe" from nothing (permission and the browser subscription come
+// first), "unsubscribe" when the last channel goes off, otherwise "update"
+// (the same subscription, re-posted with the new flags).
+export function channelChangePlan(
+  current: { enabled: boolean; payments: boolean; expiry: boolean },
+  channel: NotifyChannel,
+  on: boolean,
+): { action: "subscribe" | "update" | "unsubscribe"; payments: boolean; expiry: boolean } {
+  if (!current.enabled) {
+    if (!on) return { action: "unsubscribe", payments: false, expiry: false };
+    return { action: "subscribe", payments: channel === "payments", expiry: channel === "expiry" };
+  }
+  const next = { payments: current.payments, expiry: current.expiry, [channel]: on };
+  if (!next.payments && !next.expiry) return { action: "unsubscribe", payments: false, expiry: false };
+  return { action: "update", ...next };
+}
+
 function urlBase64ToUint8Array(base64Url: string): Uint8Array {
   const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
@@ -141,6 +191,9 @@ async function postSubscription(
   exitWatch?: number | null,
   force = false,
 ): Promise<void> {
+  if (exitWatch !== undefined) lastExitWatch = exitWatch;
+  const payments = channelPref("payments");
+  const expiry = channelPref("expiry");
   const [mailboxId, expiringVtxoResult] = await Promise.all([
     wallet.mailboxIdentifier(),
     // Distinguishes "the call succeeded and there's genuinely nothing to
@@ -154,18 +207,13 @@ async function postSubscription(
     // counting ones inside a refresh (it may still fail) and leaving out
     // quarantined ones (a nudge about a coin the server rejects is one the
     // user can't act on, and it would repeat).
-    (effectiveEngineMode() === "live"
-      ? readVtxosShared(wallet)
-          .then((v) => watchedExpiryHeight(v, new Set(Object.keys(localStorageStore(wallet.fingerprint).load().quarantine))))
-      : wallet.getFirstExpiringVtxoBlockheight()
-    ).then(
-      (value) => ({ ok: true as const, value }),
-      () => ({ ok: false as const }),
-    ),
+    // The reminder off: the coins are not read at all, and the watch goes out
+    // empty (combineWatch), which the Worker takes as "nothing to watch".
+    expiry ? readExpiryWatch(wallet) : Promise.resolve({ ok: true as const, value: undefined }),
   ]);
   const watch = combineWatch(expiringVtxoResult, exitWatch ?? null);
   const heightToken = pushHeightToken();
-  const key = subscribeKey({ mailboxId, endpoint: subscription.endpoint, watch, heightToken });
+  const key = subscribeKey({ mailboxId, endpoint: subscription.endpoint, watch, heightToken, payments });
   if (!force && !isSubscribeDue(readSentSubscribe(), key, priceUsd, Date.now())) return;
   const mailboxAuthorization = await wallet.mailboxAuthorization(PUSH_AUTH_LIFETIME_S);
   const res = await fetch("/api/push/subscribe", {
@@ -181,6 +229,9 @@ async function postSubscription(
       ...(watch.ok ? { firstExpiringVtxoBlockheight: watch.value } : {}),
       ...(priceUsd !== undefined ? { priceUsd } : {}),
       ...(heightToken ? { heightToken } : {}),
+      // Only "off" is sent: a record without the flag reads payments (the
+      // Worker treats an absent flag as on, as for clients older than it).
+      ...(payments ? {} : { payments: false }),
     }),
   }).catch(() => null);
   // Forgotten on any failure, so the next unlock or balance change tries again.
@@ -210,6 +261,19 @@ async function postSubscription(
       body: JSON.stringify({ mailboxId, heightToken, firstExpiringVtxoBlockheight: watch.value }),
     }).catch(() => {});
   }
+}
+
+function readExpiryWatch(wallet: WalletClient): Promise<{ ok: true; value: number | undefined } | { ok: false }> {
+  return (
+    effectiveEngineMode() === "live"
+      ? readVtxosShared(wallet).then((v) =>
+          watchedExpiryHeight(v, new Set(Object.keys(localStorageStore(wallet.fingerprint).load().quarantine))),
+        )
+      : wallet.getFirstExpiringVtxoBlockheight()
+  ).then(
+    (value) => ({ ok: true as const, value }),
+    () => ({ ok: false as const }),
+  );
 }
 
 // --- Sending a subscribe only when it changes something ---------------------
@@ -245,8 +309,15 @@ export function subscribeKey(parts: {
   endpoint: string;
   watch: { ok: true; value: number | null } | { ok: false };
   heightToken: string | null;
+  payments?: boolean;
 }): string {
-  return JSON.stringify([parts.mailboxId, parts.endpoint, parts.watch.ok ? parts.watch.value : "?", parts.heightToken !== null]);
+  return JSON.stringify([
+    parts.mailboxId,
+    parts.endpoint,
+    parts.watch.ok ? parts.watch.value : "?",
+    parts.heightToken !== null,
+    ...(parts.payments === false ? ["no-payments"] : []),
+  ]);
 }
 
 // Pure, exported for tests.
@@ -331,6 +402,9 @@ function combineWatch(
 // tells a refresh that finished meanwhile from a first report.
 let lastSentWatch: { fingerprint: string; value: number | null } | null = null;
 let lastWatchCheckAt = 0;
+// The exit height Dashboard last handed in, so a switch flipped in Settings
+// re-posts it instead of dropping a running exit's wake-up.
+let lastExitWatch: number | null = null;
 const WATCH_CHECK_INTERVAL_MS = 60_000;
 
 // Takes the OS tray's expiry notifications away. The exit reminder has its own
@@ -357,7 +431,8 @@ export async function reportExpiryIfMoved(
   exitWatch?: number | null,
   opts: { force?: boolean } = {},
 ): Promise<void> {
-  if (!isNotifyEnabled() || !isPushSupported()) return;
+  // The reminder off: the watch was cleared when it went off and stays empty.
+  if (!isChannelOn("expiry") || !isPushSupported()) return;
   const now = Date.now();
   if (!opts.force && now - lastWatchCheckAt < WATCH_CHECK_INTERVAL_MS) return;
   lastWatchCheckAt = now;
@@ -377,39 +452,72 @@ export async function refreshPushAuthorization(
   wallet: WalletClient,
   priceUsd?: number,
   exitWatch?: number | null,
+  force = false,
 ): Promise<void> {
   if (!isNotifyEnabled() || !isPushSupported()) return;
   try {
     const registration = await navigator.serviceWorker.getRegistration("/sw.js");
     const subscription = await registration?.pushManager.getSubscription();
     if (subscription) {
-      await postSubscription(wallet, subscription, priceUsd, exitWatch);
+      await postSubscription(wallet, subscription, priceUsd, exitWatch, force);
     } else {
-      await subscribeToPush(wallet, priceUsd, exitWatch);
+      await subscribeToPush(wallet, priceUsd, exitWatch, force);
     }
   } catch {
     // Best-effort — the next unlock, or the existing in-tab path, covers it.
   }
 }
 
-export async function enableNotifications(wallet: WalletClient): Promise<boolean> {
+// Turns push on from nothing, with the given channels (both by default).
+export async function enableNotifications(
+  wallet: WalletClient,
+  channels: { payments: boolean; expiry: boolean } = { payments: true, expiry: true },
+): Promise<boolean> {
   if (!isNotificationSupported()) return false;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     localStorage.removeItem(STORAGE_KEY);
     return false;
   }
+  setChannelPref("payments", channels.payments);
+  setChannelPref("expiry", channels.expiry);
   localStorage.setItem(STORAGE_KEY, "1");
   try {
     // Forced: turning push on must reach the server even if this browser
     // sent the same content before (it may have been unsubscribed since).
-    await subscribeToPush(wallet, undefined, undefined, true);
+    await subscribeToPush(wallet, undefined, lastExitWatch, true);
   } catch {
     // Push setup failed (unsupported browser, network hiccup, etc.) — the
     // existing in-tab Notification path still works, so the toggle stays on.
   }
   window.dispatchEvent(new Event(NOTIFY_ENABLED_EVENT));
   return true;
+}
+
+/**
+ * One switch in Settings. Turning a channel on from nothing goes through
+ * enableNotifications (the caller shows the privacy sheet first); this handles
+ * the rest: the last channel off unsubscribes, anything else re-posts the same
+ * subscription with the new flags (forced, so it reaches the server even when
+ * the watch it sends happens to be unchanged).
+ */
+export async function setNotifyChannel(wallet: WalletClient, channel: NotifyChannel, on: boolean): Promise<void> {
+  const plan = channelChangePlan(
+    { enabled: isNotifyEnabled(), payments: channelPref("payments"), expiry: channelPref("expiry") },
+    channel,
+    on,
+  );
+  if (plan.action === "subscribe") {
+    await enableNotifications(wallet, plan);
+    return;
+  }
+  if (plan.action === "unsubscribe") {
+    await disableNotifications();
+    return;
+  }
+  setChannelPref("payments", plan.payments);
+  setChannelPref("expiry", plan.expiry);
+  await refreshPushAuthorization(wallet, undefined, lastExitWatch, true);
 }
 
 export async function disableNotifications(): Promise<void> {
@@ -435,7 +543,7 @@ export async function disableNotifications(): Promise<void> {
 }
 
 export function notifyPayment(body: string): void {
-  if (!isNotifyEnabled()) return;
+  if (!isChannelOn("payments")) return;
   // The in-app toast already covers a focused, visible tab — only bother
   // with an OS notification when the user isn't actually looking at it.
   if (document.visibilityState === "visible" && document.hasFocus()) return;

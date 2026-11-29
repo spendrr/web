@@ -412,21 +412,20 @@
    icon/ring/tag/amount colors read from these instead. */
 :root {
   --v2-card-bg: #ffffff;
-  --v2-card-border: #8a8271;
+  /* Experiment: the bottom bar's outline colour (the header icons' 30 % ink). */
+  --v2-card-border: color-mix(in srgb, var(--border) 30%, transparent);
   --v2-in: #2f7d3a;
   --v2-out: #c4281c;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --v2-card-bg: #1a1712;
-    --v2-card-border: #a49b87;
     --v2-in: #6fe07a;
     --v2-out: #ff6b5c;
   }
 }
 [data-theme="dark"] {
   --v2-card-bg: #1a1712;
-  --v2-card-border: #a49b87;
   --v2-in: #6fe07a;
   --v2-out: #ff6b5c;
 }

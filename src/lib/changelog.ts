@@ -77,6 +77,15 @@ export function isBetaChangelogItem(item: ChangelogItem): boolean {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "29. 11. 2026",
+    title: "Nová spodní lišta",
+    codename: "Frugal Ferret",
+    items: [
+      "Profil, Zprávy a Nastavení najdeš dole v liště na dosah palce.",
+      "Na příjmu zadáš částku jedním dotykem, formát vybereš v menu.",
+    ],
+  },
+  {
     date: "26. 11. 2026",
     title: "Zprávy pro všechny",
     codename: "Eager Egret",

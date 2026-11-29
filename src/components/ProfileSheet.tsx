@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { BooleanSwitch } from "./BooleanSwitch";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
@@ -94,10 +94,15 @@ type Availability =
 export default function ProfileSheet({
   wallet,
   address,
+  intent,
   onClose,
 }: {
   wallet: WalletClient;
   address: string | null;
+  // "ln": opened from the setup sheet's Lightning address step. Without a name the first screen claims one and turns
+  // the address on in one go (the service note sits right above the button, so the tap is the consent); with a name
+  // and the address off it opens on the existing confirm.
+  intent?: "ln";
   onClose: () => void;
 }) {
   const t = useT();
@@ -121,7 +126,12 @@ export default function ProfileSheet({
   const [availability, setAvailability] = useState<Availability>(null);
   // Turning the Lightning address on asks first (it puts a service in the
   // payment path); turning it off does not.
-  const [lnConfirm, setLnConfirm] = useState(false);
+  const forLn = intent === "ln";
+  // Opened for the Lightning address on a name that has it off: straight to the confirm, once, from the cached name
+  // here or from the first read below ("Teď ne" then leaves the profile as usual).
+  const [cachedAtOpen] = useState(() => (forLn && address ? getCachedName(address) : null));
+  const lnConfirmOffered = useRef(cachedAtOpen !== null);
+  const [lnConfirm, setLnConfirm] = useState(() => cachedAtOpen !== null && !cachedAtOpen.lnAddress);
 
   useEffect(() => {
     if (!address) return;
@@ -137,6 +147,10 @@ export default function ProfileSheet({
       .then((result) => {
         if (cancelled) return;
         setHasHandle(result !== null);
+        if (forLn && result && !lnConfirmOffered.current) {
+          lnConfirmOffered.current = true;
+          if (!result.lnAddress) setLnConfirm(true);
+        }
         setMine(
           result
             ? { state: "registered", name: result.name, address: result.address, lnAddress: result.lnAddress }
@@ -149,7 +163,7 @@ export default function ProfileSheet({
     return () => {
       cancelled = true;
     };
-  }, [wallet, address, attempt]);
+  }, [wallet, address, attempt, forLn]);
 
   // Every answer the server gives (the read above and each change below ends
   // in setMine) is the new cached state; a loading or failed read says nothing.
@@ -200,6 +214,21 @@ export default function ProfileSheet({
   const lnAddressAfterSave = (action: string, previous: boolean): boolean =>
     action === "address-updated" || action === "unchanged" ? previous : false;
 
+  // The Lightning address step's second half, right after a first name is claimed. If it fails the name stays
+  // registered with the address off, the error shows and the switch on the profile retries; the setup step stays
+  // open, since it counts as done only with the address on.
+  const turnOnAfterClaim = async (claimed: { name: string; address: string }) => {
+    const result = await setMyLnAddress(wallet, true);
+    setMine({ state: "registered", ...claimed, lnAddress: result.ok ? result.lnAddress : false });
+    if (!result.ok) {
+      fail(result.error);
+      // The confirm's "Zapnout" is the retry.
+      setLnConfirm(true);
+    }
+    // lud16 in the kind 0 profile follows the address.
+    invalidateChatNameBinding();
+  };
+
   const registerSuggestion = async () => {
     if (!address || busy) return;
     setBusy(true);
@@ -210,7 +239,8 @@ export default function ProfileSheet({
         forgetReleasedName(result.name);
         setHasHandle(true);
         invalidateChatNameBinding();
-        setMine({ state: "registered", name: result.name, address: result.address, lnAddress: false });
+        if (forLn) await turnOnAfterClaim(result);
+        else setMine({ state: "registered", name: result.name, address: result.address, lnAddress: false });
         setBusy(false);
         return;
       }
@@ -230,9 +260,10 @@ export default function ProfileSheet({
     setBusy(true);
     setMessage(null);
     const previousLnAddress = mine.state === "registered" ? mine.lnAddress : false;
+    const firstClaim = mine.state !== "registered";
     const result = await saveName(wallet, check.handle, address);
-    setBusy(false);
     if (!result.ok) {
+      setBusy(false);
       fail(result.error);
       return;
     }
@@ -240,6 +271,13 @@ export default function ProfileSheet({
     forgetReleasedName(result.name);
     setHasHandle(true);
     invalidateChatNameBinding();
+    if (forLn && firstClaim) {
+      await turnOnAfterClaim(result);
+      setBusy(false);
+      setPhase("profile");
+      return;
+    }
+    setBusy(false);
     setMine({
       state: "registered",
       name: result.name,
@@ -426,6 +464,9 @@ export default function ProfileSheet({
             ? t("Jméno je veřejné.")
             : t("Jméno je veřejné. Staré jméno se 30 dní nikomu jinému nepřidělí a platby na něj přestanou fungovat.")}
         </p>
+        {forLn && firstName && (
+          <p className="sht-sub">{t("Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.")}</p>
+        )}
         <div className="sht-actions">
           <button
             type="button"
@@ -439,7 +480,7 @@ export default function ProfileSheet({
             {t("Zrušit")}
           </button>
           <button type="button" className="primary" disabled={busy} onClick={() => void saveTyped()}>
-            {busy ? t("Ukládám…") : t("Uložit jméno")}
+            {busy ? t("Ukládám…") : forLn && firstName ? t("Zapnout") : t("Uložit jméno")}
           </button>
         </div>
         {mine.state === "registered" && (
@@ -513,15 +554,28 @@ export default function ProfileSheet({
           </button>
           <div className="prf-head prf-head-tight">
             <Avatar seed={avatarSeed} size={96} />
-            <h2 className="sht-title prf-handle">{t("Zatím nemáš jméno")}</h2>
+            <h2 className="sht-title prf-handle">{forLn ? t("Tvoje Lightning adresa") : t("Zatím nemáš jméno")}</h2>
           </div>
           <p className="sht-sub">
-            {t("S veřejným @jménem ti kdokoli ve Spendrru pošle platbu, aniž by potřeboval tvoji adresu.")}
+            {forLn
+              ? t("Kdokoli ti na ni pošle bitcoin, i bez Spendrru.")
+              : t("S veřejným @jménem ti kdokoli ve Spendrru pošle platbu, aniž by potřeboval tvoji adresu.")}
           </p>
           <div className="prf-suggest">
-            <span className="prf-suggest-name" key={suggestion}>
-              @{suggestion}
-            </span>
+            {forLn ? (
+              <span
+                className="prf-suggest-name prf-suggest-addr"
+                key={suggestion}
+                style={{ "--chars": `${suggestion.length + NAME_DOMAIN.length + 1}` } as React.CSSProperties}
+              >
+                {suggestion}
+                <span className="prf-suggest-domain">@{NAME_DOMAIN}</span>
+              </span>
+            ) : (
+              <span className="prf-suggest-name" key={suggestion}>
+                @{suggestion}
+              </span>
+            )}
             <button
               type="button"
               className="prf-suggest-swap"
@@ -538,8 +592,9 @@ export default function ProfileSheet({
             </button>
           </div>
           {message && <p className="sht-error">{message}</p>}
+          {forLn && <p className="sht-sub prf-claim-note">{t("Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.")}</p>}
           <button type="button" className="primary sht-wide" disabled={busy} onClick={() => void registerSuggestion()}>
-            {busy ? t("Registruji…") : t("Zaregistrovat")}
+            {busy ? (forLn ? t("Zapínám…") : t("Registruji…")) : forLn ? t("Zapnout") : t("Zaregistrovat")}
           </button>
           <button type="button" className="sht-link" disabled={busy} onClick={customName}>
             {t("Vlastní jméno")}

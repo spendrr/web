@@ -1,0 +1,187 @@
+/* Setup sheet (SetupSheet.tsx), `sus-` prefix; the home row is `setup-row`. */
+
+.sus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.sus .sht-title {
+  align-self: flex-start;
+}
+
+.sus-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.sus-row {
+  border-top: var(--border-w) solid var(--border-soft);
+}
+
+.sus-row:first-child {
+  border-top: none;
+}
+
+/* Row content, the same box for a tappable row and a finished or blocked one. */
+.sus-static,
+:root .sus-list button.sus-tap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+}
+
+/* A whole row as the button: none of the generic button's fill, outline, pop shadow or lift (App.css `button`,
+   its :hover and :active), in any state, so a tap on touch leaves nothing behind. */
+/* Padded out by 8px and pulled back by the same, so the press tint has room while the text and the chevron line
+   up with the rows that are not buttons. */
+:root .sus-list button.sus-tap {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 0 8px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  box-shadow: none;
+  transition: background-color 0.15s ease;
+}
+
+:root .sus-list button.sus-tap:is(:hover, :active, :focus):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  :root .sus-list button.sus-tap:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-h) 5%, transparent);
+  }
+}
+
+:root .sus-list button.sus-tap:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text-h) 8%, transparent);
+}
+
+:root .sus-list button.sus-tap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Plain line icons, no ring: in a list the ring is a second outline per row. */
+.sus-icon {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--text-h);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sus-row.is-done .sus-icon,
+.sus-row.is-blocked .sus-icon,
+.sus-row.is-unavailable .sus-icon {
+  stroke: var(--text-dim);
+}
+
+.sus-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-h);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sus-row.is-done .sus-title,
+.sus-row.is-blocked .sus-title,
+.sus-row.is-unavailable .sus-title {
+  color: var(--text-dim);
+}
+
+/* Chevron, check and reason share one right edge. */
+.sus-chevron,
+.sus-check {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sus-chevron {
+  stroke: var(--text-dim);
+  stroke-width: 2;
+}
+
+.sus-check {
+  stroke: var(--success);
+  stroke-width: 2.25;
+}
+
+.sus-why {
+  flex-shrink: 0;
+  margin-right: 4px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* --- Home row ------------------------------------------------------------ */
+
+.setup-row {
+  --row-tone: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: -26px 0 22px;
+}
+
+.setup-row.is-warn {
+  --row-tone: var(--fee-medium);
+}
+
+:root[data-theme="light"] .setup-row.is-warn {
+  --row-tone: color-mix(in srgb, var(--fee-medium) 62%, var(--text-h));
+}
+
+.setup-row strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+:root .setup-row button.setup-row-btn.small {
+  flex-shrink: 0;
+  min-height: 0;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  color: var(--row-tone);
+  background: transparent;
+  border: var(--border-w) solid var(--row-tone);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+:root .setup-row button.setup-row-btn.small:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+:root .setup-row button.setup-row-btn.small:active:not(:disabled) {
+  transform: scale(0.96);
+}

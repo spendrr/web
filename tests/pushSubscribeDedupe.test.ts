@@ -3,7 +3,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PUSH_AUTH_LIFETIME_S,
+  channelChangePlan,
   disableNotifications,
+  isChannelOn,
+  notifyPayment,
+  reportExpiryIfMoved,
+  setNotifyChannel,
   enableNotifications,
   isSubscribeDue,
   refreshPushAuthorization,
@@ -41,6 +46,32 @@ describe("isSubscribeDue", () => {
     expect(isSubscribeDue(sent, key, undefined, 1000)).toBe(false);
     expect(isSubscribeDue({ key, at: 0 }, key, 100_000, 1000)).toBe(true);
     expect(isSubscribeDue({ key, at: 0 }, key, undefined, 1000)).toBe(false);
+  });
+});
+
+describe("channelChangePlan", () => {
+  const on = { enabled: true, payments: true, expiry: true };
+  it("from nothing, only the channel switched on comes on", () => {
+    const off = { enabled: false, payments: true, expiry: true };
+    expect(channelChangePlan(off, "expiry", true)).toEqual({ action: "subscribe", payments: false, expiry: true });
+    expect(channelChangePlan(off, "payments", true)).toEqual({ action: "subscribe", payments: true, expiry: false });
+    expect(channelChangePlan(off, "payments", false).action).toBe("unsubscribe");
+  });
+  it("one of two off keeps the subscription; the last one off drops it", () => {
+    expect(channelChangePlan(on, "payments", false)).toEqual({ action: "update", payments: false, expiry: true });
+    expect(channelChangePlan({ ...on, payments: false }, "expiry", false).action).toBe("unsubscribe");
+    expect(channelChangePlan({ ...on, payments: false }, "payments", true)).toEqual({ action: "update", payments: true, expiry: true });
+  });
+});
+
+describe("subscribeKey and the payments flag", () => {
+  const base = { mailboxId: "m", endpoint: "e", watch: { ok: true as const, value: 1 }, heightToken: "t" };
+  it("payments on (or not given) keeps the key it had before the split, so nobody resends", () => {
+    expect(subscribeKey({ ...base, payments: true })).toBe(subscribeKey(base));
+    expect(subscribeKey(base)).toBe(JSON.stringify(["m", "e", 1, true]));
+  });
+  it("payments off is a different key", () => {
+    expect(subscribeKey({ ...base, payments: false })).not.toBe(subscribeKey(base));
   });
 });
 
@@ -153,5 +184,58 @@ describe("refreshPushAuthorization", () => {
     await refreshPushAuthorization(wallet, 100_000);
     await enableNotifications(wallet);
     expect(posts).toHaveLength(4);
+  });
+
+  it("existing users: both channels on, no payments field, the watch as before", async () => {
+    expect(isChannelOn("payments")).toBe(true);
+    expect(isChannelOn("expiry")).toBe(true);
+    await refreshPushAuthorization(wallet, 100_000);
+    expect(posts[0]).not.toHaveProperty("payments");
+    expect(posts[0].firstExpiringVtxoBlockheight).toBe(900_000);
+  });
+
+  it("reminder off: clears the watch at once, keeps an exit's height, and stops reporting", async () => {
+    await refreshPushAuthorization(wallet, 100_000, 899_500);
+    await setNotifyChannel(wallet, "expiry", false);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].firstExpiringVtxoBlockheight).toBe(899_500);
+    expect(posts[1]).not.toHaveProperty("payments");
+    await refreshPushAuthorization(wallet, 100_000, null);
+    expect(posts[2].firstExpiringVtxoBlockheight).toBeNull();
+    await reportExpiryIfMoved(wallet, 100_000, null, { force: true });
+    expect(posts).toHaveLength(3);
+    expect(store.get("btc-wallet-notify-enabled")).toBe("1");
+  });
+
+  it("payments off: sent as false, at once, and the in-tab notification stays quiet", async () => {
+    const shown = vi.fn();
+    vi.stubGlobal("Notification", Object.assign(shown, { permission: "granted", requestPermission: async () => "granted" }));
+    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    await refreshPushAuthorization(wallet, 100_000);
+    await setNotifyChannel(wallet, "payments", false);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].payments).toBe(false);
+    expect(posts[1].firstExpiringVtxoBlockheight).toBe(900_000);
+    notifyPayment("x");
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  it("both off unsubscribes; one on again subscribes with only that one", async () => {
+    const unsub: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/push/unsubscribe") unsub.push(url);
+      return inner(url, init);
+    });
+    await setNotifyChannel(wallet, "payments", false);
+    await setNotifyChannel(wallet, "expiry", false);
+    expect(unsub).toHaveLength(1);
+    expect(isChannelOn("payments") || isChannelOn("expiry")).toBe(false);
+    posts.length = 0;
+    await setNotifyChannel(wallet, "expiry", true);
+    expect(isChannelOn("expiry")).toBe(true);
+    expect(isChannelOn("payments")).toBe(false);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].payments).toBe(false);
   });
 });

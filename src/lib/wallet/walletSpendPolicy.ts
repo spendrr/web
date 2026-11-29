@@ -233,7 +233,14 @@ export function sendAmountSats(method: string, args: unknown[]): number | null {
       // bark honors the explicit override, this only ever asks for a
       // password it didn't strictly need to; it never lets a real large
       // payment through uncapped.
-      const explicit = positiveNumber(first?.amountSats);
+      //
+      // An amountSats that is present but not a plain number (a BigInt, a
+      // string) is unreadable here, yet the FFI still takes it as the amount
+      // and bark pays up to twice the invoice. So only an absent one falls
+      // back to the invoice's amount.
+      const raw = first?.amountSats;
+      const explicit = positiveNumber(raw);
+      if (explicit === null && raw !== undefined && raw !== null) return null;
       const decoded = typeof first?.invoice === "string" ? decodeBolt11Amount(first.invoice) : null;
       if (explicit === null) return decoded;
       if (decoded === null) return explicit;

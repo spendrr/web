@@ -27,9 +27,9 @@ The build must stay reproducible (no timestamps or machine values).
 ## Invariants (do not break)
 
 **WASM bridge**
-- Every `wallet.*` call goes through the worker's single FIFO queue (`walletWorkerImpl.ts`); only the
-  `chatKey` request is answered outside it (no wallet, no WASM, just the session's key). Do not add
-  concurrency. Keep the `busyRef` style guards in `Dashboard.tsx` (coalescing and UI state, not crash guards).
+- Every `wallet.*` call goes through the worker's single FIFO queue (`walletWorkerImpl.ts`). Answered outside
+  it, calling no wallet method: `chatKey`, `chatNsec`, `limits`, and `lockHalt` (a lock: no queued call starts, the
+  reply waits only for a running call that must finish, `lockDrain.ts`). Do not add concurrency. Keep the `busyRef` style guards in `Dashboard.tsx` (coalescing and UI state, not crash guards).
 - One hung call wedges the queue: `bark.ts` watchdog (two phases: queued vs running, `workerWatchdog.ts`)
   resets the worker and forces unlock. Do not remove without an equivalent recovery path.
 - Wrap UI wallet calls in `withTimeout`. A timeout is NOT a failure (the call may still complete): never
@@ -62,7 +62,9 @@ The build must stay reproducible (no timestamps or machine values).
   before any other code. Allowlist: Ark + esplora hosts, same-origin GET/HEAD under `/assets/` only. No
   same-origin write from the worker ever. The main thread is same-origin only, except a FIXED list of exact URLs on
   `data.spendrr.app`, GET only (the public price, fees, last block, charts and the registered-name hashes: `fetch-guard.js`, `src/lib/publicData.ts`);
-  never widen that to a host or a prefix. New arbitrary-domain methods go in `ARBITRARY_DOMAIN_METHODS`, not
+  never widen that to a host or a prefix. One agreed exception: the tip page realm (`/tip*`, `/donate`) may GET
+  `data.spendrr.app/paid/<64 hex>` (paid markers, `worker/lnPaid.ts`), decided once at load in `fetch-guard.js`;
+  the wallet page never gets it. New arbitrary-domain methods go in `ARBITRARY_DOMAIN_METHODS`, not
   the host allowlist. Derive the checked URL via `new Request(input, init).url`.
 - CSP is per realm (`public/_headers`, `tests/cspRealms.test.ts`) and is the only network boundary the browser
   enforces; the JS guards are a second layer. A worker takes its policy from its OWN script's response, never from
@@ -88,8 +90,9 @@ The build must stay reproducible (no timestamps or machine values).
   (`src/lib/refreshEngine/`). Locks, submit and completion semantics are in the full notes.
 - Exit: one model (`exitModel.ts`), locks via `exitLocks.ts`, coins in pending rounds stay out of a new exit,
   claim needs the destination tag. An exit that is still partly off-chain at VTXO expiry loses the coin.
-- Cloud backup: two-phase upload, sha256 of the UNCOMPRESSED JSON, version CAS, write token, serialized
-  uploads. A failed restore latches uploads off; `liftConflictLatchIfCovered` lifts it (also for failed
+- Cloud backup: V1 two-phase upload (tmp, read-back verify, commit); beta (V2) one `/api/backup/put` (local
+  decrypt-verify, R2 checksum, etag CAS). Both share one object and version CAS. sha256 of the UNCOMPRESSED JSON,
+  write token, serialized uploads. A failed restore latches uploads off; `liftConflictLatchIfCovered` lifts it (also for failed
   restores) only when nothing on the server is missing locally. Test with realistic data volume.
 - Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a note, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
 

@@ -24,7 +24,7 @@ function serverReplies(status: number, headers: Record<string, string> = {}, bod
   const res = {
     ok: status >= 200 && status < 300,
     status,
-    headers: new Headers(headers),
+    headers: new Headers({ "content-type": "application/grpc", ...headers }),
     body: { cancel },
   } as unknown as Response;
   void body;
@@ -53,6 +53,25 @@ describe("probeMailboxAuthorization", () => {
     expect(await probeMailboxAuthorization("https://ark.example", ID, AUTH())).toBe(true);
     serverReplies(200, {});
     expect(await probeMailboxAuthorization("https://ark.example", ID, AUTH())).toBe(true);
+    for (const contentType of ["application/grpc+proto", "Application/GRPC; charset=utf-8"]) {
+      serverReplies(200, { "content-type": contentType });
+      expect(await probeMailboxAuthorization("https://ark.example", ID, AUTH()), contentType).toBe(true);
+    }
+  });
+
+  it("refuses a 200 that is not a gRPC response, whatever its status header says", async () => {
+    for (const contentType of ["text/html; charset=utf-8", "application/json", "", "application/grpc-web+proto", "application/grpcx"]) {
+      serverReplies(200, { "content-type": contentType });
+      expect(await probeMailboxAuthorization("https://ark.example", ID, AUTH()), contentType).toBe(false);
+      serverReplies(200, { "content-type": contentType, "grpc-status": "0" });
+      expect(await probeMailboxAuthorization("https://ark.example", ID, AUTH()), contentType).toBe(false);
+    }
+  });
+
+  it("does not follow redirects", async () => {
+    const { fetchMock } = serverReplies(200, {});
+    await probeMailboxAuthorization("https://ark.example", ID, AUTH());
+    expect((fetchMock.mock.calls[0] as unknown[])[1]).toMatchObject({ redirect: "manual" });
   });
 
   it("refuses on a non-2xx response and on a network error", async () => {

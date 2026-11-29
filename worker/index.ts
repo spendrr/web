@@ -87,9 +87,11 @@ import { wrapNameFile } from "../src/lib/names/nameHashSet";
 import { cachedUpstream, type CachedResult } from "./upstreamCache";
 import { upstreamSignal } from "./upstream";
 import { relayConfigured, relayHealthy, verifyHook } from "./pushRelay";
+import { LN_HOOK_MAX_BODY_BYTES, publishPaidMarker, verifyLnHook } from "./lnPaid";
 import { buildStatusReport, sendStatusReport } from "./statusReport";
 import { handleAppRelease } from "./appRelease";
 import { hasSealKey, isBlob, isSlot, MAX_SLOTS_PER_REQUEST, openToken, parseTarget, sealToken, sendChatPush } from "./chatPush";
+import { paymentsFlagFromBody } from "./pushPayments";
 
 interface DurableObjectId {
   readonly name?: string;
@@ -138,6 +140,8 @@ interface R2Bucket {
       httpMetadata?: { contentType?: string; cacheControl?: string };
       // A put whose precondition fails writes nothing and resolves to null.
       onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string };
+      // Hex sha256 of the body: R2 rejects (throws) a body that does not hash to it.
+      sha256?: string;
     },
   ): Promise<unknown>;
   get(key: string, options?: { range?: { offset: number; length?: number } }): Promise<R2ObjectBody | null>;
@@ -272,6 +276,10 @@ export interface Env {
   // alone still isn't enough to reach the node:
   //   npx wrangler secret put BARKD_TOKEN
   BARKD_TOKEN?: string;
+  // Shared with the node's watcher (scripts/ln-watch/), which pokes
+  // POST /api/lnurlp/hook when a Lightning receive finishes (worker/lnPaid.ts):
+  //   npx wrangler secret put LN_WATCH_HOOK_SECRET
+  LN_WATCH_HOOK_SECRET?: string;
   // Real "action" (a physical tap) — tight, since a legitimate tester
   // produces at most a handful of these per minute.
   BUMP_RATE_LIMITER: RateLimiter;
@@ -374,6 +382,9 @@ export interface PushSubscriptionRecord {
   // above 0 reads as "up to date" and the rest of the history would be sent as
   // fresh payments. See mailboxShared.ts's checkMailboxForPayments.
   backfilling?: boolean;
+  // Payment pushes switched off, the expiry reminder still on (pushPayments.ts).
+  // Absent means on.
+  payments?: false;
 }
 
 // Every route. Split out of the default export so one try/catch below covers
@@ -448,6 +459,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (request.method === "GET" && url.pathname.startsWith("/api/lnurlp/verify/")) {
     return handleLnurlVerify(request, url, env);
   }
+  if (request.method === "POST" && url.pathname === "/api/lnurlp/hook") {
+    return handleLnPaidHook(request, env);
+  }
   if (request.method === "POST" && url.pathname === "/api/lnaddr/receipts") {
     return handleLnAddrReceipts(request, env);
   }
@@ -456,6 +470,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
   if (request.method === "POST" && url.pathname.startsWith("/api/lnaddr/admin/")) {
     return handleLnAddrAdmin(request, url, env);
+  }
+  if (request.method === "POST" && url.pathname === "/api/backup/put") {
+    return handleBackupPut(request, env);
   }
   if (request.method === "POST" && url.pathname === "/api/backup/upload-tmp") {
     return handleBackupUploadTmp(request, env);
@@ -1470,7 +1487,7 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
     return jsonError(400, "Invalid JSON body.");
   }
   if (typeof body !== "object" || body === null) return jsonError(400, "Invalid body.");
-  const { mailboxId, mailboxAuthorization, subscription, fcmToken, firstExpiringVtxoBlockheight, priceUsd, heightToken } =
+  const { mailboxId, mailboxAuthorization, subscription, fcmToken, firstExpiringVtxoBlockheight, priceUsd, heightToken, payments } =
     body as Record<string, unknown>;
   if (typeof mailboxId !== "string" || !HEX_66.test(mailboxId)) {
     return jsonError(400, "Invalid mailboxId.");
@@ -1566,6 +1583,8 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
     subscription: { endpoint, keys: { p256dh, auth } },
   };
   if (validPriceUsd !== undefined) doBody.priceUsd = validPriceUsd;
+  // Only an explicit false is forwarded (pushPayments.ts): absent stays on.
+  if (paymentsFlagFromBody(payments) === false) doBody.payments = false;
   // Optional and best-effort like the fields above: a malformed token just
   // isn't stored. Only the hash leaves this function (pushHeight.ts).
   if (typeof heightToken === "string" && HEIGHT_TOKEN_RE.test(heightToken)) {
@@ -2132,6 +2151,125 @@ async function handleBackupCommit(request: Request, env: Env): Promise<Response>
   });
 }
 
+// Single-request upload: validate, authorize, version-check and write in one
+// call, replacing upload-tmp + fetch-tmp + commit (+ meta). Why that is safe:
+// - A partial body cannot be stored: the body is one JSON object, so a
+//   truncated request fails to parse, and the ciphertext must be canonical
+//   base64. An R2 put of one object is atomic, so no half-written backup is
+//   ever visible.
+// - The version check is the R2 etag precondition itself, not a head() followed
+//   by a put, so two devices on the same base cannot both win.
+// - What the old round trip also proved (that the blob decrypts and hashes to
+//   the expected plaintext) the client now proves locally before sending.
+// On a version conflict the answer carries the server's current version and
+// plaintext hash, so the client can recognise its own lost reply (backup.ts's
+// adoptOwnLostCommit) without a separate meta call. They are only returned
+// after the write token was accepted, the same exposure /meta has.
+async function handleBackupPut(request: Request, env: Env): Promise<Response> {
+  const originError = checkSameOrigin(request);
+  if (originError) return originError;
+
+  // Per-IP limiter before the body is read, as in upload-tmp.
+  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  if (!(await env.BACKUP_RATE_LIMITER.limit({ key: `ip:${bumpRateLimitKey(ip)}` })).success) {
+    return jsonError(429, "Rate limit exceeded.");
+  }
+
+  const bodyText = await readCappedBody(request, MAX_BACKUP_BODY_BYTES);
+  if (typeof bodyText !== "string") return bodyText;
+  let body: unknown;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return jsonError(400, "Invalid JSON body.");
+  }
+  if (typeof body !== "object" || body === null) return jsonError(400, "Invalid body.");
+  const { lookupKey, writeToken, iv, ciphertext, sha256, cipherSha256, baseVersion } = body as Record<string, unknown>;
+  if (typeof lookupKey !== "string" || !LOOKUP_KEY_RE.test(lookupKey)) return jsonError(400, "Invalid lookupKey.");
+  if (typeof writeToken !== "string" || !WRITE_TOKEN_RE.test(writeToken)) return jsonError(400, "Invalid writeToken.");
+  if (typeof iv !== "string" || !IV_HEX_RE.test(iv)) return jsonError(400, "Invalid iv.");
+  if (typeof ciphertext !== "string" || !isCanonicalBase64(ciphertext)) return jsonError(400, "Invalid ciphertext.");
+  if (ciphertext.length > BACKUP_LARGE_BYTES) console.warn("large backup upload", ciphertext.length);
+  if (typeof sha256 !== "string" || !SHA256_HEX_RE.test(sha256)) return jsonError(400, "Invalid sha256.");
+  if (typeof cipherSha256 !== "string" || !SHA256_HEX_RE.test(cipherSha256)) return jsonError(400, "Invalid cipherSha256.");
+  if (typeof baseVersion !== "number" || !Number.isInteger(baseVersion) || baseVersion < 0) {
+    return jsonError(400, "Invalid baseVersion.");
+  }
+
+  if (!(await env.BACKUP_RATE_LIMITER.limit({ key: await backupKeyBucket(lookupKey, writeToken) })).success) {
+    return jsonError(429, "Rate limit exceeded.");
+  }
+
+  // Fails closed, like upload-tmp: this head() also carries the token hash the
+  // write must match.
+  let existing: R2Object | null;
+  try {
+    existing = await env.WALLET_BACKUPS.head(lookupKey);
+  } catch (err) {
+    console.error("backup lookupKey head() failed", err);
+    return jsonError(503, "Backup storage unavailable.");
+  }
+  const writeTokenHash = await hashWriteToken(writeToken);
+  if (checkWriteToken(existing?.customMetadata?.writeTokenHash, writeTokenHash) === "forbidden") {
+    return jsonError(403, "Write token rejected.");
+  }
+  if (existing === null && !(await allowNewUnderCaps(env, request, "backup", DAILY_NEW_BACKUP_CAP, DAILY_NEW_BACKUP_CAP_PER_SOURCE))) {
+    return jsonError(429, "Daily new-backup limit reached. Try again tomorrow.");
+  }
+
+  const conflict = (current: R2Object | null) =>
+    new Response(
+      JSON.stringify({
+        error: "Backup version conflict: a newer backup already exists, restore before uploading again.",
+        version: parseVersion(current?.customMetadata?.version),
+        sha256: current?.customMetadata?.sha256 ?? null,
+      }),
+      { status: 409, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+    );
+  const decision = resolveCommitVersion(parseVersion(existing?.customMetadata?.version), baseVersion);
+  if (decision === "conflict") return conflict(existing);
+
+  // A first-ever backup has no etag to match and is written unconditionally,
+  // see handleBackupCommit for why create-only is not used. sha256 makes R2
+  // itself refuse a body that is not the one the client verified (it throws).
+  let written: unknown;
+  try {
+    written = await env.WALLET_BACKUPS.put(lookupKey, ciphertext, {
+      customMetadata: { iv, sha256, writeTokenHash, version: String(decision), updatedAt: String(Date.now()) },
+      sha256: cipherSha256,
+      ...(existing?.etag ? { onlyIf: { etagMatches: existing.etag } } : {}),
+    });
+  } catch (err) {
+    console.error("backup put() failed", err);
+    return jsonError(503, "Backup storage refused the write.");
+  }
+  if (written === null) {
+    // Lost the swap: answer with the winner's version and hash, not the stale
+    // head() from above, so a device can still recognise its own lost commit.
+    // Without the winner's state the answer is a transient 503, never a 409
+    // built from the stale read: that would latch a device whose own earlier
+    // commit is the winner.
+    let current: R2Object | null;
+    try {
+      current = await env.WALLET_BACKUPS.head(lookupKey);
+    } catch (err) {
+      console.error("backup head() after a lost swap failed", err);
+      return jsonError(503, "Backup storage unavailable.");
+    }
+    if (current === null) return jsonError(503, "Backup storage unavailable.");
+    // The winner may have set a write token where the object read above had
+    // none: its version and hash go only to a caller that token accepts.
+    if (checkWriteToken(current.customMetadata?.writeTokenHash, writeTokenHash) === "forbidden") {
+      return jsonError(403, "Write token rejected.");
+    }
+    return conflict(current);
+  }
+  return new Response(JSON.stringify({ version: decision }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 // writeToken is optional here: a read is only refused when the object has a
 // token recorded (checkWriteToken), so a backup from before tokens can still
 // be restored by a client that sends one.
@@ -2537,19 +2675,20 @@ async function proveNameMailbox(
   // bounds unverified attempts (each one a call to the Ark server) is the
   // per-IP limiter in readAuthorizedNameWrite.
   //
-  // `mine` is not a name write from the registry's
-  // point of view (mine only refreshes lastSeenAt, at most once a day per
-  // name), so it skips it: the cap is a KV write per call, and the account
-  // has a small daily KV write budget in total. Counting `mine` let a thousand throwaway
-  // wallets' profile opens lock every real name write out and starve the push
-  // subscription writes that share the same budget.
-  if (countsAsWrite && !(await allowUnderDailyCap(env, "name-write-cap", DAILY_NAME_WRITE_CAP))) {
-    return jsonError(429, "Daily name limit reached, try again tomorrow.");
-  }
-  // Last, so a request that failed anything above does not use up the token.
-  const used = await callNameRegistry<{ ok: boolean }>(env, "/consume", { hash: await sha256Hex(mailboxAuthorization) });
+  // `mine` is not a name write from the registry's point of view (mine only
+  // refreshes lastSeenAt, at most once a day per name), so it skips the daily
+  // write cap. Counting `mine` would let throwaway wallets' profile opens lock
+  // real name writes out. Both proof consumption and the cap check run
+  // atomically inside NameRegistry's /consume call.
+  const used = await callNameRegistry<{ ok: boolean; reason?: "replay" | "cap" }>(env, "/consume", {
+    hash: await sha256Hex(mailboxAuthorization),
+    ...(countsAsWrite ? { writeCap: DAILY_NAME_WRITE_CAP } : {}),
+  });
   if (!used) return jsonError(502, "Name registry unavailable.");
-  if (!used.ok) return jsonError(403, "Invalid mailbox authorization.");
+  if (!used.ok) {
+    if (used.reason === "cap") return jsonError(429, "Daily name limit reached, try again tomorrow.");
+    return jsonError(403, "Invalid mailbox authorization.");
+  }
   return null;
 }
 
@@ -2580,21 +2719,21 @@ async function handleNameSet(request: Request, env: Env, ctx: ExecutionContext):
   if (proofError) return proofError;
 
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const sourceKey = `name-claim-src:${await sha256Hex(guardPrefix(ip))}:${utcDay()}`;
-  const globalKey = `name-claim-cap:${utcDay()}`;
-  const allowNewName =
-    (await dailyCount(env, globalKey)) < DAILY_NAME_CLAIM_CAP &&
-    (ip === "unknown" || (await dailyCount(env, sourceKey)) < DAILY_NAME_CLAIM_CAP_PER_SOURCE);
+  const source = ip === "unknown" ? undefined : await sha256Hex(guardPrefix(ip));
 
   const result = await callNameRegistry<
     { ok: true; action: string; name: string; address: string } | { ok: false; error: string }
-  >(env, "/set", { name: check.handle, mailboxId, address, allowNewName });
+  >(env, "/set", {
+    name: check.handle,
+    mailboxId,
+    address,
+    claimBudget: {
+      globalCap: DAILY_NAME_CLAIM_CAP,
+      ...(source ? { source, sourceCap: DAILY_NAME_CLAIM_CAP_PER_SOURCE } : {}),
+    },
+  });
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(NAME_SET_STATUS[result.error] ?? 400, result.error);
-  if (result.action === "claimed" || result.action === "renamed") {
-    await bumpDailyCount(env, globalKey);
-    if (ip !== "unknown") await bumpDailyCount(env, sourceKey);
-  }
   // The writer must see the new state at once (nameLookupCache.ts). A rename's
   // old name expires by itself within the cache TTL.
   await invalidateNameLookup(caches.default, check.handle);
@@ -2709,11 +2848,12 @@ async function handleAvatarPng(request: Request, url: URL, env: Env, ctx: Execut
   const address = match ? match[1] : "";
   if (!isAvatarAddress(address)) return new Response("Not found.", { status: 404 });
 
-  // ?v=4 is the character engine (avatarFriends.ts) the app shows; the plain URL
-  // keeps the v3 picture it was cached with as immutable. The variant is part of
-  // the cache key.
-  const friends = url.searchParams.get("v") === "4";
-  const cacheKey = new Request(`${url.origin}/api/avatar/${address}.png${friends ? "?v=4" : ""}`);
+  // ?v=5 is the character engine (avatarFriends.ts) the app shows, ?v=4 an older
+  // cached palette of it served the same way; the plain URL keeps the v3 picture
+  // it was cached with as immutable. The variant is part of the cache key.
+  const v = url.searchParams.get("v");
+  const friends = v === "4" || v === "5";
+  const cacheKey = new Request(`${url.origin}/api/avatar/${address}.png${friends ? `?v=${v}` : ""}`);
   const cache = caches.default;
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
@@ -3100,6 +3240,7 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
       // The ledger is told, so the cron and later polls agree; the answer is built from what
       // was just verified, not from the ledger's reply.
       await callLnLedger(env, "/settle", { hash, preimage });
+      await publishPaidMarker(env.PRICE_PUBLIC, hash);
       record = { ...record, state: "settled", preimage };
     }
   }
@@ -3282,6 +3423,10 @@ const LN_PENDING_SWEEP_AGE_MS = 30_000;
 // a backlog is worked through over several ticks,
 // least recently checked first (LnLedgerCore.listPending).
 const LN_SWEEP_MAX_ITEMS = 20;
+// Paid markers written per tick (worker/lnPaid.ts), one bucket write each. A
+// burst beyond it is rare (the node's poke normally writes them first) and not
+// lost: the tip page's once-a-minute verify fallback still reads "settled".
+const LN_SWEEP_MAX_MARKERS = 8;
 // An unpaid invoice is expired this long after its own BOLT11 expiry, not
 // before: until then the payer can still pay it (captaind's default is 48h).
 const LN_EXPIRE_GRACE_MS = 2 * 60 * 1000;
@@ -3370,6 +3515,48 @@ async function settlementFromNode(env: Env, pr: string, hash: string): Promise<s
   return typeof preimage === "string" && (await preimageMatchesHash(preimage, hash)) ? preimage : null;
 }
 
+// POST /api/lnurlp/hook: the node's watcher (scripts/ln-watch/) names invoices
+// whose Lightning receive just finished. Nothing in the poke is believed: each
+// hash is looked up in the ledger and checked against the node's own history
+// (settlementFromNode) before it settles and gets its paid marker
+// (worker/lnPaid.ts). A hash already settled only gets its marker again, in case
+// the earlier write failed. Answers 503 when a check could not run, so the
+// watcher retries; the minute sweep is the safety net either way.
+async function handleLnPaidHook(request: Request, env: Env): Promise<Response> {
+  const bodyText = await readCappedBody(request, LN_HOOK_MAX_BODY_BYTES);
+  if (typeof bodyText !== "string") return bodyText;
+  const hashes = await verifyLnHook(
+    env.LN_WATCH_HOOK_SECRET,
+    request.headers.get("x-ln-watch-timestamp"),
+    request.headers.get("x-ln-watch-signature"),
+    bodyText,
+  );
+  if (!hashes) return jsonError(403, "Not allowed.");
+  let failed = false;
+  for (const hash of hashes) {
+    const looked = await callLnLedgerDetailed<ReceiveRecord | null>(env, "/status", { hash });
+    if (!looked.ok) {
+      failed = true;
+      continue;
+    }
+    const record = looked.value;
+    if (!record) continue;
+    if (record.state === "settled") {
+      await publishPaidMarker(env.PRICE_PUBLIC, hash);
+      continue;
+    }
+    const preimage = await settlementFromNode(env, record.pr, hash);
+    if (!preimage) continue;
+    const settled = await callLnLedger<ReceiveRecord | null>(env, "/settle", { hash, preimage });
+    if (!settled) {
+      failed = true;
+      continue;
+    }
+    await publishPaidMarker(env.PRICE_PUBLIC, hash);
+  }
+  return failed ? jsonError(503, "Try again.") : new Response(null, { status: 204 });
+}
+
 async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSummary | null> {
   if (!env.BARKD_URL) {
     // Feature not configured: nothing to sweep, and no address can be paid. The
@@ -3439,6 +3626,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
     // The ledger lists nothing while the node is down: every lookup would
     // only wait out its timeout.
     const stillOpen: string[] = [];
+    let markers = 0;
     for (const item of tick.pending) {
       // Settlement signal: barkd's movement history for this exact invoice.
       // `GET /api/v1/lightning/receives/{hash}` can't tell paid from unpaid
@@ -3478,6 +3666,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
         const preimage = done.metadata?.payment_preimage;
         if (typeof preimage === "string" && (await preimageMatchesHash(preimage, item.hash))) {
           await callLnLedger(env, "/settle", { hash: item.hash, preimage });
+          if (markers++ < LN_SWEEP_MAX_MARKERS) await publishPaidMarker(env.PRICE_PUBLIC, item.hash);
         } else {
           console.error("sweepLnLedger: successful movement without a matching preimage", item.hash);
           stillOpen.push(item.hash);

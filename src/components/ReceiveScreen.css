@@ -226,3 +226,194 @@
   font-weight: 700;
   color: var(--text-h);
 }
+
+/* "+ Částka" under the address, "× Bez částky" under the amount: one small
+   pill in the same place, so adding and removing the amount is one toggle. */
+.rcv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin: 14px 0 0;
+  padding: 0 14px;
+  border: var(--border-w) solid var(--border-soft);
+  border-radius: 999px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-h);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.rcv-chip svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.rcv-chip:hover:not(:disabled),
+.rcv-chip:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--text-dim);
+}
+
+/* The invoice's amount sits where the address was and opens the amount step. */
+.rcv-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.rcv-amount:hover:not(:disabled),
+.rcv-amount:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+/* The format switch: the app's segmented toggle, toned down so it stays
+   below Kopírovat/Sdílet. A plain track, the chosen format on a raised
+   surface instead of the accent. */
+.rcv-formats .rcv-switch {
+  width: min(100%, 300px);
+  margin: 0 auto;
+  padding: 3px;
+  gap: 3px;
+  border: none;
+  background: var(--surface-2);
+  border-radius: 12px;
+}
+
+.rcv-formats .rcv-switch::before {
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 9px) / 3);
+  background: var(--surface);
+  border-radius: 9px;
+  box-shadow: 0 0 0 var(--border-w) var(--border-soft);
+}
+
+.rcv-formats .rcv-switch:not(:has(button:nth-child(3)))::before {
+  width: calc((100% - 9px) / 2);
+}
+
+.rcv-formats .rcv-switch:has(button:nth-child(2).active)::before {
+  transform: translateX(calc(100% + 3px));
+}
+
+.rcv-formats .rcv-switch:has(button:nth-child(3).active)::before {
+  transform: translateX(calc(200% + 6px));
+}
+
+.rcv-formats .rcv-switch button {
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 9px;
+  color: var(--text-dim);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.rcv-formats .rcv-switch button.active {
+  color: var(--text-h);
+}
+
+.rcv-formats:has(.rcv-switch) {
+  width: 100%;
+}
+
+.rcv-formats .rcv-switch button {
+  white-space: nowrap;
+}
+
+/* "Jiný formát": one quiet button; the formats and what each is for live in
+   the menu it opens (the same menu as the Home buttons' hold menu). */
+.rcv-menu-host {
+  justify-content: center;
+}
+
+.rcv-chip.rcv-more {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rcv-more svg {
+  transition: transform 0.2s ease;
+}
+
+.rcv-more.is-open svg {
+  transform: rotate(180deg);
+}
+
+/* Opens upward: the button sits at the bottom of the screen. */
+.rcv-menu-host .amenu.rcv-menu {
+  top: auto;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 0;
+  min-width: 260px;
+  /* Sized by its rows, not by the narrow button it hangs off. */
+  width: max-content;
+  transform-origin: bottom center;
+}
+
+.rcv-menu .amenu-item-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.rcv-menu .amenu-item-text {
+  flex: 1;
+}
+
+.rcv-menu-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-h);
+}
+
+.rcv-menu-check svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Bottom row: "+ Částka" first, then "Jiný formát". */
+.rcv-formats-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rcv-formats-row .rcv-chip,
+.rcv-formats-stack .rcv-chip {
+  margin: 0;
+}
+
+.rcv-formats-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Grows from its own button: centred over it when it stands alone (Ark,
+   on-chain), right edge on its right edge when "+ Částka" sits to its left;
+   either way the menu stays on screen. */
+.rcv-formats-row:has(> .rcv-chip) .rcv-menu-host .amenu.rcv-menu {
+  left: auto;
+  right: 0;
+  translate: none;
+  transform-origin: bottom right;
+}

@@ -14,6 +14,8 @@ import {
   parseTipAmount,
   requestTipInvoice,
   satsForFiat,
+  shouldAskVerify,
+  tipPaidMarker,
   tipSettled,
   type TipInvoice,
 } from "../lib/names/tipInvoice";
@@ -26,7 +28,9 @@ import {
 
 // Gaps between settlement checks: quick while a payer is most likely paying,
 // then slower. A hidden tab does not ask at all and checks once on return.
-const POLL_STEPS_MS = [3000, 3000, 5000, 10_000];
+// A check reads the paid marker on the CDN (no Worker request); when to also
+// ask verify is shouldAskVerify's call (tipInvoice.ts).
+const POLL_STEPS_MS = [2000, 2000, 3000, 3000, 5000];
 const POLL_GIVE_UP_MS = 10 * 60 * 1000;
 
 type Step =
@@ -403,6 +407,7 @@ function InvoiceView({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     let inFlight = false;
+    let lastVerify = started;
     const schedule = () => {
       timer = setTimeout(() => void check(), POLL_STEPS_MS[Math.min(step, POLL_STEPS_MS.length - 1)]);
       step += 1;
@@ -412,7 +417,13 @@ function InvoiceView({
       if (Date.now() - started > POLL_GIVE_UP_MS) return;
       if (document.hidden || inFlight) return; // visibilitychange resumes
       inFlight = true;
-      const settled = await tipSettled(verify, ctl.signal).finally(() => {
+      const settled = await (async () => {
+        const marker = await tipPaidMarker(verify, ctl.signal);
+        if (marker === "paid") return true;
+        if (!shouldAskVerify(marker, Date.now(), lastVerify)) return false;
+        lastVerify = Date.now();
+        return tipSettled(verify, ctl.signal);
+      })().finally(() => {
         inFlight = false;
       });
       if (done || ctl.signal.aborted) return;

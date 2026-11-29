@@ -29,11 +29,13 @@ import {
   isPlatformAuthenticatorAvailable,
 } from "../lib/vault/webauthn";
 import {
-  disableNotifications,
+  isChannelOn,
   isNotificationSupported,
   isNotifyEnabled,
   isPushSupported,
   notificationPermission,
+  setNotifyChannel,
+  type NotifyChannel,
 } from "../lib/notifications";
 import { useBackLayer } from "../lib/ui/backLayers";
 import { disableShake, enableShake, isShakeEnabled, isShakeSupported } from "../lib/ui/shakeToHide";
@@ -605,7 +607,7 @@ function StorageProtectionCard({ onShowSeed }: { onShowSeed: () => void }) {
               <span>{t("Požádat o trvalé úložiště")}</span>
               <span className="settings-item-sub">
                 {refused
-                  ? t("Prohlížeč zatím nevyhověl. Pomůže nainstalovat appku nebo zapnout oznámení o platbách.")
+                  ? t("Prohlížeč zatím nevyhověl. Pomůže nainstalovat appku nebo zapnout oznámení.")
                   : t("Bez něj může prohlížeč data peněženky smazat, když v zařízení dojde místo.")}
               </span>
             </span>
@@ -1013,18 +1015,20 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
         </div>
       </div>
 
+      {isNotificationSupported() && (
+        <div className="settings-group">
+          <div className="settings-label settings-label--section">{t("Oznámení")}</div>
+          <NotificationChannels wallet={wallet} />
+          {chatOn && <ChatPushSwitch />}
+        </div>
+      )}
+
       <div className="settings-group">
         <div className="settings-label settings-label--section">{t("Chování")}</div>
         {isHapticsSupported() && (
           <div className="settings-row settings-row--inline">
             <div className="settings-row-label">{t("Haptická odezva")}</div>
             <HapticsToggle />
-          </div>
-        )}
-        {isNotificationSupported() && (
-          <div className="settings-row settings-row--inline">
-            <div className="settings-row-label">{t("Oznámení o platbách")}</div>
-            <NotificationsToggle wallet={wallet} />
           </div>
         )}
         {isBeta && !isBumpPayKillSwitchActive() && isBumpPaySupported() && (
@@ -1205,34 +1209,55 @@ function ColorThemeToggle() {
   );
 }
 
-// One step. Switching on opens the privacy sheet, which asks the
-// browser for permission; switching off turns push off right here.
-function NotificationsToggle({ wallet }: { wallet: WalletClient }) {
+// Payments and the expiry reminder, each its own switch on the one push
+// subscription (notifications.ts). Switching one on from nothing opens the
+// privacy sheet, which asks the browser for permission; the rest happens here.
+function NotificationChannels({ wallet }: { wallet: WalletClient }) {
   const t = useT();
-  const [enabled, setEnabled] = useState(isNotifyEnabled());
-  const [busy, setBusy] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const read = () => ({ payments: isChannelOn("payments"), expiry: isChannelOn("expiry") });
+  const [state, setState] = useState(read);
+  const [sheetFor, setSheetFor] = useState<NotifyChannel | null>(null);
+  // Changes run one at a time (they share one subscription), but neither
+  // switch waits for them: the tapped one moves at once, and both settle to
+  // what was actually stored once the queue is empty.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
 
-  const choose = useCallback(async (value: boolean) => {
-    if (value) {
-      setSheetOpen(true);
+  const choose = (channel: NotifyChannel, value: boolean) => {
+    if (value && !isNotifyEnabled()) {
+      setSheetFor(channel);
       return;
     }
-    setBusy(true);
-    await disableNotifications();
-    setEnabled(false);
-    setBusy(false);
-  }, []);
+    setState((s) => ({ ...s, [channel]: value }));
+    pending.current += 1;
+    queue.current = queue.current
+      .then(() => setNotifyChannel(wallet, channel, value))
+      .catch(() => {})
+      .then(() => {
+        pending.current -= 1;
+        if (pending.current === 0) setState(read());
+      });
+  };
 
+  const rows: { channel: NotifyChannel; label: string }[] = [
+    { channel: "payments", label: t("Platby") },
+    { channel: "expiry", label: t("Připomínka expirace") },
+  ];
   return (
     <>
-      <BooleanSwitch checked={enabled} disabled={busy} onChange={(v) => void choose(v)} label={t("Oznámení o platbách")} />
-      {sheetOpen && (
+      {rows.map(({ channel, label }) => (
+        <div key={channel} className="settings-row settings-row--inline">
+          <div className="settings-row-label">{label}</div>
+          <BooleanSwitch checked={state[channel]} onChange={(v) => choose(channel, v)} label={label} />
+        </div>
+      ))}
+      {sheetFor && (
         <NotificationsSheet
           wallet={wallet}
+          channels={{ payments: sheetFor === "payments", expiry: sheetFor === "expiry" }}
           onClose={() => {
-            setSheetOpen(false);
-            setEnabled(isNotifyEnabled());
+            setSheetFor(null);
+            setState(read());
           }}
         />
       )}
@@ -1301,7 +1326,7 @@ function ChatSettingsPage() {
           <div className="settings-row-label">{t("Potvrzení o přečtení")}</div>
           <ReadReceiptsToggle />
         </div>
-        {isNotificationSupported() && <ChatPushSettings />}
+        {isNotificationSupported() && <ChatPushPreviewSetting />}
       </div>
     </div>
   );
@@ -1319,17 +1344,21 @@ const CHAT_PREVIEWS: { value: ChatPushPreview; label: string }[] = [
   { value: "none", label: "Nic" },
 ];
 
-// Chat notifications (chatPush.ts): the switch, and what a notification shows.
-function ChatPushSettings() {
-  const t = useT();
+// Whether chat notifications work: switched on, push supported, and the
+// browser permission not taken back later (the switch then shows off).
+function useChatPushWorking(denied = false): { on: boolean; supported: boolean; blocked: boolean; working: boolean } {
   const on = useChatPushOn();
-  const preview = useChatPushPreview();
+  const supported = isPushSupported();
+  const blocked = denied || notificationPermission() === "denied";
+  return { on, supported, blocked, working: on && supported && !blocked };
+}
+
+// Chat notifications (chatPush.ts), in the Oznámení section.
+function ChatPushSwitch() {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [denied, setDenied] = useState(false);
-  const supported = isPushSupported();
-  // Permission taken back in the browser later: the switch shows it is off.
-  const blocked = denied || notificationPermission() === "denied";
-  const working = on && supported && !blocked;
+  const { supported, blocked, working } = useChatPushWorking(denied);
 
   const choose = async (value: boolean) => {
     setDenied(false);
@@ -1350,13 +1379,8 @@ function ChatPushSettings() {
   return (
     <>
       <div className="settings-row settings-row--inline">
-        <div className="settings-row-label">{t("Oznámení o zprávách")}</div>
-        <BooleanSwitch
-          checked={working}
-          disabled={busy || !supported}
-          onChange={(v) => void choose(v)}
-          label={t("Oznámení o zprávách")}
-        />
+        <div className="settings-row-label">{t("Zprávy")}</div>
+        <BooleanSwitch checked={working} disabled={busy || !supported} onChange={(v) => void choose(v)} label={t("Zprávy")} />
       </div>
       {(!supported || blocked) && (
         <div className="settings-row">
@@ -1365,20 +1389,28 @@ function ChatPushSettings() {
           </p>
         </div>
       )}
-      {working && (
-        <div className="settings-row">
-          <div className="settings-row-label">{t("Náhled")}</div>
-          <div className="mode-toggle">
-            {CHAT_PREVIEWS.map((opt) => (
-              <button key={opt.value} className={preview === opt.value ? "active" : ""} onClick={() => setChatPushSettings(true, opt.value)}>
-                {t(opt.label)}
-              </button>
-            ))}
-          </div>
-          <p className="settings-row-note">{t("Vidět i na zamčené obrazovce.")}</p>
-        </div>
-      )}
     </>
+  );
+}
+
+// What a chat notification shows, in Nastavení zpráv while they work.
+function ChatPushPreviewSetting() {
+  const t = useT();
+  const preview = useChatPushPreview();
+  const { working } = useChatPushWorking();
+  if (!working) return null;
+  return (
+    <div className="settings-row">
+      <div className="settings-row-label">{t("Náhled oznámení")}</div>
+      <div className="mode-toggle">
+        {CHAT_PREVIEWS.map((opt) => (
+          <button key={opt.value} className={preview === opt.value ? "active" : ""} onClick={() => setChatPushSettings(true, opt.value)}>
+            {t(opt.label)}
+          </button>
+        ))}
+      </div>
+      <p className="settings-row-note">{t("Vidět i na zamčené obrazovce.")}</p>
+    </div>
   );
 }
 
@@ -2271,7 +2303,8 @@ function formatCallLogText(entries: readonly CallLogEntry[]): string {
   });
   const lines = entries
     .map((e) => {
-      const dur = e.durationMs !== undefined ? `${e.durationMs}ms` : "pending";
+      const queue = e.queueMs !== undefined ? `, queue ${e.queueMs}ms` : "";
+      const dur = e.durationMs !== undefined ? `${e.durationMs}ms${queue}` : "pending";
       const args = e.args !== undefined && e.args.length > 0 ? ` args=${JSON.stringify(e.args)}` : "";
       const err = e.error ? ` error=${e.error}` : "";
       return `${new Date(e.time).toISOString()} [${e.status}] ${e.label} (${dur})${args}${err}`;
@@ -2399,6 +2432,9 @@ function CallLogPage() {
                 <span className="muted small" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
                   {new Date(e.time).toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")}
                   {e.durationMs !== undefined ? ` · ${e.durationMs}ms` : ` · ${t("čeká…")}`}
+                  {e.durationMs !== undefined && e.queueMs !== undefined && e.queueMs > 0
+                    ? ` (${t("fronta")} ${e.queueMs}ms)`
+                    : ""}
                 </span>
               </div>
               {e.args !== undefined && e.args.length > 0 && (
@@ -2448,12 +2484,9 @@ function SeedReveal() {
     try {
       const m = await decryptMnemonic(vault, password);
       setMnemonic(m);
-      // A wallet that arrived via a gift link shows a "back up your seed"
-      // banner until the seed has actually been on screen at least once.
-      clearNeedsSeedBackup();
-      // decryptMnemonic succeeded, so the password was right — and the seed
-      // itself is now on screen, which is the stronger way back in anyway.
-      // Nothing is left for the plaintext copy to protect against.
+      // decryptMnemonic succeeded, so the user has just typed the password
+      // correctly: they know it, and the plaintext copy has nothing left to
+      // protect against. This does not wait for every word to be shown.
       clearPendingGiftPassword();
     } catch {
       setError(t("Nesprávné heslo."));
@@ -2470,7 +2503,9 @@ function SeedReveal() {
           <WarningIcon />
           <span>{t("Nikomu tato slova neukazuj. Kdokoliv je uvidí, může ti ukrást prostředky.")}</span>
         </div>
-        <MnemonicGrid words={words} />
+        {/* The "back up your seed" banner goes only once every word has been
+            on screen, not after the first three. */}
+        <MnemonicGrid words={words} onAllRevealedChange={(all) => all && clearNeedsSeedBackup()} />
       </div>
     );
   }
@@ -2588,7 +2623,9 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
           why this names the weakness instead of a character-class rule. */}
       {!mismatch && nextProblem && <p className="error">{t(nextProblem)}</p>}
       {error && <p className="error">{error}</p>}
-      <button disabled={busy || !current || !isPasswordStrong(next) || mismatch} onClick={submit}>
+      {/* An empty confirmation shows no mismatch yet, but still blocks: a typo
+          in the new password would otherwise lock the wallet for good. */}
+      <button disabled={busy || !current || !isPasswordStrong(next) || next !== confirm} onClick={submit}>
         {busy ? t("Měním…") : t("Změnit heslo")}
       </button>
     </div>

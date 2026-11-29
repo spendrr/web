@@ -1,0 +1,25 @@
+# systemd unit for scripts/ln-watch/ln-watch.sh on the Lightning service node.
+# Install: copy the script to /opt/ln-watch/, this file to /etc/systemd/system/,
+# put the two secret files in place (owner ln-watch, mode 0400), then
+#   systemctl daemon-reload && systemctl enable --now ln-watch
+[Unit]
+Description=Pokes the Worker when a Lightning address receive finishes
+After=network-online.target barkd.service
+Wants=network-online.target
+
+[Service]
+User=ln-watch
+Environment=BARKD_LOCAL_URL=http://127.0.0.1:3000
+Environment=BARKD_TOKEN_FILE=/etc/ln-watch/barkd-token
+Environment=HOOK_URL=https://spendrr.app/api/lnurlp/hook
+Environment=HOOK_SECRET_FILE=/etc/ln-watch/hook-secret
+ExecStart=/opt/ln-watch/ln-watch.sh
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

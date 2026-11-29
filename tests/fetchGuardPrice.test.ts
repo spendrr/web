@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { PUBLIC_PRICE_URL } from "../src/lib/price";
 import { allPublicDataUrls } from "../src/lib/publicData";
 
-function loadGuard() {
+function loadGuard(pathname = "/") {
   const sent: string[] = [];
   const win: Record<string, unknown> = {
-    location: { href: "https://spendrr.app/", host: "spendrr.app" },
+    location: { href: `https://spendrr.app${pathname}`, host: "spendrr.app", pathname },
     fetch: async (req: Request) => {
       sent.push(`${req.method} ${req.url}`);
       return new Response("ok");
@@ -97,6 +97,45 @@ describe("fetch-guard: the public price exception", () => {
     ] as [string, RequestInit | undefined][]) {
       await expect(g.fetch(url, init)).rejects.toThrow("Blocked unexpected network request");
     }
+  });
+});
+
+describe("fetch-guard: paid markers, tip page only", () => {
+  const marker = `https://data.spendrr.app/paid/${"ab".repeat(32)}`;
+
+  it("lets the tip and donate pages GET a paid marker", async () => {
+    for (const path of ["/tip/alice", "/tip", "/tip/", "/donate", "/donate/"]) {
+      const g = loadGuard(path);
+      await g.fetch(marker);
+      expect(g.sent, path).toEqual([`GET ${marker}`]);
+    }
+  });
+
+  it("refuses it in the wallet page and anything not exactly a marker on the tip page", async () => {
+    for (const path of ["/", "/settings", "/tipx", "/donatex", "/r"]) {
+      const g = loadGuard(path);
+      await expect(g.fetch(marker), path).rejects.toThrow("Blocked unexpected network request");
+    }
+    const g = loadGuard("/tip/alice");
+    for (const [url, init] of [
+      [`${marker}?s=secret`, undefined],
+      [`${marker}0`, undefined],
+      [`https://data.spendrr.app/paid/${"AB".repeat(32)}`, undefined],
+      ["https://data.spendrr.app/paid/", undefined],
+      [`https://data.spendrr.app/paid/${"ab".repeat(31)}`, undefined],
+      [`https://data.spendrr.app/other/${"ab".repeat(32)}`, undefined],
+      [`https://evil.test/paid/${"ab".repeat(32)}`, undefined],
+      [marker, { method: "POST", body: "secret" }],
+    ] as [string, RequestInit | undefined][]) {
+      await expect(g.fetch(url, init), url).rejects.toThrow("Blocked unexpected network request");
+    }
+    expect(g.sent).toEqual([]);
+  });
+
+  it("decides the realm once, at load: a later URL change does not open it", async () => {
+    const g = loadGuard("/");
+    (g.win.location as { pathname: string }).pathname = "/tip/alice";
+    await expect(g.fetch(marker)).rejects.toThrow("Blocked unexpected network request");
   });
 });
 

@@ -61,11 +61,11 @@ describe("friendSpec", () => {
     expect(got).toMatchInlineSnapshot(`
       [
         "octopus:#14173a:64",
-        "robot:#14173a:14",
-        "planet:#a8e6f0:17",
-        "cactus:#bbd2ff:28",
+        "robot:#86dbe8:14",
+        "planet:#e9c58f:17",
+        "cactus:#f59ab9:28",
         "angler:#15103a:26",
-        "cactus:#f9b8cf:30",
+        "cactus:#bba6ff:30",
         "angler:#0b1530:30",
         "angler:#15103a:33",
       ]

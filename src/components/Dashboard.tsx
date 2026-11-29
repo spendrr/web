@@ -71,6 +71,7 @@ const QrScannerModal = lazyReady(() => import("./QrScanner"));
 const QrSourceSheet = lazyReady(() => import("./QrSourceSheet"));
 const BtcPriceModal = lazyReady(() => import("./BtcPriceModal"));
 const WhatsNewModal = lazyReady(() => import("./WhatsNewModal"));
+const WalletSetup = lazyReady(() => import("./setup/WalletSetup"));
 import { lazyReady } from "../lib/ui/lazyReady";
 import { shouldShowWhatsNew, markWhatsNewSeen } from "../lib/whatsNew";
 import { hasSeenHint, markHintSeen, type HintKey } from "../lib/ui/onboardingHints";
@@ -98,8 +99,6 @@ import { exitNotificationHint, exitPushWatchHeight, writeExitNotificationHint } 
 import ExitSheet from "./ExitSheet";
 import { writeExpiryCopy } from "../lib/expiryCopy";
 import { localeFor, tf, useLang, useT, type Lang } from "../lib/i18n";
-import { loadVault } from "../lib/vault/crypto";
-import { requestPasswordSetup } from "../lib/vault/vaultAccess";
 import { learnArkServerFrom } from "../lib/send/validArkAddresses";
 import {
   withTimeout,
@@ -117,15 +116,18 @@ import { describeError, onErrorToast, rawErrorMessage, surfaceError } from "../l
 import { isOffline, netState, reportNetworkTrouble, useNetState } from "../lib/connectivity/connectivity";
 import GiftComposeModal from "./GiftComposeModal";
 import RefreshInfoSheet from "./RefreshInfoSheet";
-import InstallAppSheet from "./InstallAppSheet";
 import SeedBackupSheet from "./SeedBackupSheet";
-import { neverShowInstallHint, shouldAutoShowInstallHint, snoozeInstallHint } from "../lib/vault/storageProtection";
+import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
 import { createTapCounter, TAP_MAX_GAP_MS } from "../lib/ui/tapCounter";
 import PaymentRequestModal from "./PaymentRequestModal";
 import ProfileSheet from "./ProfileSheet";
+import { SetupRow } from "./setup/SetupSheet";
+import { useSetupSteps } from "../lib/setup/useSetupSteps";
+import { setupWorthAutoOpen } from "../lib/setup/setupSteps";
+import { markSetupAfterOnboarding, markSetupAutoOpened, setupAutoOpenDue } from "../lib/setup/setupAutoOpen";
 import ReceiveScreen, { type ReceiveFormat } from "./ReceiveScreen";
 import ChatPanel, { ChatButton } from "./chat/ChatPanel";
 import { startChat, stopChat } from "../lib/chat/chatClient";
@@ -139,13 +141,14 @@ import { shouldTriggerBackup } from "../lib/backup/backupTrigger";
 import { getCachedName, hasHandleFlag, maybeTouchName, setCachedName, type CachedName } from "../lib/names/nameTouch";
 import { lastLnAddressServiceOk, lnAddressServiceOk } from "../lib/names/lnAddrHealth";
 import { type ActionMenuItem } from "./ActionMenu";
-import { SEED_BACKUP_CHANGED_EVENT, getPendingGiftPassword, hasClaimedGift, needsSeedBackup } from "../lib/gift/giftStore";
+import { getPendingGiftPassword, hasClaimedGift } from "../lib/gift/giftStore";
 import { giftFromScannedUrl, isGiftPath, type GiftLinkParams } from "../lib/gift/giftLink";
 import { isRequestPath } from "../lib/send/paymentRequest";
 import GiftClaimModal from "./GiftClaimModal";
 import { autoReturnExpiredGifts } from "../lib/gift/giftReclaim";
 import GiftPasswordModal from "./GiftPasswordModal";
 import BumpOverlay from "./BumpOverlay";
+import Avatar from "./Avatar";
 import { isBumpPayEnabled } from "../lib/bump/bump";
 import { isBumpReceiving, isPaymentPriority } from "../lib/wallet/paymentPriority";
 import { headlineSats } from "../lib/wallet/headlineBalance";
@@ -156,7 +159,6 @@ import {
   GiftIcon,
   RequestIcon,
   ScanIcon,
-  AtIcon,
   GearIcon,
   OnchainIcon,
 } from "./dashboard/icons";
@@ -179,6 +181,8 @@ function BodyPortal({ children }: { children: ReactNode }) {
 const REFRESH_SHEET_SEEN_KEY = "btc-wallet-refresh-sheet-seen";
 
 const BALANCE_HIDDEN_KEY = "btc-wallet-balance-hidden";
+const BALANCE_PRIMARY_KEY = "btc-wallet-balance-primary";
+const FIAT_HEADLINE_WAIT_MS = 4000;
 // Persists across app restarts (unlike `pendingReceive.lastSeenMovementId`,
 // which only lives for the current session) so a payment that arrived while
 // the app was fully closed still gets its "Platba přijata" toast the moment
@@ -532,22 +536,9 @@ export default function Dashboard({
   // blocks, or a refresh has been stuck for over 24 h.
   const engineSnap = useSyncExternalStore(subscribeEngine, engineSnapshot);
   const engineAttention = effectiveEngineMode() === "live" ? (engineSnap.status?.needsAttention ?? null) : null;
-  // A wallet created via a gift-link claim shows a single persistent "back
-  // up your seed phrase" banner until the seed has been revealed once. Held
-  // in state (not read live) so revealing it in Settings and coming back
-  // re-checks and the banner disappears.
-  const [showSeedBackupBanner, setShowSeedBackupBanner] = useState(() => needsSeedBackup());
   const [seedBackupSheet, setSeedBackupSheet] = useState(false);
-  // A password wallet asks for it in a sheet; a passwordless one first sets one (App's sheet).
-  const startSeedBackup = () => {
-    if (loadVault()) setSeedBackupSheet(true);
-    else requestPasswordSetup("backup");
-  };
-  useEffect(() => {
-    const sync = () => setShowSeedBackupBanner(needsSeedBackup());
-    window.addEventListener(SEED_BACKUP_CHANGED_EVENT, sync);
-    return () => window.removeEventListener(SEED_BACKUP_CHANGED_EVENT, sync);
-  }, []);
+  // SeedBackupSheet asks a password wallet for its password; a passwordless one sees the words straight away.
+  const startSeedBackup = () => setSeedBackupSheet(true);
   // The auto-generated vault password for a fresh gift-link recipient —
   // shown 7s after the wallet opens so it doesn't slam a modal over the
   // balance landing. Held in the clear (giftStore) until confirmed; without
@@ -843,6 +834,16 @@ export default function Dashboard({
   const [giftOpen, setGiftOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // "Nastavení peněženky": one sheet over every setup step, read from real state. It also covers the seed backup
+  // reminder and the install sheet, which no longer show by themselves.
+  const [setupOpen, setSetupOpen] = useState(false);
+  const setup = useSetupSteps(wallet, address, { sheetOpen: setupOpen });
+  const reloadSetup = setup.reload;
+  // Any open counts as the one the sheet would have made by itself, so it never comes back on its own after.
+  const openSetup = useCallback(() => {
+    markSetupAutoOpened(isStandalone());
+    setSetupOpen(true);
+  }, []);
   const [chatOpen, setChatOpen] = useState(false);
   // The conversation a tapped chat notification asked for.
   const [chatPeer, setChatPeer] = useState<string | null>(null);
@@ -1070,6 +1071,10 @@ export default function Dashboard({
     return () => window.clearTimeout(timer);
   }, [onchainAddress, onchainBalance, requestOnchainAddress]);
   const [rates, setRates] = useState<Record<FiatCurrency, number> | null>(null);
+  // True once the first price fetch has answered, failed or taken too long.
+  // Until then a fiat headline shows the skeleton instead of sats, so it does
+  // not open in sats and jump to fiat; after it, no rate means sats.
+  const [firstRatesSettled, setFirstRatesSettled] = useState(false);
   // The expiry nudge is worded on this device (sw.js), in the current language,
   // and its "Bitcoin moved since your last look" percentage is counted there from
   // the price at the last look, so it stays right however long the Worker's own
@@ -1194,7 +1199,9 @@ export default function Dashboard({
   // Tap (not swipe) on the balance swaps which unit is the big headline
   // number and which is the small line underneath. Falls back to "sats"
   // whenever there's no fiat rate to show — nothing to swap to otherwise.
-  const [balancePrimary, setBalancePrimary] = useState<"sats" | "fiat">("sats");
+  const [balancePrimary, setBalancePrimary] = useState<"sats" | "fiat">(() =>
+    localStorage.getItem(BALANCE_PRIMARY_KEY) === "fiat" ? "fiat" : "sats",
+  );
   // Plays the balance's drop-in animation exactly once, the moment it first
   // loads after opening the app — not on every later refresh(). The ref
   // tracks whether we've already seen a loaded balance.
@@ -1210,7 +1217,9 @@ export default function Dashboard({
   // at all, so that flash is structurally impossible, not just timed away.
   const hasSeenBalanceRef = useRef(false);
   const [showBalanceEnter, setShowBalanceEnter] = useState(false);
-  const balanceLoaded = balance !== null;
+  // A visible fiat headline without its first rate yet: keep the skeleton up.
+  const waitingForFiatRate = balancePrimary === "fiat" && rates === null && !firstRatesSettled && !balanceHidden;
+  const balanceLoaded = balance !== null && !waitingForFiatRate;
   // Skip while the real balance is still forced to a held 0 behind the
   // "Dostal jsi dárek" modal (see hideBalanceForGiftReveal/giftClaimActive
   // below) — the drop-in animation would otherwise play on that placeholder
@@ -1251,6 +1260,10 @@ export default function Dashboard({
   useEffect(() => {
     localStorage.setItem(BALANCE_HIDDEN_KEY, balanceHidden ? "1" : "0");
   }, [balanceHidden]);
+
+  useEffect(() => {
+    localStorage.setItem(BALANCE_PRIMARY_KEY, balancePrimary);
+  }, [balancePrimary]);
 
   // Alternate trigger for the same toggle swipe uses — opt-in via Settings
   // (NotificationSettings-style toggle), since iOS gates devicemotion behind
@@ -1497,9 +1510,13 @@ export default function Dashboard({
         })
         .catch(() => {
           // Best-effort only — the fiat line just doesn't show.
+        })
+        .finally(() => {
+          if (!cancelled) setFirstRatesSettled(true);
         });
     };
     load();
+    const settleTimer = window.setTimeout(() => setFirstRatesSettled(true), FIAT_HEADLINE_WAIT_MS);
     // Not while hidden (the fiat line isn't on screen); coming back loads at once.
     const tick = () => {
       if (!document.hidden) load();
@@ -1508,6 +1525,7 @@ export default function Dashboard({
     document.addEventListener("visibilitychange", tick);
     return () => {
       cancelled = true;
+      window.clearTimeout(settleTimer);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", tick);
     };
@@ -1847,11 +1865,9 @@ export default function Dashboard({
   useEffect(() => {
     if (wasGiftClaimActiveRef.current && !giftClaimActive && hideBalanceForGiftReveal) {
       void refresh();
-      // The claim set the "needs backup" flag *after* this Dashboard
-      // mounted, so re-read it now — this is also the moment the banner is
-      // meant to slide in (it animates on mount, gated below on
-      // !giftRevealHold).
-      setShowSeedBackupBanner(needsSeedBackup());
+      // The claim set the "needs backup" flag after this Dashboard mounted, so
+      // the setup row re-reads it now (it shows once !giftRevealHold).
+      reloadSetup();
       // The headline just jumped from the held 0 to displayBalance's real
       // value in the render that just committed (giftRevealHold's own
       // guard inside bumpBalance() is what kept this from firing any
@@ -1862,7 +1878,7 @@ export default function Dashboard({
       requestBalanceBump();
     }
     wasGiftClaimActiveRef.current = giftClaimActive;
-  }, [giftClaimActive, hideBalanceForGiftReveal, refresh, requestBalanceBump]);
+  }, [giftClaimActive, hideBalanceForGiftReveal, refresh, requestBalanceBump, reloadSetup]);
 
   // Resolves a pending Lightning/Ark receive against a fresh refresh()
   // result — the same match logic the watch loops below run on their own
@@ -2365,6 +2381,10 @@ export default function Dashboard({
   // when the profile sheet closes, which is where it changes. A browser that
   // knows there is a name but has no cached record asks once.
   const [myName, setMyName] = useState<CachedName | null>(null);
+  // Same seed as the profile sheet: the registered name's address, else the wallet's. Read on every render, so
+  // closing the sheet after registering or releasing a name updates it.
+  const headerAvatarSeed = address ? (getCachedName(address)?.address ?? address) : null;
+  const avatarShown = view === "home" || view === "history";
   useEffect(() => {
     if (view !== "receive" || profileOpen || !address) return;
     const cached = getCachedName(address);
@@ -2535,11 +2555,10 @@ export default function Dashboard({
   }, [wallet, refresh, fetchBalanceAndHistory, t]);
 
   useEffect(() => {
-    // closeWallet() waits for the worker's own request queue to drain
-    // before calling wallet.free() — it doesn't need this effect to track
-    // in-flight calls itself the way the pre-worker version did, since the
-    // worker already serializes every wallet.* call app-wide (see
-    // wallet.worker.ts), not just the ones Dashboard happens to know about.
+    // closeWallet() lets the worker decide when it may be terminated: at
+    // once, or after a running call that must not be cut halfway
+    // (lockDrain.ts). The worker knows every running call app-wide, so this
+    // effect does not track in-flight calls itself.
     return () => {
       closeWallet(wallet);
     };
@@ -2754,6 +2773,24 @@ export default function Dashboard({
   // finger" risk this is avoiding.
   const missingHistoryRows = RECENT_HISTORY_LIMIT - (giftRevealHold ? 0 : Math.min(history.length, RECENT_HISTORY_LIMIT));
   const lockGestureAreaHeight = 140 + missingHistoryRows * 64;
+  // With the bottom bar the area must end above it, or the double tap and its coachmark reach under the bar. Capped
+  // against 100svh and the area's offset in the document: neither moves when the browser chrome shows or hides, so
+  // this keeps the "no size change between two taps" rule above. Re-read when the content above it changes size.
+  const [lockAreaTop, setLockAreaTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = lockGestureAreaRef.current;
+    const parent = el?.parentElement;
+    if (view !== "home" || !el || !parent) return;
+    const read = () => setLockAreaTop(Math.round(el.getBoundingClientRect().top + window.scrollY));
+    read();
+    const ro = new ResizeObserver(read);
+    for (const child of Array.from(parent.children)) if (child !== el) ro.observe(child);
+    return () => ro.disconnect();
+  }, [view]);
+  const lockGestureAreaMax =
+    lockAreaTop === null
+      ? undefined
+      : `max(140px, calc(100svh - ${lockAreaTop}px - 96px - env(safe-area-inset-bottom)))`;
   // A 6+ digit balance overflows the big balance display's width (it's
   // sized for a comfortable few-digit number, not for scaling down on its
   // own) — step the font size down as the sats balance crosses these
@@ -2810,11 +2847,6 @@ export default function Dashboard({
   // re-armed only once a loaded balance reports no round at all. Waits for
   // the home screen to be free of every other sheet, modal and the tour.
   const [refreshSheet, setRefreshSheet] = useState<{ amountSats: number; withheld: boolean } | null>(null);
-  // v2 beta, iOS browser tab only: "Přidej si Spendrr na plochu" (see
-  // lib/storageProtection.ts for why). Comes up by itself at most once per
-  // mount and then once a week at most, never over anything else.
-  const [installSheet, setInstallSheet] = useState(false);
-  const installSheetTriedRef = useRef(false);
   const refreshingTotalSats = refreshing.countedInHeadlineSats + refreshing.withheldSats;
   const homeIsFree =
     view === "home" &&
@@ -2829,8 +2861,8 @@ export default function Dashboard({
     !showWhatsNew &&
     !showBoardConfirm &&
     !showPriceEasterEgg &&
-    !installSheet &&
-    !seedBackupSheet;
+    !seedBackupSheet &&
+    !setupOpen;
   useEffect(() => {
     if (balance === null) return;
     if (balance.pendingInRoundSats === 0) {
@@ -2861,27 +2893,33 @@ export default function Dashboard({
     return () => window.clearTimeout(id);
   }, [balance, refreshingTotalSats, refreshing.withheldSats, refreshSheet, homeIsFree]);
 
-  // Not during a gift recipient's first session (claim, reveal, password
-  // sheet): that is already a lot, and moving to the Home Screen needs the
-  // seed phrase, which the seed banner asks for first anyway.
   // System back: a sub-screen to home, the Utility overlay slides away.
   useBackLayer(view !== "home", () => {
     if (view === "history") setView("home");
     else if (view !== "home") navigate("home", view);
   });
   useBackLayer(showUtility && utilityVisible, closeUtility);
-  const installSheetAllowed =
+  // Not during a gift recipient's first session (claim, reveal, password sheet): that is already a lot.
+  const setupSheetAllowed =
     balance !== null && homeIsFree && !refreshSheet && !giftClaimActive && !pendingGiftPw;
+  // The setup sheet opens by itself once after onboarding and once on the first Home Screen open, never on a
+  // schedule (setupAutoOpen.ts), and only after every one-time hint on the home screen is done.
   useEffect(() => {
-    if (!installSheetAllowed || installSheetTriedRef.current) return;
-    if (getPendingGiftPassword() !== null || !shouldAutoShowInstallHint()) return;
-    // A beat after the home screen settles, not on top of its entrance.
+    if (justOnboarded) markSetupAfterOnboarding();
+  }, [justOnboarded]);
+  const setupTriedRef = useRef(false);
+  const setupAutoAllowed = setupSheetAllowed && !showUtilityHint && !showHoldHint;
+  const setupSteps = setup.steps;
+  useEffect(() => {
+    if (!setupAutoAllowed || setupTriedRef.current || !setupSteps) return;
+    const standalone = isStandalone();
+    if (getPendingGiftPassword() !== null || !setupAutoOpenDue(standalone) || !setupWorthAutoOpen(setupSteps)) return;
     const id = window.setTimeout(() => {
-      installSheetTriedRef.current = true;
-      setInstallSheet(true);
+      setupTriedRef.current = true;
+      openSetup();
     }, 2500);
     return () => window.clearTimeout(id);
-  }, [installSheetAllowed]);
+  }, [setupAutoAllowed, setupSteps, openSetup]);
 
   const exitSheet = showExitSheet ? (
     <ExitSheet
@@ -2922,7 +2960,7 @@ export default function Dashboard({
             // subscription through for something that changes this rarely.
             setCurrency(getFiatCurrency());
             // Revealing the seed in Settings clears the gift-recipient flag.
-            setShowSeedBackupBanner(needsSeedBackup());
+            setup.reload();
           }}
           onReset={onResetWallet}
           onOpenExit={() => setShowExitSheet(true)}
@@ -2936,7 +2974,7 @@ export default function Dashboard({
   }
 
   return (
-    <div className="dashboard">
+    <div className={`dashboard${view === "home" ? " has-bottom-bar" : ""}`}>
       {toast && (
         <BodyPortal>
           <div className="toast-island-wrap">
@@ -2984,33 +3022,50 @@ export default function Dashboard({
           <img className="header-mark-img header-mark-ink" src={headerMarkInk} width={47} height={37} alt="Spendrr" draggable={false} />
           <img className="header-mark-img header-mark-cream" src={headerMarkCream} width={47} height={36} alt="" aria-hidden="true" draggable={false} />
         </span>
-        <div className="header-actions">
-          <button
-            className="secondary small icon-btn icon-btn-profile"
-            onClick={() => setProfileOpen(true)}
-            aria-label={t("Profil")}
-          >
-            <AtIcon />
-          </button>
-          {chatOn && (
-            <ChatButton
-              onOpen={() => {
-                markChatUsed();
-                void startChat(wallet);
-                setChatOpen(true);
-              }}
-              label={t("Zprávy")}
-            />
-          )}
-          <button
-            className="secondary small icon-btn icon-btn-gear"
-            onClick={openSettings}
-            aria-label={t("Nastavení")}
-          >
-            <GearIcon />
-          </button>
-        </div>
+        {/* Profile as the user's own avatar, top right: the account entry people look for there. Stays on History
+            (its back button is below the header); kept mounted and faded out on Send and Receive. */}
+        <button
+          type="button"
+          className={`header-me${avatarShown ? "" : " header-me--away"}`}
+          onClick={() => setProfileOpen(true)}
+          aria-label={t("Profil")}
+          aria-haspopup="dialog"
+          inert={!avatarShown}
+        >
+          {/* The seed needs the wallet's address: until then the same skeleton as the balance. */}
+          {headerAvatarSeed ? <Avatar seed={headerAvatarSeed} size={40} /> : <span className="header-me-skeleton" aria-hidden="true" />}
+        </button>
       </header>
+      {view === "home" && (
+        <BodyPortal>
+          {/* Two actions, icon and label side by side, so the dock reads as buttons and not as tabs.
+              Home only: History has its own back button. While the Utility overlay is mounted the
+              dock drops below it (and goes inert), so the overlay slides over it and uncovers it. */}
+          <div className={`bottom-bar-wrap${showUtility ? " bottom-bar-wrap--under" : ""}`} inert={showUtility}>
+            <div className="bottom-bar" role="toolbar" aria-label={t("Nabídka")}>
+              {chatOn && (
+                <ChatButton
+                  className="bottom-bar-btn"
+                  caption={<span className="bottom-bar-label">{t("Zprávy")}</span>}
+                  onOpen={() => {
+                    markChatUsed();
+                    void startChat(wallet);
+                    setChatOpen(true);
+                  }}
+                  label={t("Zprávy")}
+                />
+              )}
+              {chatOn && <span className="bottom-bar-sep" aria-hidden="true" />}
+              <button className="bottom-bar-btn bottom-bar-gear" onClick={openSettings} aria-haspopup="dialog">
+                <span className="cht-btn-icon">
+                  <GearIcon />
+                </span>
+                <span className="bottom-bar-label">{t("Nastavení")}</span>
+              </button>
+            </div>
+          </div>
+        </BodyPortal>
+      )}
 
       {usingFallbackChainSource && (
         <div className="banner banner-warning">
@@ -3031,7 +3086,7 @@ export default function Dashboard({
           onPointerUp={handleBalancePointerUp}
         >
           <div key={balanceHidden ? "hidden" : "visible"} className={`balance-swipe-content balance-slide-${swipeDir}`}>
-            {displayBalance !== undefined ? (
+            {displayBalance !== undefined && !waitingForFiatRate ? (
               <>
                 <div
                   key={`primary-${effectivePrimary}`}
@@ -3157,17 +3212,8 @@ export default function Dashboard({
         </div>
       )}
 
-      {showSeedBackupBanner && !giftRevealHold && view !== "receive" && (
-        <div className="gift-seed-banner">
-          <strong>{t("Chybí záloha")}</strong>
-          <button
-            type="button"
-            className="secondary small gift-seed-btn"
-            onClick={startSeedBackup}
-          >
-            {t("Zálohovat")}
-          </button>
-        </div>
+      {setup.steps && !giftRevealHold && view !== "receive" && (
+        <SetupRow steps={setup.steps} onOpen={openSetup} onBackup={startSeedBackup} />
       )}
       {netIsland && !toast && (
         <BodyPortal>
@@ -3426,7 +3472,7 @@ export default function Dashboard({
           <div
             className="lock-gesture-area"
             ref={lockGestureAreaRef}
-            style={{ height: lockGestureAreaHeight }}
+            style={{ height: lockGestureAreaHeight, maxHeight: lockGestureAreaMax }}
             onPointerDown={handleLockAreaPointerDown}
             onPointerUp={handleLockAreaPointerUp}
             onPointerCancel={handleLockAreaPointerCancel}
@@ -3605,24 +3651,10 @@ export default function Dashboard({
         />
       )}
       {seedBackupSheet && <SeedBackupSheet onClose={() => setSeedBackupSheet(false)} />}
-      {installSheet && (
-        <InstallAppSheet
-          variant="wallet"
-          needsSeed={showSeedBackupBanner}
-          onShowSeed={() => {
-            snoozeInstallHint();
-            setInstallSheet(false);
-            startSeedBackup();
-          }}
-          onNever={() => {
-            neverShowInstallHint();
-            setInstallSheet(false);
-          }}
-          onClose={() => {
-            snoozeInstallHint();
-            setInstallSheet(false);
-          }}
-        />
+      {setupOpen && (
+        <Suspense fallback={null}>
+          <WalletSetup wallet={wallet} address={address} setup={setup} onClose={() => setSetupOpen(false)} />
+        </Suspense>
       )}
       {refreshSheet && (
         <RefreshInfoSheet
@@ -3672,8 +3704,9 @@ export default function Dashboard({
       )}
       {/* For wallets that went through the tour before the swipe existed. A new
           wallet sees the same text in the tour's lock step, which marks this
-          one as seen; !currentTourStep keeps the two from stacking. */}
-      {showUtilityHint && view === "home" && !showSettings && !chatOpen && !currentTourStep && (
+          one as seen, so it never shows here right after onboarding (the tour
+          waits for the balance, and this would jump in first, then vanish). */}
+      {showUtilityHint && !justOnboarded && balanceLoaded && view === "home" && !showSettings && !chatOpen && !currentTourStep && (
         <Coachmark
           key="utility-swipe"
           targetRef={lockGestureAreaRef}

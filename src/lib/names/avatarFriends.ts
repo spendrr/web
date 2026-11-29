@@ -37,7 +37,8 @@ type Rng = () => number;
 type Pt = [number, number];
 
 const INK = "#1b1a2e";
-const PASTEL = ["#ffd9c2", "#bfe8d2", "#bbd2ff", "#f9b8cf", "#d3c4ff", "#ffe08a", "#f2ede4", "#9ed986", "#ffb88a", "#a8e6f0"];
+// Deep enough to read as a disc on the white sheet and the cream page.
+const PASTEL = ["#dca2ee", "#9fdcbc", "#9dbcff", "#f59ab9", "#bba6ff", "#ffd45c", "#e6dccb", "#86cf6b", "#ffa06a", "#86dbe8", "#ff9488", "#e9c58f"];
 const BODY = ["#e89540", "#2f6fe0", "#e5484d", "#1a8f5e", "#8b5cf6", "#f5c542", "#f472b6", "#2bb3c0", "#ff7a45", "#5b6cff"];
 const DEEP = ["#0b1530", "#0e2a47", "#15103a", "#082b2b"];
 const SPACE = ["#14173a", "#1d1240", "#0e2a47"];
@@ -52,15 +53,49 @@ const toHex = (v: number[]) => "#" + v.map((x) => Math.round(x).toString(16).pad
 const dk = (hex: string, k = 0.72) => toHex([0, 1, 2].map((i) => channel(hex, i) * k));
 const lt = (hex: string, k = 0.35) => toHex([0, 1, 2].map((i) => channel(hex, i) + (255 - channel(hex, i)) * k));
 
-// A picture must not vanish into its own background (pale pink on pale pink).
-// When the body is too close to the background colour, the background becomes
-// the dark or the cream one, whichever the body stands out from. It takes no
-// random draw, so the rest of the picture is unchanged.
-function safeBg(bg: string, body: string): string {
+function lum255(hex: string): number {
+  return 0.299 * channel(hex, 0) + 0.587 * channel(hex, 1) + 0.114 * channel(hex, 2);
+}
+
+// Hue in degrees and HSV saturation (0..1).
+function hueSat(hex: string): [number, number] {
+  const [r, g, b] = [0, 1, 2].map((i) => channel(hex, i) / 255);
+  const max = Math.max(r, g, b);
+  const c = max - Math.min(r, g, b);
+  if (c === 0) return [0, 0];
+  const h = max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+  return [h * 60, c / max];
+}
+
+// Whether `body` stands out from `bg`: far enough in colour, not the same hue
+// (dark green on mint fails), and either far in lightness or clearly another
+// hue (light cyan on green fails, orange on blue passes).
+function standsOut(bg: string, body: string): boolean {
   const d = Math.hypot(channel(bg, 0) - channel(body, 0), channel(bg, 1) - channel(body, 1), channel(bg, 2) - channel(body, 2));
-  if (d >= 90) return bg;
-  const lum = 0.299 * channel(body, 0) + 0.587 * channel(body, 1) + 0.114 * channel(body, 2);
-  return lum > 150 ? "#14173a" : "#f2ede4";
+  const [hb, sb] = hueSat(bg);
+  const [hx, sx] = hueSat(body);
+  const dh = Math.min(Math.abs(hb - hx), 360 - Math.abs(hb - hx));
+  const vivid = sb > 0.2 && sx > 0.2;
+  if (d < 90 || (vivid && dh < 30)) return false;
+  return Math.abs(lum255(bg) - lum255(body)) >= 40 || (vivid && dh >= 90);
+}
+
+// A picture must not vanish into its own background. A pastel that clashes
+// with any of the bodies gives way to the next pastel that does not; anything
+// else (or no pastel fits) becomes the dark or the cream one, whichever the
+// first body stands out from. It takes no random draw, so the rest of the
+// picture is unchanged.
+function safeBg(bg: string, ...bodies: string[]): string {
+  const fits = (c: string) => bodies.every((b) => standsOut(c, b));
+  if (fits(bg)) return bg;
+  const at = PASTEL.indexOf(bg);
+  if (at >= 0) {
+    for (let k = 1; k < PASTEL.length; k++) {
+      const c = PASTEL[(at + k) % PASTEL.length];
+      if (fits(c)) return c;
+    }
+  }
+  return lum255(bodies[0]) > 150 ? "#14173a" : "#e6dccb";
 }
 
 // ---- drawing context ---------------------------------------------------------
@@ -206,7 +241,7 @@ function astronaut(r: Rng): { bg: string; cv: Canvas; main: string } {
 
 function octopus(r: Rng): { bg: string; cv: Canvas; main: string } {
   const cv = new Canvas();
-  const bg = pick(r, ["#14173a", "#0e2a47", "#bfe8d2", "#bbd2ff", "#ffd9c2", "#d3c4ff"]);
+  const bg = pick(r, ["#14173a", "#0e2a47", "#9fdcbc", "#9dbcff", "#dca2ee", "#bba6ff"]);
   const b = pick(r, ["#f472b6", "#8b5cf6", "#ff7a45", "#2bb3c0", "#e5484d", "#5b6cff", "#f5c542"]);
   const n = 4 + Math.floor(r() * 2);
   const cy = 52;
@@ -353,7 +388,7 @@ function cactus(r: Rng): { bg: string; cv: Canvas; main: string } {
   let bg = pick(r, PASTEL);
   const gr = pick(r, ["#1a8f5e", "#2bb3c0", "#5b9e3a", "#3b8f7a", "#6c6cf0"]);
   const pot = pick(r, ["#e89540", "#e5484d", "#f2ede4", "#8b5cf6", "#2f6fe0"]);
-  bg = safeBg(safeBg(bg, gr), pot);
+  bg = safeBg(bg, gr, pot);
   cv.ellipse(50, 92, 36, 8, dk(bg, 0.92));
   const bw = 19 + r() * 4;
   const arms = Math.floor(r() * 3);

@@ -18,8 +18,9 @@ export type { MailboxReceiveEvent, ReadMailboxResult } from "./mailboxProto";
  * HTTP 200 + grpc-status 3, and all three "succeeded" through readMailbox().
  *
  * A status header that is absent or "0" counts as accepted (a normal streamed
- * response carries its status in trailers, which fetch() here doesn't expose).
- * Anything else, a network error or a non-2xx is a refusal: fail closed. The
+ * response carries its status in trailers, which fetch() here doesn't expose),
+ * but only on a gRPC response (content-type application/grpc, no redirect
+ * followed). Anything else, a network error or a non-2xx is a refusal: fail closed. The
  * body is never read (it would be the whole backlog from checkpoint 0), only
  * cancelled once the headers are in.
  *
@@ -39,6 +40,7 @@ export async function probeMailboxAuthorization(
       method: "POST",
       headers: { "content-type": "application/grpc", te: "trailers" },
       body,
+      redirect: "manual",
       signal: upstreamSignal(),
     });
   } catch {
@@ -50,6 +52,12 @@ export async function probeMailboxAuthorization(
     // nothing to release
   }
   if (!res.ok) return false;
+  // An absent status only means "in the trailers" on a real gRPC response. A
+  // 200 that is not one (an error page, a proxy, a redirect target) carries no
+  // status either, so it must not pass as accepted. gRPC-web
+  // (application/grpc-web) is refused too: it carries its status in the body.
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (!/^application\/grpc(?:$|[+;])/.test(contentType)) return false;
   const status = res.headers.get("grpc-status");
   return status === null || status === "0";
 }

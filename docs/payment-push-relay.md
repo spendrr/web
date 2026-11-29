@@ -41,6 +41,9 @@ app ─ /api/push/subscribe ─▶ Worker ─▶ shard DO (verifies the authoriz
   deletion of the record (TTL, 404/410) unregister it at the relay. The relay itself closes a stream
   whose authorization has expired (the expiry is in the authorization, bytes 33..41).
 - **Off by default:** until the Worker has `PUSH_RELAY_URL`, everything runs as it does today.
+- **Payments switched off** (`payments: false` on the subscription, `worker/pushPayments.ts`): the shard
+  never reads that mailbox and does not register it with the relay; the expiry reminder still runs from
+  the sweep. A record without the flag reads payments. Back on, the gap is drained without notifying.
 
 ## Relay (`relay/`)
 
