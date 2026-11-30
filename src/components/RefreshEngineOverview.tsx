@@ -65,6 +65,7 @@ const LOG_TITLE: Record<LogEntry["kind"], string> = {
   stranded: "Uvízla v kole",
   "released-ended": "Uvolněná obnova skončila",
   "ended-unseen": "Skončilo bez potvrzení",
+  "inputs-spent": "Mince utracena jinde",
   "strand-check": "Kontrola uvíznutí",
   skipped: "Přeskočeno",
   check: "Kontrola",
@@ -98,6 +99,9 @@ const NOTE: Record<string, string> = {
   spent: "utracená, jen ručně",
   failures: "5 neúspěchů",
   user: "ručně",
+  "below-dust": "zbytek pod 330 sats, zpět v plánu",
+  redelegated: "posláno znovu bez utracené mince",
+  partial: "část mincí utracena jinde",
 };
 
 // Blocks are ~10 minutes each.
@@ -347,7 +351,9 @@ function InProgress({ overview }: { overview: EngineOverview }) {
   const { t, clock } = useFmt();
   const { state, rounds } = overview;
   const groupCoins = state.groups.reduce((n, g) => n + g.length, 0);
-  if (state.batches.length === 0 && !state.submitting && groupCoins === 0) return null;
+  // A dead batch (engine.ts, TrackedBatch.dead) is only kept until bark lets its round go.
+  const batches = state.batches.filter((b) => !b.dead);
+  if (batches.length === 0 && !state.submitting && groupCoins === 0) return null;
   const facts: string[] = [];
   if (state.submitting) {
     facts.push(tf(t("ověřuje se odeslání {coins} z {time}"), { coins: coinsLabel(state.submitting.ids.length, t), time: clock(state.submitting.at) }));
@@ -357,7 +363,7 @@ function InProgress({ overview }: { overview: EngineOverview }) {
     <section className="engine-section">
       <SectionHead title={t("Právě probíhá")} />
       {facts.length > 0 && <p className="muted small engine-facts">{facts.join(" · ")}</p>}
-      {state.batches.map((b, i) => (
+      {batches.map((b, i) => (
         <RunningBatch
           key={i}
           batch={b}
