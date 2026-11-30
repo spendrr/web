@@ -12,7 +12,12 @@
 //   releases its movement's locks and removes the state.
 // - The server supersedes a participation on the same inputs, and an OOR
 //   spend of an input cancels it (the round then fails: "not found").
-import type { EngineRoundState, EngineWallet } from "../../src/lib/refreshEngine/engine";
+// - bark 0.9.0 (round/mod.rs sync): a not yet issued participation that lost
+//   some inputs is re-delegated with the rest under a new round id, the
+//   movement carried over; if the rest is under dust its shrink errors and
+//   the state stays delegated-pending for good, until every input is gone
+//   and it cancels. Every participation has a refresh movement.
+import type { EngineMovement, EngineRoundState, EngineWallet } from "../../src/lib/refreshEngine/engine";
 import type { EngineVtxo } from "../../src/lib/refreshEngine/plan";
 
 export type Fault =
@@ -23,7 +28,11 @@ export type Fault =
 
 export class FakeWallet implements EngineWallet {
   vtxos = new Map<string, EngineVtxo>();
-  rounds: { id: number; state: string; inputs: string[]; issued?: boolean }[] = [];
+  rounds: { id: number; state: string; inputs: string[]; issued?: boolean; movementId?: number; stuck?: boolean }[] = [];
+  movements: EngineMovement[] = [];
+  // bark 0.9.0's re-delegation; off = bark 0.7/0.8 (the round just fails).
+  redelegate = true;
+  private nextMovement = 1;
   // Server-side live participations, by round id (local or orphaned).
   server: { id: number; inputs: string[]; at: number }[] = [];
   // Clock for the server side; an orphaned participation (no local state)
@@ -73,7 +82,40 @@ export class FakeWallet implements EngineWallet {
   async pendingRoundInputs() {
     return this.rounds.flatMap((r) => r.inputs);
   }
-  async progressPendingRounds() {}
+  async refreshMovements() {
+    return this.movements.map((m) => ({ ...m, inputIds: [...m.inputIds] }));
+  }
+  // bark sync_pending_rounds, the part that runs without a server round.
+  async progressPendingRounds() {
+    if (!this.redelegate) return;
+    for (const r of [...this.rounds]) {
+      if (r.issued) continue;
+      const lost = r.inputs.filter((i) => this.vtxos.get(i)?.state.type !== "spendable");
+      const left = r.inputs.filter((i) => !lost.includes(i));
+      if (lost.length === 0) continue;
+      if (left.length === 0) {
+        // Every input gone: a stuck one cancels, a live one is left to its
+        // round ("not found", failRound).
+        if (r.stuck) this.dropRound(r.id, "canceled");
+        continue;
+      }
+      if (r.stuck) continue;
+      const leftSats = left.reduce((s, i) => s + (this.vtxos.get(i)?.amountSats ?? 0), 0);
+      if (leftSats < 330) {
+        r.stuck = true;
+        this.server = this.server.filter((p) => p.id !== r.id);
+        continue;
+      }
+      const id = Math.max(this.nextRound, ...this.rounds.map((x) => x.id + 1), ...this.server.map((x) => x.id + 1));
+      this.nextRound = id + 1;
+      this.rounds = this.rounds.filter((x) => x !== r);
+      this.server = this.server.filter((p) => p.id !== r.id);
+      this.rounds.push({ id, state: "delegated-pending", inputs: left, movementId: r.movementId });
+      this.server.push({ id, inputs: [...left], at: this.clock() });
+      const m = this.movements.find((x) => x.id === r.movementId);
+      if (m) m.inputIds = [...left];
+    }
+  }
   async estimateRefreshFee(ids: string[]) {
     const gross = ids.reduce((s, id) => s + (this.vtxos.get(id)?.amountSats ?? 0), 0);
     const feeSats = Math.floor((gross * this.feePpm) / 1_000_000);
@@ -134,7 +176,9 @@ export class FakeWallet implements EngineWallet {
     this.nextRound = id + 1;
     this.server.push({ id, inputs: [...ids], at: this.clock() });
     if (fault?.kind === "lost-before-store") throw new Error(fault.message);
-    this.rounds.push({ id, state: "delegated-pending", inputs: [...ids] });
+    const movementId = this.nextMovement++;
+    this.movements.push({ id: movementId, status: "pending", inputIds: [...ids], createdAt: this.clock() });
+    this.rounds.push({ id, state: "delegated-pending", inputs: [...ids], movementId });
     if (fault?.kind === "lost-after-store") throw new Error(fault.message);
     return { id, state: "delegated-pending" };
   }
@@ -216,6 +260,19 @@ export class FakeWallet implements EngineWallet {
       if (v) v.state = { type: "spent" };
     }
     if (r.inputs.length > 0) this.add({ amountSats: amount, expiryHeight: newExpiry, exitDepth: 1 });
+    this.setMovement(id, "successful");
+    this.rounds = this.rounds.filter((x) => x.id !== id);
+    this.server = this.server.filter((p) => p.id !== id);
+  }
+
+  private setMovement(roundId: number, status: string) {
+    const r = this.rounds.find((x) => x.id === roundId);
+    const m = this.movements.find((x) => x.id === r?.movementId);
+    if (m) m.status = status;
+  }
+
+  private dropRound(id: number, status: string) {
+    this.setMovement(id, status);
     this.rounds = this.rounds.filter((x) => x.id !== id);
     this.server = this.server.filter((p) => p.id !== id);
   }
@@ -225,6 +282,7 @@ export class FakeWallet implements EngineWallet {
   // the rest are issued (bark locks the inputs) and complete.
   runRound(newExpiry: number) {
     for (const r of [...this.rounds]) {
+      if (r.stuck) continue;
       if (!this.server.some((p) => p.id === r.id)) this.failRound(r.id);
       else if (r.inputs.some((i) => this.roundBadCoins.has(i))) this.failRound(r.id);
       else if (this.issueRound(r.id)) this.finishRound(r.id, newExpiry);
@@ -235,6 +293,7 @@ export class FakeWallet implements EngineWallet {
     for (const v of this.vtxos.values()) {
       if (v.state.type === "locked" && v.state.holder?.type === "movement" && v.state.holder.id === id) v.state = { type: "spendable" };
     }
+    this.setMovement(id, "failed");
     this.rounds = this.rounds.filter((x) => x.id !== id);
     this.server = this.server.filter((p) => p.id !== id);
   }

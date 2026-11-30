@@ -1656,3 +1656,158 @@ describe("what a tick reports", () => {
     expect((await tick(t.deps)).outcome).toBe("failed");
   });
 });
+
+// bark 0.9.0 and the real wallet of 2026-11-29: refreshes the engine called
+// "ended-unseen" had all completed, and one whose due coin a payment took
+// 4 s after the submit hung in Redelegating with a 65-sat rest.
+describe("bark's movement is the verdict", () => {
+  it("a round issued and finished between two looks completes", async () => {
+    const t = setup();
+    const due = t.wallet.add({ amountSats: 50_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    await tick(t.deps);
+    t.wallet.runRound(TIP + 4032);
+    t.advance(MIN);
+    await tick(t.deps);
+    expect(t.kinds()).toContain("completed");
+    expect(t.kinds()).not.toContain("ended-unseen");
+    expect(t.wallet.vtxos.get(due.id)?.state.type).toBe("spent");
+    expect(t.state().batches).toEqual([]);
+    expect(t.wallet.violations).toEqual([]);
+  });
+
+  it("a payment takes one input: bark sends the rest again, the batch follows it and completes", async () => {
+    const t = setup();
+    const a = t.wallet.add({ amountSats: 3_056, expiryHeight: TIP + 100, exitDepth: 1 });
+    const b = t.wallet.add({ amountSats: 2_907, expiryHeight: TIP + 100, exitDepth: 1 });
+    const c = t.wallet.add({ amountSats: 2_908, expiryHeight: TIP + 100, exitDepth: 1 });
+    await tick(t.deps);
+    const first = t.state().batches[0].roundId;
+    expect(t.state().batches[0].ids.sort()).toEqual([a.id, b.id, c.id].sort());
+    expect(t.wallet.spend(a.id)).toBe(true);
+    t.advance(MIN);
+    await tick(t.deps);
+    const batch = t.state().batches[0];
+    expect(batch.roundId).not.toBe(first);
+    expect(batch.roundId).toBe(t.wallet.rounds[0].id);
+    expect(batch.ids.sort()).toEqual([b.id, c.id].sort());
+    expect(t.kinds()).toContain("adopted");
+    t.wallet.runRound(TIP + 4032);
+    t.advance(MIN);
+    const r = await tick(t.deps);
+    // The batch shrank with bark's participation, so it completed whole.
+    const done = t.state().log.find((e) => e.kind === "completed");
+    expect(done?.coinCount).toBe(2);
+    expect(done?.amountSats).toBe(5_815);
+    expect(t.kinds()).not.toContain("ended-unseen");
+    expect(r.outcome).not.toBe("skip-foreign-pending");
+    expect(t.state().batches).toEqual([]);
+    expect(t.wallet.violations).toEqual([]);
+  });
+
+  it("a payment takes the due coin and leaves dust: released, the dust planned again, bark's round goes once the dust does", async () => {
+    const t = setup();
+    const due = t.wallet.add({ amountSats: 9_198, expiryHeight: TIP + 182, exitDepth: 9 });
+    const dust = t.wallet.add({ amountSats: 65, expiryHeight: TIP + 1133, exitDepth: 6 });
+    t.wallet.betweenCalls = () => {
+      t.wallet.betweenCalls = null;
+      expect(t.wallet.spend(due.id)).toBe(true);
+    };
+    await tick(t.deps);
+    expect(t.wallet.submits).toEqual([[due.id, dust.id]]);
+    t.advance(MIN);
+    await tick(t.deps);
+    // bark: stuck in Redelegating (delegated-pending to the API), forever.
+    expect(t.wallet.rounds).toHaveLength(1);
+    expect(t.kinds()).toContain("inputs-spent");
+    const r = await tick(t.deps);
+    expect(t.state().batches[0]).toMatchObject({ dead: true, released: true });
+    expect(r.status.inRefresh).toEqual([]);
+    expect(r.status.needsAttention).toBe(null);
+
+    // A day later a new coin is due: the dust rides along.
+    t.advance(24 * HOUR);
+    const next = t.wallet.add({ amountSats: 20_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    expect((await tick(t.deps)).outcome).toBe("submitted");
+    expect(t.wallet.submits[1].sort()).toEqual([next.id, dust.id].sort());
+    t.wallet.runRound(TIP + 4032);
+    t.advance(MIN);
+    await tick(t.deps);
+    t.advance(MIN);
+    await tick(t.deps);
+    // bark found nothing left in the stuck one and canceled it.
+    expect(t.wallet.rounds).toEqual([]);
+    expect(t.wallet.movements[0].status).toBe("canceled");
+    expect(t.state().batches).toEqual([]);
+    expect(t.kinds()).toContain("completed");
+    expect(t.wallet.violations).toEqual([]);
+  });
+
+  it("bark leaving an input out of its participation: completed for the rest, marked partial", async () => {
+    const t = setup();
+    const a = t.wallet.add({ amountSats: 3_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    const b = t.wallet.add({ amountSats: 4_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    await tick(t.deps);
+    // As seen live (7 submitted, 3 in bark's movement): the movement names fewer inputs.
+    t.wallet.movements[0].inputIds = [b.id];
+    t.wallet.rounds[0].inputs = [b.id];
+    t.wallet.runRound(TIP + 4032);
+    t.advance(MIN);
+    await tick(t.deps);
+    const done = t.state().log.find((e) => e.kind === "completed");
+    expect(done).toMatchObject({ coinCount: 1, amountSats: 4_000, note: "partial" });
+    expect(t.wallet.vtxos.get(a.id)?.state.type).toBe("spendable");
+  });
+
+  it("the real wallet's batch, a day on and already released as stuck: no longer shown as running", async () => {
+    const t = setup();
+    const due = t.wallet.add({ amountSats: 9_198, expiryHeight: TIP + 182, exitDepth: 9 });
+    t.wallet.add({ amountSats: 65, expiryHeight: TIP + 1133, exitDepth: 6 });
+    t.wallet.betweenCalls = () => {
+      t.wallet.betweenCalls = null;
+      t.wallet.spend(due.id);
+    };
+    await tick(t.deps);
+    t.wallet.redelegate = false;
+    // What an older version left: no movement id, released as stuck after 24 h.
+    const s = t.state();
+    t.store.save({ ...s, batches: s.batches.map(({ movementId: _m, ...b }) => ({ ...b, released: true, releasedAt: T0 + 24 * HOUR })) });
+    t.advance(25 * HOUR);
+    const r = await tick(t.deps);
+    expect(t.state().batches[0]).toMatchObject({ dead: true, released: true });
+    expect(t.kinds()).toContain("inputs-spent");
+    expect(r.status.inRefresh).toEqual([]);
+  });
+
+  it("a batch from before movements were tracked finds its movement", async () => {
+    const t = setup();
+    t.wallet.add({ amountSats: 50_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    await tick(t.deps);
+    const s = t.state();
+    t.store.save({ ...s, batches: s.batches.map(({ movementId: _m, ...b }) => b) });
+    t.advance(MIN);
+    await tick(t.deps);
+    expect(t.state().batches[0].movementId).toBe(1);
+  });
+
+  it("without bark's movements it judges the old way", async () => {
+    const t = setup();
+    t.wallet.add({ amountSats: 50_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    t.wallet.refreshMovements = async () => {
+      throw new Error("history timed out");
+    };
+    await tick(t.deps);
+    t.wallet.runRound(TIP + 4032);
+    t.advance(MIN);
+    await tick(t.deps);
+    expect(t.kinds()).toContain("ended-unseen");
+    expect(t.state().batches).toEqual([]);
+  });
+
+  it("movementId and dead survive a reload", () => {
+    const s = parseState({
+      ...EMPTY_STATE,
+      batches: [{ ids: ["x:0"], amountSats: 65, feeSats: 0, roundId: 34, at: 1, manual: false, locked: false, released: true, movementId: 446, dead: true }],
+    });
+    expect(s.batches[0]).toMatchObject({ movementId: 446, dead: true });
+  });
+});

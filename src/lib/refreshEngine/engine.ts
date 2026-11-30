@@ -150,6 +150,32 @@ export interface EngineFee {
   netAmountSats: number;
 }
 
+// A refresh movement of bark's (subsystem bark.round, kind refresh). bark
+// keeps one per participation and carries it over when it re-delegates the
+// participation under a new round id; its status is pending, then successful
+// or failed (canceled when replaced without a successor).
+export interface EngineMovement {
+  id: number;
+  status: string;
+  inputIds: string[];
+  createdAt: number;
+}
+
+// The movement a submit created: bark creates it inside the submit call, so
+// it is the one sharing an input that was created closest to the batch's
+// time (an earlier, superseded submit of the same coins is further off).
+const MOVEMENT_MATCH_MS = 10 * 60_000;
+export function matchMovement(b: Pick<TrackedBatch, "ids" | "at">, list: readonly EngineMovement[]): EngineMovement | undefined {
+  const ids = new Set(b.ids);
+  let best: EngineMovement | undefined;
+  for (const m of list) {
+    const off = Math.abs(m.createdAt - b.at);
+    if (off > MOVEMENT_MATCH_MS || !m.inputIds.some((id) => ids.has(id))) continue;
+    if (!best || off < Math.abs(best.createdAt - b.at)) best = m;
+  }
+  return best;
+}
+
 // The subset of WalletClient (src/lib/wallet/bark.ts) the engine needs. Integration
 // wraps each in withTimeout; a timeout surfaces as a thrown error.
 export interface EngineWallet {
@@ -166,6 +192,9 @@ export interface EngineWallet {
   // Ids of the inputs of every pending round, issued or not (runner.ts: bark
   // 0.7.1's pendingRoundInputVtxos lists only the issued ones).
   pendingRoundInputs(): Promise<string[]>;
+  // bark's refresh movements (history(), filtered): how a batch's refresh
+  // really ended, whatever happened to its round state.
+  refreshMovements(): Promise<EngineMovement[]>;
   progressPendingRounds(): Promise<void>;
   estimateRefreshFee(vtxoIds: string[]): Promise<EngineFee>;
   // Lock the inputs, submit, unlock, as one worker queue item: a coin a
@@ -213,6 +242,11 @@ export interface TrackedBatch {
   // release (STUCK_MS) stays plannable: a new submit may replace a
   // participation the server never issued.
   releasedByUser?: boolean;
+  // bark's refresh movement for this batch (matchMovement), once found.
+  movementId?: number;
+  // Released because a payment took inputs and the rest is under dust: the
+  // participation can't go on (see settleLocks). Not shown as running.
+  dead?: boolean;
 }
 
 export interface QuarantineEntry {
@@ -244,6 +278,9 @@ export type LogKind =
   // A batch whose round ended without bark ever having held its inputs, and
   // some of them went elsewhere (settleLocks): no success, no failure.
   | "ended-unseen"
+  // A payment took inputs of a pending batch and the rest can't be
+  // refreshed alone: released, the rest planned again (settleLocks).
+  | "inputs-spent"
   | "strand-check"
   | "skipped"
   // A tick ran (note = its outcome). Consecutive ones with the same outcome
@@ -1443,10 +1480,82 @@ export async function settleLocks(
   // Coins a still-pending, not released batch holds: a batch that ends must
   // not unlock them (they may have gone out again since).
   const heldByLive = new Set(state.batches.filter((b) => !b.released && isPending(b)).flatMap((b) => b.ids));
+  // bark's refresh movements, read once and only when a batch needs one. null:
+  // the read failed, so every batch is judged the old way (locks and coins).
+  let movements: EngineMovement[] | null | undefined;
+  const readMovements = async (): Promise<EngineMovement[] | null> => {
+    if (movements === undefined) {
+      try {
+        movements = await wallet.refreshMovements();
+      } catch {
+        movements = null;
+      }
+    }
+    return movements;
+  };
+  const movementOf = async (b: TrackedBatch): Promise<EngineMovement | undefined> => {
+    const list = await readMovements();
+    if (!list) return undefined;
+    return b.movementId !== undefined ? list.find((m) => m.id === b.movementId) : matchMovement(b, list);
+  };
   const keep: TrackedBatch[] = [];
-  for (const b of state.batches) {
+  for (const tracked of state.batches) {
+    let b = tracked;
+    if (b.movementId === undefined && !b.released) {
+      const m = await movementOf(b);
+      if (m) b = { ...b, movementId: m.id };
+    }
+    let pending = isPending(b);
+    if (!pending && !b.released && b.movementId !== undefined) {
+      // The round is gone but bark's movement is still pending: bark
+      // re-delegated the participation without an input a payment took
+      // (round/mod.rs finish_redelegation), under a new round id. The
+      // movement carries over, its inputs are the ones left.
+      const m = await movementOf(b);
+      if (m?.status === "pending") {
+        const taken = new Set([...state.batches, ...keep].map((x) => x.roundId).filter((id) => id !== null));
+        const next = rounds.filter((x) => NON_FINAL.has(x.state ?? "") && x.id > (b.roundId ?? -1) && !taken.has(x.id));
+        const ids = m.inputIds.length > 0 ? m.inputIds.filter((id) => b.ids.includes(id)) : b.ids;
+        const amountSats = ids.reduce((s, id) => s + (byId.get(id)?.amountSats ?? 0), 0);
+        if (next.length === 1 || b.roundId !== null) {
+          log({ kind: "adopted", ids, roundId: next.length === 1 ? next[0].id : null, note: "redelegated" });
+        }
+        b = {
+          ...b,
+          ids: ids.length > 0 ? ids : b.ids,
+          amountSats: ids.length > 0 && amountSats > 0 ? amountSats : b.amountSats,
+          coins: b.coins?.filter((c) => ids.includes(c.id)),
+          roundId: next.length === 1 ? next[0].id : null,
+          afterRoundId: next.length === 1 ? undefined : (b.roundId ?? b.afterRoundId),
+        };
+        pending = isPending(b);
+        if (!pending) {
+          // bark is between the two states, or lost the new one: its
+          // movement still says pending, so nothing is concluded yet.
+          keep.push(b);
+          continue;
+        }
+      }
+    }
+    if (pending && !b.locked && !b.dead && !b.releasedByUser) {
+      // A payment took some inputs before the round was issued, and what is
+      // left can't be refreshed on its own (under DUST_SATS): bark 0.9.0
+      // keeps the participation in Redelegating for good (its shrink hits
+      // build_refresh_participation's dust `ensure!`, an error it doesn't
+      // catch), and it can't cancel a delegated one. The server dropped it
+      // when the input was spent. Let the rest go back to the plan: once a
+      // later round or payment takes them too, bark finds nothing left and
+      // cancels it itself. Also for a batch already released as stuck.
+      const lost = b.ids.filter((id) => !byId.has(id) || byId.get(id)?.state.type === "spent");
+      const left = b.ids.filter((id) => byId.get(id)?.state.type === "spendable");
+      const leftSats = left.reduce((s, id) => s + (byId.get(id)?.amountSats ?? 0), 0);
+      if (lost.length > 0 && left.length > 0 && leftSats < POLICY.DUST_SATS) {
+        log({ kind: "inputs-spent", ids: b.ids, amountSats: leftSats, roundId: b.roundId, note: "below-dust" });
+        keep.push({ ...b, released: true, releasedAt: b.releasedAt ?? now, dead: true });
+        continue;
+      }
+    }
     const r = b.roundId !== null ? roundById.get(b.roundId) : undefined;
-    const pending = isPending(b);
     if (pending && b.released) {
       keep.push(b);
       continue;
@@ -1506,6 +1615,33 @@ export async function settleLocks(
       const v = byId.get(id) ?? full?.get(id);
       return v === undefined || v.state.type === "spent";
     });
+    // bark's own verdict, when its movement is known: a round issued and
+    // finished between two looks never shows bark's lock, and without this
+    // it read as "ended-unseen" (6 of 8 on a real wallet, all of them done).
+    const m = b.movementId !== undefined ? await movementOf(b) : undefined;
+    if (m?.status === "successful") {
+      const done = m.inputIds.length > 0 ? m.inputIds.filter((id) => b.ids.includes(id)) : b.ids;
+      const partial = done.length < b.ids.length;
+      const coins = b.coins?.filter((c) => done.includes(c.id));
+      const amountSats = partial ? coins?.reduce((s, c) => s + c.amountSats, 0) : b.amountSats;
+      log({
+        kind: "completed",
+        ids: done,
+        amountSats,
+        ...(partial ? {} : { feeSats: b.feeSats, outputSats: b.amountSats - b.feeSats }),
+        coins,
+        roundId: b.roundId,
+        ...(partial ? { note: "partial" } : {}),
+      });
+      const roundFails = { ...state.roundFails };
+      const aloneRejects = { ...state.aloneRejects };
+      for (const id of b.ids) {
+        delete roundFails[id];
+        delete aloneRejects[id];
+      }
+      state = { ...state, aloneRejects, breaker: recordSuccess(state.breaker), roundFails, groups: dropFromGroups(state.groups, b.ids) };
+      continue;
+    }
     if (!b.locked && b.ids.some((id) => byId.get(id)?.state.type !== "spendable")) {
       // bark never held the inputs, and some of them went elsewhere: a send
       // (which made the server drop the participation) or a round that was
@@ -1714,7 +1850,7 @@ export function engineStatus(
 ): EngineStatus {
   const quarantined = new Set(Object.keys(state.quarantine));
   const stranded = new Set(Object.keys(state.stranded));
-  const inRefresh = state.batches.map((b) => ({
+  const inRefresh = state.batches.filter((b) => !b.dead).map((b) => ({
     amountSats: b.amountSats,
     feeSats: b.feeSats,
     since: b.at,
@@ -1902,6 +2038,8 @@ export function parseState(raw: unknown): EngineState {
           released: x.released === true,
           releasedByUser: x.releasedByUser === true,
           ...(isNum(x.releasedAt) ? { releasedAt: x.releasedAt } : {}),
+          ...(isNum(x.movementId) ? { movementId: x.movementId } : {}),
+          ...(x.dead === true ? { dead: true } : {}),
           ...(isNum(x.afterRoundId) ? { afterRoundId: x.afterRoundId } : {}),
           ...(Array.isArray(x.coins) ? { coins: x.coins.filter(isObj) as unknown as LoggedCoin[] } : {}),
         },
