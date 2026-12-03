@@ -78,7 +78,7 @@ export default function GiftComposeModal({
   // The record of the gift just made, for "Zrušit dárek" (reclaimGift wants it).
   const [made, setMade] = useState<OutgoingGift | null>(null);
 
-  const amount = useAmountEntry(rate, cur, fmt, () => setErrorMsg(null));
+  const amount = useAmountEntry(rate, cur, fmt, () => setErrorMsg(null), { rememberUnit: true });
   const amountSats = amount.sats;
   const overCap = amountSats > GIFT_MAX_SATS;
   const overBalance = spendable !== undefined && amountSats > spendable;

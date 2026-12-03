@@ -1,0 +1,380 @@
+/* Send page (SendPage.tsx). Rows and the section title are the home
+   screen's history-item / recent-activity, the hero is Receive's rcv-ln,
+   the amount the sheets' sht-amount; this file only places them. */
+
+/* Exactly the screen below the header (--snd-top is measured in SendPanel,
+   with room for the open animation): the document never scrolls on this
+   page, so its scrollbar never comes and goes between steps or with search.
+   Only the list of people scrolls, inside. */
+.snd {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--snd-top, 214px));
+  min-height: 0;
+  padding-top: 0;
+}
+
+/* Where Receive has it (Dashboard renders that one above the panel), with
+   room under it so the first section does not hug the link. */
+.snd > .subview-back {
+  align-self: flex-start;
+  margin-bottom: 22px;
+}
+
+.snd-step {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.snd-step--fwd { animation: snd-in-fwd 0.26s var(--ease-out); }
+/* Opening the page is the Dashboard's transition; the step only slides between steps. */
+.snd-step--none { animation: none; }
+.snd-step--back { animation: snd-in-back 0.26s var(--ease-out); }
+@keyframes snd-in-fwd { from { opacity: 0; transform: translateX(18px); } }
+@keyframes snd-in-back { from { opacity: 0; transform: translateX(-18px); } }
+@media (prefers-reduced-motion: reduce) {
+  .snd-step--fwd,
+  .snd-step--back { animation: none; }
+}
+
+/* --- Who ------------------------------------------------------------------ */
+
+.snd-who {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.snd-pick-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  animation: fade-slide-in 0.22s ease;
+}
+.snd-pick-content::-webkit-scrollbar { display: none; }
+/* A list cut by the field fades out instead of ending on a hard edge; the
+   bottom padding is empty when nothing is cut, so the fade shows nothing then. */
+.snd-pick-content {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+/* Lists keep their natural height and scroll as a whole. */
+.snd-pick-content > * { flex: none; }
+
+/* Searching: the field up top, results under it, nothing at the bottom for
+   the keyboard to cover. */
+.snd-who.is-searching .snd-dock {
+  order: -1;
+  position: static;
+  padding: 0 2px 16px;
+  background: none;
+}
+
+.snd-people .recent-activity-header { margin-bottom: 10px; }
+.snd-people .panel.history-list { margin-top: 0; padding-top: 0; }
+.snd-people.recent-activity { margin-top: 0; }
+.snd-person { text-align: left; }
+/* The hero's thin ring (.snd-hero-mark), not the dashboard's ink outline. */
+.history-list .history-icon.snd-person-icon {
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  box-shadow: none;
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+.snd-person-icon > svg { width: 20px; height: 20px; }
+.snd-person-icon > .snd-mono { font-size: 19px; }
+
+/* A Recent row that can be removed: the row slides over a remove button on
+   touch; with a mouse a × shows on hover instead. The divider moves from the
+   row to its wrapper, which is now the bundle's child. */
+.snd-swipe {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1.9px solid var(--v2-card-border);
+}
+.snd-swipe:last-child { border-bottom: none; }
+.history-list .history-home-bundle .snd-swipe > .history-item {
+  position: relative;
+  z-index: 1;
+  border-bottom: none;
+  touch-action: pan-y;
+  transition: transform 0.26s var(--ease-out);
+}
+.snd-swipe.is-dragging > .history-item { transition: none; }
+.snd-swipe-act {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 92px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--danger);
+  box-shadow: none;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+.snd-swipe-act:hover:not(:disabled),
+.snd-swipe-act:active:not(:disabled) { transform: none; box-shadow: none; }
+.snd-row-x {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  margin: -16px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  box-shadow: none;
+  color: var(--text-dim);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.snd-row-x svg { width: 16px; height: 16px; }
+.snd-row-x:hover:not(:disabled),
+.snd-row-x:active:not(:disabled) { transform: none; box-shadow: none; color: var(--text-h); }
+@media (hover: hover) and (pointer: fine) {
+  .snd-swipe:hover .snd-row-x,
+  .snd-row-x:focus-visible { opacity: 1; }
+  .history-list .history-home-bundle .snd-swipe > .history-item { padding-right: 48px; }
+}
+/* Touch: the swipe is the way; the × stays only for screen readers. */
+@media not ((hover: hover) and (pointer: fine)) {
+  .snd-row-x {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-list .history-home-bundle .snd-swipe > .history-item { transition: none; }
+}
+.snd-person-icon > svg[width] { width: 100%; height: 100%; }
+.snd-person .history-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.snd-chev { width: 18px; height: 18px; flex: none; color: var(--text-dim); }
+
+.snd-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+.snd-status.is-problem { color: var(--danger); font-weight: 600; }
+.snd-pick-content > .snd-empty { flex: 1; display: grid; place-items: center; margin: 0; text-align: center; font-size: 14px; color: var(--text-dim); }
+
+.snd-dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 -2px;
+  padding: 14px 2px calc(14px + env(safe-area-inset-bottom));
+}
+/* The collapsed actions keep no gap of their own under the field. */
+.snd-dock .sht-collapse:not(.is-open) { margin-top: -10px; }
+/* Their room changes at once, so the field's glide (PickerDock) lands on its
+   final spot instead of being pushed while it moves. Leaving search they come
+   back in place at the bottom as the field arrives; entering it they are gone. */
+.snd-dock .sht-collapse { transition: none; }
+.snd-dock .sht-collapse.is-open { transition: opacity 0.2s ease 0.2s; }
+.snd-dock .sht-collapse > .sht-collapse-inner { transform: translateY(8px); }
+.snd-dock .sht-collapse.is-open > .sht-collapse-inner {
+  transform: none;
+  transition: transform 0.32s var(--ease-out) 0.2s;
+}
+/* Results and lookup states arrive instead of popping in. */
+.snd-pick-content > .snd-people,
+.snd-pick-content > .snd-status { animation: fade-slide-in 0.18s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .snd-dock .sht-collapse,
+  .snd-dock .sht-collapse.is-open,
+  .snd-dock .sht-collapse.is-open > .sht-collapse-inner { transition: none; }
+  .snd-pick-content,
+  .snd-pick-content > .snd-people,
+  .snd-pick-content > .snd-status { animation: none; }
+}
+
+.snd-search-row { display: flex; align-items: center; gap: 12px; }
+
+.snd-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 0 11px 0 16px;
+  border: var(--border-w) solid var(--border);
+  border-radius: 16px;
+  background: var(--v2-card-bg, var(--surface));
+  box-shadow: var(--pop-sm);
+  color: var(--text-dim);
+}
+.snd-search:focus-within { box-shadow: var(--pop-accent); }
+.snd-search > svg { width: 20px; height: 20px; flex: none; }
+.snd-search input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 16px;
+  color: var(--text-h);
+}
+.snd-search input:focus { border: 0; box-shadow: none; outline: 0; }
+.snd-clear {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  box-shadow: none;
+  color: var(--text-dim);
+}
+.snd-clear svg { width: 16px; height: 16px; }
+.snd-clear:hover:not(:disabled),
+.snd-clear:active:not(:disabled) { transform: none; box-shadow: none; }
+
+.snd-actions { margin-top: 0; }
+.snd-actions button { min-height: 52px; }
+
+/* --- How much ------------------------------------------------------------- */
+
+.snd-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  text-align: center;
+}
+.snd-hero:hover:not(:disabled),
+.snd-hero:active:not(:disabled) { transform: none; box-shadow: none; }
+/* The same thin ring as the profile avatar in the header (.header-me):
+   72 px of avatar inside a 76 px circle. */
+.snd-hero-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text-h);
+}
+.snd-hero-mark > svg[width] { display: block; }
+/* An icon instead of an avatar sits on the card white of the list and the
+   search field (peach on the cream page read as a stain). */
+.snd-hero-mark:has(> svg:not([width])) { background: var(--v2-card-bg, var(--surface)); }
+.snd-hero-mark > svg:not([width]) { width: 34px; height: 34px; }
+/* A recipient without an avatar: its initial on a soft colour of its own,
+   like a phone contact, inside the same ring. */
+.snd-mono {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: oklch(0.88 0.06 var(--h));
+  color: oklch(0.38 0.08 var(--h));
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+}
+:root[data-theme="dark"] .snd-mono {
+  background: oklch(0.36 0.06 var(--h));
+  color: oklch(0.9 0.05 var(--h));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .snd-mono {
+    background: oklch(0.36 0.06 var(--h));
+    color: oklch(0.9 0.05 var(--h));
+  }
+}
+.snd-hero-name { max-width: 100%; }
+.snd-hero-sub { margin-top: -6px; font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+
+.snd-amount-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-top: 26px;
+}
+/* Outside a sheet the global input focus ring would land on the bare amount. */
+.snd-amount .sht-amount-input,
+.snd-amount .sht-amount-input:focus { border: 0; box-shadow: none; outline: 0; }
+.snd-tag {
+  margin: 8px 0 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.snd-meta {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--text-dim);
+}
+.snd-chip.rcv-chip { margin: 0; min-height: 30px; padding: 0 12px; }
+/* Busy: the same chip, dots in place of its label (no width jump, and not the
+   faded, shadowed look a disabled button gets by default). */
+.snd-chip.rcv-chip { position: relative; }
+.snd-chip.rcv-chip:disabled { opacity: 1; box-shadow: none; }
+.snd-chip.is-busy .snd-chip-label { visibility: hidden; }
+.snd-chip.is-busy .sht-dots { position: absolute; inset: 0; justify-content: center; align-items: center; }
+.snd-chip.is-busy .sht-dots span { width: 4px; height: 4px; }
+
+.snd-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.snd-bottom .banner { margin: 0; }
+.snd-cta.primary { margin: 0; width: 100%; min-height: 54px; font-size: 16px; }
