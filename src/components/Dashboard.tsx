@@ -109,6 +109,7 @@ import {
   TIMEOUT_MESSAGE,
 } from "../lib/wallet/walletCall";
 import { useDesignVersion } from "../lib/ui/designVersion";
+import { useSendPage } from "../lib/send/sendPage";
 import headerMarkInk from "../assets/header-mark-ink.png";
 import headerMarkCream from "../assets/header-mark-cream.png";
 import { clearSpendLimitsStatus, refreshSpendLimits } from "../lib/wallet/spendLimitsClient";
@@ -408,6 +409,8 @@ export default function Dashboard({
   const lang = useLang();
   // The v2 toggle, for the features still in beta below.
   const designVersion = useDesignVersion();
+  // Send is a page of its own, like Receive (no balance card above it).
+  const sendPage = useSendPage();
   // The wallet worker's spend limits, for the password threshold every send surface asks about.
   useEffect(() => {
     void refreshSpendLimits();
@@ -1464,6 +1467,10 @@ export default function Dashboard({
   // balanceOnScreen's own comment for why revealing off-screen would defeat
   // the whole point of the roll.
   const pendingBumpRef = useRef(false);
+  // The optimistic headline of a held-back reveal, with the headline it was
+  // made against: used only if no refresh has landed since (the real one may
+  // still be on its way when the balance comes back on screen).
+  const pendingHeadlineRef = useRef<{ value: number; base: number | undefined } | undefined>(undefined);
   const balanceOnScreenRef = useRef(true);
   const requestBalanceBump = useCallback(
     (overrideHeadline?: number) => {
@@ -1471,6 +1478,8 @@ export default function Dashboard({
         bumpBalance(overrideHeadline);
       } else {
         pendingBumpRef.current = true;
+        pendingHeadlineRef.current =
+          overrideHeadline === undefined ? undefined : { value: overrideHeadline, base: headlineRef.current };
       }
     },
     [bumpBalance],
@@ -2580,14 +2589,19 @@ export default function Dashboard({
   // bumpBalance) so a payment-confirmed call site anywhere in this
   // component always sees the current value, not whatever it was when that
   // particular callback closure was created.
-  const balanceOnScreen = view !== "receive" && !showSettings && !showUtility && tabVisible;
+  // The V2 Send page has no balance card either.
+  const balanceOnScreen = view !== "receive" && !(view === "send" && sendPage) && !showSettings && !showUtility && tabVisible;
   balanceOnScreenRef.current = balanceOnScreen;
   // The moment the user comes back to a screen showing the balance, reveal
   // whatever payment requestBalanceBump held back while they couldn't see
   // it (bumpBalance's own 900ms bump window from whenever it originally
   // fired is long since irrelevant — this arms a fresh one).
   useEffect(() => {
-    if (balanceOnScreen && pendingBumpRef.current) bumpBalance();
+    if (balanceOnScreen && pendingBumpRef.current) {
+      const held = pendingHeadlineRef.current;
+      pendingHeadlineRef.current = undefined;
+      bumpBalance(held && headlineRef.current === held.base ? held.value : undefined);
+    }
   }, [balanceOnScreen, bumpBalance]);
   // What RollingDigits is actually shown. A genuinely quiet, non-payment
   // change (no pending bump — e.g. a VTXO-refresh blip) is let through
@@ -3078,7 +3092,7 @@ export default function Dashboard({
         </div>
       )}
 
-      {view !== "receive" && (
+      {view !== "receive" && !(view === "send" && sendPage) && (
         <div
           className="balance-card"
           ref={balanceRef}
@@ -3212,7 +3226,8 @@ export default function Dashboard({
         </div>
       )}
 
-      {setup.steps && !giftRevealHold && view !== "receive" && (
+      {/* Not while paying or receiving: the V2 Send page is a task of its own, like Receive. */}
+      {setup.steps && !giftRevealHold && view !== "receive" && !(view === "send" && sendPage) && (
         <SetupRow steps={setup.steps} onOpen={openSetup} onBackup={startSeedBackup} />
       )}
       {netIsland && !toast && (
@@ -3396,7 +3411,9 @@ export default function Dashboard({
               kind="send"
               label={t("Odeslat")}
               icon={<SendArrowIcon />}
-              onClick={() => navigate("send", "send")}
+              // The V2 page has no destination field to grow into: a morph with no
+              // target is dropped whole, so it slides like Receive instead.
+              onClick={() => navigate("send", sendPage ? undefined : "send")}
               menu={sendMenu}
               innerRef={sendButtonRef}
               onMenuOpen={dismissHoldHint}
@@ -3481,17 +3498,20 @@ export default function Dashboard({
         </>
       ) : (
         <div
-          className={`subview${view === "receive" ? " subview--no-balance" : ""}${receiveDissolving ? " subview--dissolving" : ""}`}
+          className={`subview${view === "receive" || (view === "send" && sendPage) ? " subview--no-balance" : ""}${receiveDissolving ? " subview--dissolving" : ""}`}
         >
-          <button
-            type="button"
-            className="subview-back"
-            // History opens and closes without a transition (tried, dropped).
-            onClick={() => (view === "history" ? setView("home") : navigate("home", view))}
-          >
-            <BackIcon />
-            {t("Zpět")}
-          </button>
+          {/* The V2 Send page has its own back link: its amount step goes back a step first. */}
+          {!(view === "send" && sendPage) && (
+            <button
+              type="button"
+              className="subview-back"
+              // History opens and closes without a transition (tried, dropped).
+              onClick={() => (view === "history" ? setView("home") : navigate("home", view))}
+            >
+              <BackIcon />
+              {t("Zpět")}
+            </button>
+          )}
           <div key={`${view}:${sendPrefill?.nonce ?? 0}`} className="panel-transition">
             {view === "receive" && (
               <ReceiveScreen
@@ -3531,6 +3551,7 @@ export default function Dashboard({
                 onCriticalOpChange={onCriticalOpChange}
                 initialDestination={sendPrefill?.destination}
                 initialAmountSats={sendPrefill?.amountSats}
+                onExit={() => navigate("home")}
               />
             )}
             {view === "history" && (

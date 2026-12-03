@@ -203,6 +203,13 @@ export function logNamedPayment(name: string, sats: number, at: number = Date.no
   }
 }
 
+/** When this wallet last paid `name`, or null. Local only. */
+export function lastNamedPaymentAt(name: string, storage: Storage = localStorage): number | null {
+  const log = readLog(storage);
+  for (let i = log.length - 1; i >= 0; i--) if (log[i].name === name) return log[i].at;
+  return null;
+}
+
 // A destination the log must not overrule: when the payment's own record names
 // where it went and that isn't a pinned handle, it went somewhere else, even if
 // a handle payment of the same amount happened minutes apart.

@@ -70,7 +70,7 @@ export default function PaymentRequestModal({
   const [hasInvoice, setHasInvoice] = useState(false);
 
   const { copied, copy } = useCopyLink(link);
-  const amount = useAmountEntry(rate, cur, fmt, () => setErrorMsg(null));
+  const amount = useAmountEntry(rate, cur, fmt, () => setErrorMsg(null), { rememberUnit: true });
   const amountSats = amount.sats;
 
   const close = () => closeThen(onClose);
