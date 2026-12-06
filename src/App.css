@@ -762,7 +762,7 @@ textarea:focus {
      can never slide under it on a short screen. */
   padding-top: calc(env(safe-area-inset-top, 0px) + 112px);
   /* 38px more than the top: balances the padlock above the card against the
-     shorter "Zapomenuté heslo" link below, so the card itself (not the whole
+     shorter "Zapomenuté heslo?" link below, so the card itself (not the whole
      group) sits at the vertical centre. */
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 150px);
 }

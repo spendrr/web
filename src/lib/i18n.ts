@@ -219,7 +219,7 @@ const DICT: Record<string, string> = {
   "Máš zapnutý Caps Lock.": "Caps Lock is on.",
   "Použít heslo": "Use password",
   "Smazat peněženku z prohlížeče": "Delete wallet from this browser",
-  "Zapomenuté heslo": "Forgot your password",
+  "Zapomenuté heslo?": "Forgot your password?",
   "Tohle nevratně smaže zašifrovanou peněženku (a otisk prstu, pokud je nastavený) z tohoto prohlížeče. Prostředky samotné nezmizí — zůstanou dostupné přes seed phrase odkudkoli — ale bez zapsané seed phrase k nim ztratíš přístup.":
     "This irreversibly deletes the encrypted wallet (and fingerprint unlock, if set up) from this browser. The funds themselves aren't going anywhere — they stay accessible via the seed phrase from anywhere — but without a written-down seed phrase you'll lose access to them.",
   "Rozumím, chci pokračovat": "I understand, continue",

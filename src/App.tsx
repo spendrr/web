@@ -1983,7 +1983,7 @@ function UnlockForm({
         </div>
       </div>
       <button type="button" className="forgot-password-link forgot-password-plain" onClick={onReset}>
-        {t("Zapomenuté heslo")}
+        {t("Zapomenuté heslo?")}
       </button>
     </form>
   );
