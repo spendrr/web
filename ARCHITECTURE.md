@@ -97,6 +97,8 @@ The build must stay reproducible (no timestamps or machine values).
 - Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a note, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
 
 **Worker**
+- A new Worker route also goes into the WAF rule `unknown-worker-paths` (`docs/waf/`, checked by
+  `tests/wafAllowlist.test.ts`); the owner pastes the expression into the dashboard before the ship.
 - Limiters: per-IP keys go through `bumpRateLimitKey` (IPv6 /64); abuse-sensitive per-source counters use
   `guardPrefix` (IPv6 /48). New-wallet daily caps have a per-source share (`allowNewUnderCaps`). Read bodies
   with `readBodyCapped`; spend the limiter before reading a large body. Every uncaught exception is a 503.
