@@ -144,7 +144,7 @@ export default function BumpOverlay({
   const [errorNonce, setErrorNonce] = useState(0);
   // The big amount field (sats/fiat toggle, formatting, shake-on-refusal)
   // is the shared one every sheet in this app uses — see PaySheet.tsx.
-  const amount = useAmountEntry(rate, currency, fmt, () => setSendError(null));
+  const amount = useAmountEntry(rate, currency, fmt, () => setSendError(null), { rememberUnit: true });
   // Deliberately never a confident "sent!" on the SDK call alone:
   // archive/canary/README.md documents sendArkoorPayment() sometimes reporting
   // success while funds don't move. "Doručeno" needs the receiver's own

@@ -79,7 +79,7 @@ export default function ChatPaySheet({
   const fmt = (n: number) => n.toLocaleString(localeFor(lang));
   const rate = rates?.[currency] ?? null;
   const [error, setError] = useState<string | null>(null);
-  const amount = useAmountEntry(rate, currency, fmt, () => setError(null));
+  const amount = useAmountEntry(rate, currency, fmt, () => setError(null), { rememberUnit: true });
   const { closing, closeThen } = useSheetClose();
   const [every, setEvery] = useState<Interval | null>(initialEvery ?? null);
   // Switching repeat off and on again brings back what was picked.

@@ -213,7 +213,7 @@ export default function ReceiveScreen({
   );
 
   const [invoiceError, setInvoiceError] = useState<string | null>(null);
-  const amount = useAmountEntry(rate, currency, fmt, () => setInvoiceError(null));
+  const amount = useAmountEntry(rate, currency, fmt, () => setInvoiceError(null), { rememberUnit: true });
   const [note, setNote] = useState("");
   // The note is not part of LightningInvoice; kept here for the invoice it was
   // typed for, so it can be shown beside the amount.

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,8 +14,8 @@ import {
 } from "../../lib/wallet/bark";
 import { effectiveEngineMode } from "../../lib/refreshEngine/mode";
 import { isRefreshNoteSafe } from "../../lib/refreshEngine/runner";
-import { ErrorCircleIcon, SuccessCircleIcon } from "../BannerIcons";
-import { fiatToSats, satsToFiat } from "../../lib/price";
+import { ErrorCircleIcon } from "../BannerIcons";
+import { fiatToSats, formatFiat, satsToFiat } from "../../lib/price";
 import { type FiatCurrency } from "../../lib/currency";
 import { hapticError, hapticSuccess } from "../../lib/ui/haptics";
 import { shake, useMotionOn } from "../../lib/ui/motion";
@@ -25,7 +26,7 @@ import {
   SPEND_AUTH_REQUIRED,
   SPEND_LIMIT_EXCEEDED,
 } from "../../lib/wallet/walletSession";
-import { decodeBolt11Amount, normalizeDestination } from "../../lib/send/destination";
+import { decodeBolt11Amount, decodeBolt11Expiry, normalizeDestination } from "../../lib/send/destination";
 import { classifyStatic, isArkAddressShape, parseScannedPayload } from "../../lib/send/destinationCheck";
 import { isKnownValidArkAddress, rememberValidArkAddress } from "../../lib/send/validArkAddresses";
 import { isValidMainnetBitcoinAddress } from "../../lib/send/bitcoinAddress";
@@ -40,6 +41,8 @@ import {
   TIMEOUT_MESSAGE,
 } from "../../lib/wallet/walletCall";
 import { useDesignVersion } from "../../lib/ui/designVersion";
+import { sendPageOn, useSendPage } from "../../lib/send/sendPage";
+import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { chargeQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
 import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLimitsStatus } from "../../lib/wallet/spendLimitsClient";
 import { surfaceError } from "../../lib/appErrors";
@@ -56,8 +59,28 @@ import {
   pinnedAddressFor,
   distinctSuggestions,
   pinnedNamesStartingWith,
+  recentPinnedNames,
+  lastNamedPaymentAt,
   type PinCheck,
 } from "../../lib/names/namePins";
+import { useBackLayer } from "../../lib/ui/backLayers";
+import { forgetLnAddress, logLnAddress, recentLnAddresses } from "../../lib/send/recentLnAddresses";
+import { hideRecentName, isRecentNameHidden } from "../../lib/send/recentHiddenNames";
+import { offerLabel } from "../../lib/send/offerLabel";
+import { decodeLnurlHost } from "../../lib/send/lnurl";
+import { BackIcon } from "../dashboard/icons";
+import {
+  BigAmountInput,
+  LookupStatus,
+  PeopleList,
+  PersonRow,
+  PickerDock,
+  RecipientHero,
+  WaitingDots,
+  shortAddress,
+  shortDay,
+  type RecipientLook,
+} from "./SendPage";
 import { ScanIcon } from "../dashboard/icons";
 import { type ToastDetail } from "../dashboard/toastIsland";
 
@@ -318,6 +341,69 @@ const KIND_LABELS: Record<Exclude<DestinationKind, null | "invalid">, string> = 
   onchain: "On-chain (bitcoin) adresa",
 };
 
+// How a remembered Lightning destination shows in Recent: an address or ₿name
+// as itself (without the ₿), an offer by its issuer or description, an LNURL by
+// its domain. The offer's text is the payee's own claim, shown as plain text.
+// An offer's or LNURL's own name, the same in the list and the hero.
+function heroLabel(k: DestinationKind, normalized: string): string | null {
+  return k === "lightning-offer" ? offerLabel(normalized) : k === "lnurl" ? decodeLnurlHost(normalized) : null;
+}
+
+function recentLnLook(address: string): { look: RecipientLook; title: string } {
+  if (address.startsWith("\u20bf") || address.includes("@")) {
+    const title = address.replace(/^\u20bf/, "");
+    return { look: { kind: "mono", seed: title, label: title }, title };
+  }
+  if (classifyStatic(address) === "lnurl") {
+    const host = decodeLnurlHost(address);
+    return { look: { kind: "mono", seed: address, label: host ?? "" }, title: host ?? "LNURL" };
+  }
+  const label = offerLabel(address);
+  return { look: { kind: "mono", seed: address, label: label ?? "" }, title: label ?? "Lightning offer" };
+}
+
+// The Send page says its refusals short, in the island; the old form keeps
+// the long texts. Keyed by the Czech source of the long one; the field is what
+// shakes.
+const PAGE_ERRORS: [long: string, short: string, field: "amount" | "recipient"][] = [
+  ["Zadej platnou částku v satoshi (celé číslo).", "Zadej částku", "amount"],
+  ["Neplatná adresa nebo faktura. Zkontroluj, že jsi ji zkopíroval/a celou a bez překlepu.", "Neplatná adresa", "recipient"],
+  ["Neplatná adresa nebo faktura", "Neplatná adresa", "recipient"],
+  ["Takové jméno nikdo nemá. Zkontroluj překlepy.", "Jméno neexistuje", "recipient"],
+  ["Jméno se nepodařilo ověřit. Zkus to za chvíli znovu.", "Jméno nejde ověřit", "recipient"],
+  ["Tohle jméno je vyhrazené.", "Jméno je vyhrazené", "recipient"],
+  ["Tohle jméno se teď nedá použít.", "Jméno nejde použít", "recipient"],
+  ["Tohle jméno ukazuje na neplatnou adresu. Platbu jsem zastavil.", "Jméno vede na neplatnou adresu", "recipient"],
+  ["Neplatné jméno.", "Neplatné jméno", "recipient"],
+  ["Ověřuji jméno, chvíli počkej.", "Ověřuji jméno…", "recipient"],
+  ["Ještě ověřuji cílovou adresu, chvíli počkej.", "Ověřuji adresu…", "recipient"],
+  ["Ověření jména vypršelo. Chvíli počkej a zkus znovu.", "Ověření vypršelo, zkus znovu", "recipient"],
+  ["Jsi offline. Platbu pošleš, až se připojíš.", "Jsi offline", "amount"],
+  ["Zůstatek nepokryje ani poplatek za odeslání.", "Na poplatek nezbývá", "amount"],
+  ["Zůstatek se změnil, zkus to znovu.", "Zůstatek se změnil", "amount"],
+  ["Faktura vypršela.", "Faktura vypršela", "amount"],
+];
+
+function pageErrorEntry(message: string, t: (cs: string) => string) {
+  return PAGE_ERRORS.find(([long]) => t(long) === message) ?? null;
+}
+
+function pageErrorText(message: string, t: (cs: string) => string): string {
+  const e = pageErrorEntry(message, t);
+  return e ? t(e[1]) : message;
+}
+
+function pageErrorField(message: string, t: (cs: string) => string): "amount" | "recipient" | null {
+  return pageErrorEntry(message, t)?.[2] ?? null;
+}
+
+// The Send page names kinds without spec numbers.
+function pageKindLabel(kind: Exclude<DestinationKind, null | "invalid">): string {
+  if (kind === "lightning-offer") return "Lightning offer";
+  if (kind === "onchain") return "Bitcoin adresa";
+  return KIND_LABELS[kind];
+}
+
 export function describeSendStatus(
   status: LightningSendStatus,
   t: (cs: string) => string,
@@ -376,6 +462,7 @@ export function SendPanel({
   initialDestination,
   initialAmountSats,
   onSendComplete,
+  onExit,
 }: {
   wallet: WalletClient;
   // Typed as awaitable (not plain `() => void`) so the success path below
@@ -386,7 +473,13 @@ export function SendPanel({
   spendable: number | undefined;
   rates: Record<FiatCurrency, number> | null;
   currency: FiatCurrency;
-  onSentToast: (message: string, kind?: "success" | "danger", detail?: ToastDetail) => void;
+  // The island toast (Dashboard's showToast); `quiet` for a refusal that is not a payment.
+  onSentToast: (
+    message: string,
+    kind?: "success" | "danger",
+    detail?: ToastDetail,
+    extra?: { quiet?: boolean },
+  ) => void;
   // Plays the same rolling-digit bump the balance gets on an incoming
   // payment (see bumpBalance in the parent Dashboard) — an outgoing send is
   // the other half of "payment event", not a VTXO-refresh-driven change.
@@ -414,16 +507,29 @@ export function SendPanel({
   // Motion design: called after a send that definitely went through, so the
   // parent can take the user home (the island toast confirms it there).
   onSendComplete?: () => void;
+  // The page: its own back link (the amount step goes back to the recipient
+  // step first), so the Dashboard's is not shown. Takes the user home.
+  onExit?: () => void;
 }) {
   const t = useT();
   const lang = useLang();
+  // The Send page, who first, then how much (sendPage.ts). Only the rendering
+  // differs from the old form: the destination, its lookups, validation and
+  // the frozen plan are the same.
+  const sendPage = useSendPage();
   const [destination, setDestination] = useState(initialDestination ?? "");
   const [amount, setAmount] = useState(initialAmountSats ? String(initialAmountSats) : "");
   // Which unit the amount was typed in; the V2 confirm sheet leads with it.
-  const [amountUnit, setAmountUnit] = useState<"sats" | "fiat">("sats");
+  // The page opens in the unit last used (amountUnitPref.ts) when a rate is there to convert with.
+  const [amountUnit, setAmountUnitState] = useState<"sats" | "fiat">(() =>
+    sendPageOn() && rates ? loadAmountUnit() : "sats",
+  );
+  const setAmountUnit = useCallback((u: "sats" | "fiat") => {
+    setAmountUnitState(u);
+    if (sendPageOn()) saveAmountUnit(u);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   // The pending send, or null when the form is showing. This IS the send:
   // every field on it is passed verbatim to the matching SDK method by
   // send() below, and the confirm screen renders nothing but these same
@@ -493,10 +599,11 @@ export function SendPanel({
   // password on the unlock screen. Fires on each new message, not on re-renders.
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!error || !motionOn) return;
+    // The page says its own refusals in the island (tellPage); only the confirm sheet's shake here.
+    if (!error || !motionOn || (sendPage && !plan)) return;
     shake(errorRef.current);
     hapticError();
-  }, [error, motionOn]);
+  }, [error, motionOn, sendPage, plan]);
   // "@pavel" / "pavel@spendrr.app" resolve through the name registry
   // instead of being read as a Lightning address at a domain with no LNURL.
   const nameQuery = useMemo(() => parseHandleDestination(destination), [destination]);
@@ -908,17 +1015,18 @@ export function SendPanel({
     // Offline the SDK retries instead of failing, so the send would just hang
     // behind the confirm screen. Nothing has left yet: keep the plan and say so.
     if (isOffline()) {
-      surfaceError(new Error(t("Jsi offline. Platbu pošleš, až se připojíš.")), setError);
+      if (sendPage) setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
+      else surfaceError(new Error(t("Jsi offline. Platbu pošleš, až se připojíš.")), setError);
       return;
     }
     if (plan.bip353 && bip353Expired(plan.bip353.validUntil, Date.now())) {
       setPlan(null);
-      surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
+      if (sendPage) setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
+      else surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
       return;
     }
     setBusy(true);
     setError(null);
-    setSuccess(null);
     onCriticalOpChange?.(true);
     // See SEND_WATCHDOG_MS's own comment (walletCall.ts): none of the actual
     // payment calls below have any protection against bark.ts's 25s
@@ -1002,7 +1110,6 @@ export function SendPanel({
         const outcome = describeSendStatus(status, t, lang);
         if (outcome.indeterminate) indeterminateText = outcome.text;
         else if (!outcome.ok) throw new Error(outcome.text);
-        else setSuccess(outcome.text);
       } else if (planKind === "lightning-address") {
         const status = await withTimeout(
           spender.payLightningAddress({ lightningAddress: trimmed, amountSats: amountSats as number, wait: true }),
@@ -1012,7 +1119,10 @@ export function SendPanel({
         const outcome = describeSendStatus(status, t, lang);
         if (outcome.indeterminate) indeterminateText = outcome.text;
         else if (!outcome.ok) throw new Error(outcome.text);
-        else setSuccess(outcome.text);
+        else {
+          // Only once the money has gone, like a name pin: offered in Recent next time.
+          logLnAddress(trimmed);
+        }
       } else if (planKind === "lightning-offer") {
         const status = await withTimeout(
           spender.payLightningOffer({ offer: trimmed, amountSats, wait: true }),
@@ -1022,7 +1132,10 @@ export function SendPanel({
         const outcome = describeSendStatus(status, t, lang);
         if (outcome.indeterminate) indeterminateText = outcome.text;
         else if (!outcome.ok) throw new Error(outcome.text);
-        else setSuccess(outcome.text);
+        else {
+          // A reusable offer goes to Recent (a ₿name is kept as the name instead, below).
+          if (!plan.bip353) logLnAddress(trimmed);
+        }
       } else if (planKind === "lnurl") {
         const status = await withTimeout(
           spender.payLnurl({ lnurl: trimmed, amountSats: amountSats as number, wait: true }),
@@ -1032,7 +1145,9 @@ export function SendPanel({
         const outcome = describeSendStatus(status, t, lang);
         if (outcome.indeterminate) indeterminateText = outcome.text;
         else if (!outcome.ok) throw new Error(outcome.text);
-        else setSuccess(outcome.text);
+        else {
+          logLnAddress(trimmed);
+        }
       } else if (planKind === "ark") {
         await withTimeout(spender.sendArkoorPayment(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
         // Only now, once the money has gone: remember what this handle
@@ -1041,15 +1156,16 @@ export function SendPanel({
           pinName(plan.recipient.name, plan.recipient.address);
           logNamedPayment(plan.recipient.name, amountSats as number);
         }
-        setSuccess(t("Platba přes Ark odeslána."));
       } else {
         await withTimeout(spender.sendOnchain(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
-        setSuccess(t("On-chain transakce odeslána."));
       }
       if (indeterminateText !== null) {
         finishIndeterminate(indeterminateText);
         return;
       }
+      // A BIP 353 name that was paid is offered in Recent next time, like a
+      // Lightning address (whichever method its record resolved to).
+      if (plan.bip353) logLnAddress(`\u20bf${plan.bip353.name}`);
       if (effectiveAmountSats !== undefined) {
         onSentToast(
           tf(t("Platba odeslána: -{amount} sats"), { amount: effectiveAmountSats.toLocaleString(localeFor(lang)) }),
@@ -1174,6 +1290,7 @@ export function SendPanel({
     feeEstimate?.feeSats,
     onSentBump,
     onSendComplete,
+    sendPage,
   ]);
 
   const CONFIRM_THRESHOLD_SATS = 1000;
@@ -1249,6 +1366,54 @@ export function SendPanel({
   // it, the field is focused so a long-press paste is one tap away.
   const pasteBeta = useDesignVersion() === "v2";
   const quickBeta = pasteBeta;
+  const [step, setStep] = useState<"who" | "amount">("who");
+  const [stepDir, setStepDir] = useState<"none" | "fwd" | "back">("none");
+  // Set by a paste, a scan or a prefill: the amount step follows on its own
+  // once the destination has classified as payable.
+  const advanceRef = useRef(!!initialDestination);
+  const amountBoxRef = useRef<HTMLDivElement>(null);
+  const amountMetaRef = useRef<HTMLDivElement>(null);
+  // Search mode: the field up top while it has focus or text (SendPage.tsx PickerDock).
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchCloseTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(searchCloseTimer.current), []);
+  // Recent: @names and Lightning addresses paid from this browser, newest first.
+  type Recent = { kind: "name"; name: string; address: string; at: number | null } | { kind: "ln"; address: string; at: number };
+  // Bumped by a removal, so the list is read again.
+  const [recentsRev, setRecentsRev] = useState(0);
+  const recentLns = useMemo<Extract<Recent, { kind: "ln" }>[]>(
+    () =>
+      // A ₿name paid in the beta is left out where BIP 353 is off: it could not be paid from here.
+      recentLnAddresses()
+        .filter((r) => bip353On || !r.address.startsWith("\u20bf"))
+        .map((r) => ({ kind: "ln" as const, ...r })),
+    // Read again on every step change: after a payment that keeps this panel
+    // (motion off), the recipient step shows who was just paid.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [step, bip353On, recentsRev],
+  );
+  const recents = useMemo<Recent[]>(() => {
+    // A name removed from Recent stays pinned (namePins.ts), only hidden until it is paid again.
+    const names: Recent[] = recentPinnedNames(60)
+      .map((r) => ({ kind: "name" as const, ...r, at: lastNamedPaymentAt(r.name) }))
+      .filter((r) => !isRecentNameHidden(r.name, r.at))
+      .slice(0, 12);
+    // Names without a logged time keep their pin order after the dated ones.
+    return [...names, ...recentLns.slice(0, 12)]
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => (b.r.at ?? -1) - (a.r.at ?? -1) || a.i - b.i)
+      .slice(0, 12)
+      .map(({ r }) => r);
+    // Read again on every step change: after a payment that keeps this panel
+    // (motion off), the recipient step shows who was just paid.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, recentLns, recentsRev]);
+  const removeRecent = (r: Recent) => {
+    if (r.kind === "name") hideRecentName(r.name);
+    else forgetLnAddress(r.address);
+    setRecentsRev((n) => n + 1);
+    onSentToast(t("Odebráno"), "success", undefined, { quiet: true });
+  };
   const scannedDestRef = useRef<string | null>(null);
   // Set by a scan that should pay on its own (quick pay on, the QR carries the amount); the deadline keeps a
   // stale flag from firing on a later, unrelated edit.
@@ -1288,6 +1453,7 @@ export function SendPanel({
         // Same unwrapping as a scan, so a copied bitcoin: URI fills the address (and amount) instead of
         // landing in the field as an invalid destination.
         const { destination: dest, amountSats } = parseScannedPayload(pasted);
+        advanceRef.current = true;
         setDestination(dest);
         setResolvedKind(null);
         if (amountSats !== undefined) setAmount(String(amountSats));
@@ -1307,8 +1473,19 @@ export function SendPanel({
       }
       return;
     }
+    // Checked at the moment of sending, not at the last render: every path
+    // (Continue, paste, a resumed Continue) comes through here.
+    if (kind === "lightning-invoice") {
+      const expiry = decodeBolt11Expiry(normalizeDestination(destination));
+      if (expiry !== null && expiry <= Date.now()) {
+        if (sendPage) setError(t("Faktura vypršela."));
+        else surfaceError(new Error(t("Faktura vypršela.")), setError);
+        return;
+      }
+    }
     if (built.bip353 && bip353Expired(built.bip353.validUntil, Date.now())) {
-      surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
+      if (sendPage) setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
+      else surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
       return;
     }
     // Small payments go straight through; anything above the threshold (or
@@ -1377,7 +1554,7 @@ export function SendPanel({
       setQuickSheet(false);
       setPlan(built);
     }
-  }, [buildPlan, send, spendLimitReached, motionOn, quickBeta, currency, rates]);
+  }, [buildPlan, send, spendLimitReached, motionOn, quickBeta, currency, rates, sendPage, kind, destination, t]);
 
   // Same-origin gift / payment-request links and invalid gift links are decided by the Dashboard; this gets
   // only what is a payment destination.
@@ -1385,6 +1562,7 @@ export function SendPanel({
     // A scanned profile link ("https://spendrr.app/@pavel"): pay the handle.
     const scannedHandle = handleFromProfileUrl(raw, window.location.origin);
     if (scannedHandle) {
+      advanceRef.current = true;
       setDestination(`@${scannedHandle}`);
       setResolvedKind(null);
       setJustScanned(true);
@@ -1404,6 +1582,7 @@ export function SendPanel({
         if (!holdSawPlanRef.current) setQuickHold(false);
       }, 4500);
     }
+    advanceRef.current = true;
     setDestination(dest);
     setResolvedKind(null);
     // The scan-lock landing animation is for a field the person is about to read; a quick payment skips the field.
@@ -1512,11 +1691,13 @@ export function SendPanel({
       }
       setAmount(String(estimate.netAmountSats));
     } catch (e) {
-      surfaceError(e, setError);
+      const message = e instanceof Error ? e.message : "";
+      if (sendPage && pageErrorField(message, t) !== null) setError(message);
+      else surfaceError(e, setError);
     } finally {
       setSendingMax(false);
     }
-  }, [wallet, destination, kind, spendable, t, bipActive, currentBip]);
+  }, [wallet, destination, kind, spendable, t, bipActive, currentBip, sendPage]);
 
   // Best-effort fee preview for the confirm screen — onchain sends here go
   // through the Ark wallet's own onchain payout (wallet.sendOnchain), which
@@ -1608,12 +1789,581 @@ export function SendPanel({
           onConfirm={() => send(plan)}
           onBack={() => {
             setPlan(null);
+            // The sheet's own refusal (wrong password, the daily cap) goes with it.
+            if (sendPage) setError(null);
             setConfirmPassword("");
           }}
           quick={quickSheet}
           extraNote={quickNote === null ? null : quickNoteText(quickNote, t)}
         />
     ) : null;
+
+  // --- Send page ---------------------------------------------------------------
+  const kindReady = kind !== null && kind !== "invalid";
+  const nameSettling = nameQuery !== null && (currentNameResolution?.state === "found" || currentNameResolution?.state === "checking");
+  const searching = searchOpen || destination.trim() !== "";
+  // Still being checked: Continue waits for it instead of saying so.
+  const verifying =
+    (nameQuery !== null && (currentNameResolution === null || currentNameResolution.state === "checking")) ||
+    (bipActive && currentBip === null) ||
+    (nameQuery === null && !bipActive && kind === null && destination.trim() !== "");
+  const [continuePending, setContinuePending] = useState(false);
+  const invoiceExpiryAt = kind === "lightning-invoice" ? decodeBolt11Expiry(normalizeDestination(destination)) : null;
+  const invoiceExpired = invoiceExpiryAt !== null && invoiceExpiryAt <= Date.now();
+  const effectiveSats = invoiceAmountSats ?? (amount ? Number(amount) : 0);
+  const overBalance = spendable !== undefined && effectiveSats > spendable;
+  const heroRef = useRef<HTMLButtonElement>(null);
+  // Every refusal on the page is said by the island, short, and the thing it is
+  // about shakes: no line in the page for a keyboard to cover.
+  const tellPage = useCallback(
+    (message: string, field?: "amount" | "recipient") => {
+      const short = pageErrorText(message, t);
+      onSentToast(short, "danger", undefined, { quiet: true });
+      shake((field ?? pageErrorField(message, t)) === "recipient" ? heroRef.current : amountBoxRef.current);
+      hapticError();
+    },
+    [onSentToast, t],
+  );
+  useEffect(() => {
+    // The confirm sheet shows its own (wrong password, the daily cap).
+    if (!sendPage || !error || plan) return;
+    tellPage(error);
+    setError(null);
+  }, [sendPage, error, plan, tellPage]);
+  // A recipient that went bad after the step changed (a name freed meanwhile,
+  // an Ark address of another server): said once, the same way.
+  const recipientProblem =
+    !sendPage || step !== "amount"
+      ? null
+      : nameQuery !== null && currentNameResolution && currentNameResolution.state !== "found" && currentNameResolution.state !== "checking"
+        ? nameProblemText(currentNameResolution, t)
+        : bipActive && currentBip && currentBip.state !== "found"
+          ? bip353ProblemText(currentBip, t)
+          : nameQuery === null && !bipActive && kind === "invalid"
+            ? t("Neplatná adresa nebo faktura")
+            : null;
+  const toldProblemRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (recipientProblem === null || toldProblemRef.current === recipientProblem) return;
+    toldProblemRef.current = recipientProblem;
+    tellPage(recipientProblem, "recipient");
+  }, [recipientProblem, tellPage]);
+  const proceed = () => {
+    if (busy || (amountRequired && !amount)) return;
+    if (invoiceExpired) {
+      tellPage(t("Faktura vypršela."));
+      return;
+    }
+    // Said on the tap, like every other problem on the page; the amount itself stays calm.
+    if (overBalance) {
+      tellPage(t("Nestačí zůstatek"));
+      return;
+    }
+    if (verifying) {
+      setContinuePending(true);
+      return;
+    }
+    requestSend();
+  };
+  // Continue tapped while checking: it goes on by itself once the check is done.
+  useEffect(() => {
+    if (!continuePending || verifying) return;
+    setContinuePending(false);
+    if (step !== "amount") return;
+    // A recipient that failed verification is already refused by the recipientProblem effect above.
+    if (recipientProblem !== null) return;
+    // The balance may have changed while the check ran: the same refusal as a direct tap.
+    if (overBalance) {
+      tellPage(t("Nestačí zůstatek"));
+      return;
+    }
+    requestSend();
+  }, [continuePending, verifying, step, recipientProblem, requestSend, overBalance, tellPage, t]);
+  const closeSearch = () => {
+    window.clearTimeout(searchCloseTimer.current);
+    advanceRef.current = false;
+    setDestination("");
+    setResolvedKind(null);
+    setSearchOpen(false);
+    destinationRef.current?.blur();
+  };
+  const goAmount = () => {
+    window.clearTimeout(searchCloseTimer.current);
+    setSearchOpen(false);
+    setError(null);
+    // The last payment's "sent" line belongs to that payment.
+    setStepDir("fwd");
+    setStep("amount");
+  };
+  const goWho = () => {
+    advanceRef.current = false;
+    scannedDestRef.current = null;
+    setDestination("");
+    setAmount("");
+    setResolvedKind(null);
+    setError(null);
+    setSearchOpen(false);
+    setContinuePending(false);
+    toldProblemRef.current = null;
+    toldExpiredRef.current = null;
+    setStepDir("back");
+    setStep("who");
+  };
+  // System back on the amount step returns to the recipient, like the link.
+  useBackLayer(sendPage && step === "amount", goWho);
+  useBackLayer(sendPage && step === "who" && searching, closeSearch);
+  useEffect(() => {
+    if (!sendPage || !advanceRef.current) return;
+    if (kindReady || nameSettling) {
+      advanceRef.current = false;
+      setStepDir("fwd");
+      setStep("amount");
+    } else if (kind === "invalid") {
+      advanceRef.current = false;
+    }
+  }, [sendPage, kind, kindReady, nameSettling, nameQuery, bipActive]);
+  // A phone keyboard covers the page instead of shrinking it, and the browser
+  // only scrolls far enough to show the amount field itself: how far depends on
+  // the recipient's name taking one line or two. Once the keyboard is up, the
+  // amount and the balance line under it are brought into view, the same way
+  // every time.
+  // The page is exactly the screen high (no document scroll, see .snd), so while
+  // the keyboard is up it gets that much room below it to have somewhere to go;
+  // the room goes again with the keyboard, and with it any page scrollbar.
+  // The keyboard reports itself in several resizes while it slides (and again
+  // when the browser bar moves), so the room and the scroll follow the latest
+  // one, settled, rather than the first.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const page = sndRef.current;
+    if (!sendPage || step !== "amount" || !vv || !page) return;
+    let timer: number | undefined;
+    let frame: number | undefined;
+    let scrollTimer: number | undefined;
+    let lastKeyboard = 0;
+    const settle = () => {
+      const keyboard = Math.max(0, Math.round(window.innerHeight - vv.height));
+      if (keyboard < 80) {
+        if (lastKeyboard >= 80) {
+          page.style.marginBottom = "";
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        lastKeyboard = keyboard;
+        return;
+      }
+      lastKeyboard = keyboard;
+      page.style.marginBottom = `${keyboard}px`;
+      window.cancelAnimationFrame(frame ?? 0);
+      frame = requestAnimationFrame(() => {
+        const target = amountMetaRef.current ?? amountBoxRef.current;
+        if (!target) return;
+        // The balance line's bottom well above the keyboard (36 px clear), in
+        // document coordinates against what is visible.
+        const bottom = target.getBoundingClientRect().bottom + window.scrollY;
+        const top = Math.max(0, Math.ceil(bottom + 36 - vv.height));
+        if (Math.abs(top - window.scrollY) > 2) window.scrollTo({ top, behavior: "smooth" });
+        // The browser may cancel a smooth scroll with its own (bringing the
+        // focused field into view): make sure it ended where it should.
+        window.clearTimeout(scrollTimer);
+        scrollTimer = window.setTimeout(() => {
+          if (lastKeyboard >= 80 && Math.abs(top - window.scrollY) > 2) window.scrollTo({ top });
+        }, 450);
+      });
+    };
+    const onResize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(settle, 120);
+    };
+    vv.addEventListener("resize", onResize);
+    // A keyboard already up when the step opens (straight from the search field).
+    onResize();
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(scrollTimer);
+      window.cancelAnimationFrame(frame ?? 0);
+      vv.removeEventListener("resize", onResize);
+      page.style.marginBottom = "";
+    };
+  }, [sendPage, step]);
+  // An expired invoice is said once, by the island, as the amount step opens
+  // (and again on Continue); the SDK would only refuse it after the confirm sheet.
+  const toldExpiredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sendPage || step !== "amount" || kind !== "lightning-invoice") return;
+    const v = normalizeDestination(destination);
+    const expiry = decodeBolt11Expiry(v);
+    if (expiry === null || expiry > Date.now() || toldExpiredRef.current === v) return;
+    toldExpiredRef.current = v;
+    onSentToast(pageErrorText(t("Faktura vypršela."), t), "danger", undefined, { quiet: true });
+  }, [sendPage, step, kind, destination, onSentToast, t]);
+  // The confirm sheet takes over: the amount field under it lets go of the
+  // keyboard, which would otherwise cover the sheet and keep typing into the
+  // form behind it.
+  useEffect(() => {
+    if (!sendPage || !plan) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".snd")) active.blur();
+  }, [sendPage, plan]);
+  // The page is exactly the screen under the header (SendPage.css .snd): how far
+  // down it starts, plus the Dashboard's bottom padding and room for the open
+  // animation's 6 px, measured rather than guessed from the header's height.
+  const sndRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = sndRef.current;
+    if (!sendPage || !el) return;
+    const measure = () => {
+      const dash = el.closest(".dashboard");
+      const bottom = dash ? parseFloat(getComputedStyle(dash).paddingBottom) || 0 : 0;
+      el.style.setProperty("--snd-top", `${Math.ceil(el.getBoundingClientRect().top + window.scrollY + bottom + 8)}px`);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [sendPage]);
+  // A finished send (or an indeterminate one) clears the destination: back to the start.
+  useEffect(() => {
+    if (step === "amount" && !destination.trim()) {
+      setContinuePending(false);
+      toldProblemRef.current = null;
+      toldExpiredRef.current = null;
+      setStepDir("back");
+      setStep("who");
+    }
+  }, [step, destination]);
+
+  if (sendPage) {
+    const typed = destination.trim();
+    const typing = typed !== "";
+    const normalized = normalizeDestination(destination);
+    const query = typed.toLowerCase().replace(/^@/, "").split("@")[0];
+    const resolvedAddress = nameSettling && currentNameResolution && "address" in currentNameResolution ? currentNameResolution.address : null;
+    // Contacts only for what can still become a handle ("pa", "@pa", "pa@spendrr.app").
+    const handleLike = nameQuery !== null || /^@?[a-z0-9-]+$/i.test(typed);
+    const contacts = typing && handleLike ? distinctSuggestions(pinnedNamesStartingWith(query, 4), resolvedAddress) : [];
+    const pickName = (name: string) => {
+      setDestination(`@${name}`);
+      setResolvedKind(null);
+      goAmount();
+    };
+    const pickLn = (address: string) => {
+      setDestination(address);
+      setResolvedKind(null);
+      goAmount();
+    };
+    // Paid Lightning addresses matching what is typed (not the exact one: that is the result row).
+    const lowerTyped = typed.toLowerCase();
+    const lnContacts =
+      typing && lowerTyped.length >= 2 && nameQuery === null
+        ? recentLns.filter(
+            (r) =>
+              (r.address.includes(lowerTyped) || recentLnLook(r.address).title.toLowerCase().includes(lowerTyped)) &&
+              r.address.replace(/^\u20bf/, "") !== lowerTyped.replace(/^\u20bf/, ""),
+          )
+        : [];
+    // A bare word is likely a name typed without "@": offered as one, never guessed.
+    // Handles are at most 20 characters; the start of an address or invoice typed by hand is not one.
+    const bareName =
+      typing &&
+      nameQuery === null &&
+      !kindReady &&
+      /^[a-z0-9][a-z0-9-]{1,19}$/i.test(typed) &&
+      !/^(bc1|tb1|bcrt1|t?ark1|ln(bc|tb|bcrt|url|o1))/i.test(typed)
+        ? typed.toLowerCase()
+        : null;
+
+    let result: ReactNode = null;
+    if (typing) {
+      if (nameQuery !== null) {
+        const r = currentNameResolution;
+        if (r && (r.state === "found" || r.state === "checking")) {
+          result = (
+            <PeopleList title={t("Výsledek")}>
+              <PersonRow
+                look={{ kind: "name", seed: r.address }}
+                title={`@${nameQuery}`}
+                sub="Spendrr"
+                go
+                onPick={goAmount}
+              />
+            </PeopleList>
+          );
+        } else if (r === null) {
+          result = contacts.length === 0 && (
+            <LookupStatus>
+              <WaitingDots />
+              {t("Hledám")}
+            </LookupStatus>
+          );
+        } else if (contacts.length === 0) {
+          result = <LookupStatus problem>{pageErrorText(nameProblemText(r, t), t)}</LookupStatus>;
+        }
+      } else if (bipTarget !== null && bipActive) {
+        if (currentBip === null) {
+          result = (
+            <LookupStatus>
+              <WaitingDots />
+              {t("Ověřuji adresu")}
+            </LookupStatus>
+          );
+        } else if (currentBip.state === "found") {
+          result = (
+            <PeopleList title={t("Výsledek")}>
+              <PersonRow look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }} title={bipTarget.name} sub={t(pageKindLabel(currentBip.pick.kind))} go onPick={goAmount} />
+            </PeopleList>
+          );
+        } else {
+          result = <LookupStatus problem>{pageErrorText(bip353ProblemText(currentBip, t), t)}</LookupStatus>;
+        }
+      } else if (kindReady) {
+        const k = kind as Exclude<DestinationKind, null | "invalid">;
+        const label = k === "lightning-address" ? normalized : heroLabel(k, normalized);
+        result = (
+          <PeopleList title={t("Výsledek")}>
+            <PersonRow
+              look={{ kind: "mono", seed: normalized, label: label ?? "" }}
+              title={label ?? t(pageKindLabel(k))}
+              sub={label ? t(pageKindLabel(k)) : shortAddress(normalized)}
+              go
+              onPick={goAmount}
+            />
+          </PeopleList>
+        );
+      } else if (bareName !== null && contacts.length === 0 && lnContacts.length === 0) {
+        result = (
+          <PeopleList title={t("Výsledek")}>
+            <PersonRow
+              look={{ kind: "address" }}
+              title={`@${bareName}`}
+              sub="Spendrr"
+              onPick={() => {
+                setDestination(`@${bareName}`);
+                setResolvedKind(null);
+              }}
+            />
+          </PeopleList>
+        );
+      } else if (kind === "invalid" && !destinationFocused && contacts.length === 0 && lnContacts.length === 0) {
+        result = <LookupStatus problem>{t("Neplatná adresa")}</LookupStatus>;
+      }
+    }
+
+    const who = (
+      <div className={`snd-who${searching ? " is-searching" : ""}`}>
+        <div key={searching ? "search" : "rest"} className="snd-pick-content">
+          {result}
+          {(contacts.length > 0 || lnContacts.length > 0) && (
+            <PeopleList title={t("Kontakty")}>
+              {contacts.map((c) => (
+                <PersonRow key={c.name} look={{ kind: "name", seed: c.address }} title={`@${c.name}`} onPick={() => pickName(c.name)} />
+              ))}
+              {lnContacts.map((c) => (
+                <PersonRow key={c.address} {...recentLnLook(c.address)} onPick={() => pickLn(c.address)} />
+              ))}
+            </PeopleList>
+          )}
+          {!typing && recents.length > 0 && (
+            <PeopleList title={t("Nedávné")}>
+              {recents.map((r) =>
+                r.kind === "name" ? (
+                  <PersonRow
+                    key={`n:${r.name}`}
+                    look={{ kind: "name", seed: r.address }}
+                    title={`@${r.name}`}
+                    sub={r.at !== null ? shortDay(r.at, lang, t) : undefined}
+                    onPick={() => pickName(r.name)}
+                    onRemove={() => removeRecent(r)}
+                  />
+                ) : (
+                  <PersonRow
+                    key={`l:${r.address}`}
+                    {...recentLnLook(r.address)}
+                    sub={shortDay(r.at, lang, t)}
+                    onPick={() => pickLn(r.address)}
+                    onRemove={() => removeRecent(r)}
+                  />
+                ),
+              )}
+            </PeopleList>
+          )}
+          {!typing && !searching && recents.length === 0 && <p className="snd-empty">{t("Nedávní příjemci se objeví tady")}</p>}
+        </div>
+        <PickerDock
+          value={destination}
+          searching={searching}
+          onCancel={closeSearch}
+          onChange={(v) => {
+            // A pasted BIP21 URI is unwrapped exactly like a scanned one.
+            if (/^\s*(?:bitcoin|ark):/i.test(v)) {
+              const { destination: dest, amountSats } = parseScannedPayload(v);
+              advanceRef.current = true;
+              setDestination(dest);
+              if (amountSats !== undefined) setAmount(String(amountSats));
+            } else {
+              // Typed by hand: a paste or scan that did not resolve no longer advances.
+              advanceRef.current = false;
+              setDestination(v);
+            }
+            setResolvedKind(null);
+          }}
+          onEnter={() => {
+            if (kindReady || nameSettling) goAmount();
+            else if (bareName !== null) setDestination(`@${bareName}`);
+          }}
+          onFocus={() => {
+            window.clearTimeout(searchCloseTimer.current);
+            setDestinationFocused(true);
+            setSearchOpen(true);
+          }}
+          onBlur={() => {
+            setDestinationFocused(false);
+            // Late, so a tap on a row that blurred the field still lands on that row.
+            searchCloseTimer.current = window.setTimeout(() => setSearchOpen(false), 250);
+          }}
+          onPaste={() => {
+            if (typeof navigator.clipboard?.readText === "function") pasteFromClipboard();
+            else destinationRef.current?.focus();
+          }}
+          onScan={onOpenScanner}
+          inputRef={destinationRef}
+        />
+      </div>
+    );
+
+    let hero: ReactNode;
+    if (nameQuery !== null) {
+      const r = currentNameResolution;
+      const seed = r && "address" in r ? r.address : (pinnedAddressFor(nameQuery) ?? nameQuery);
+      hero = (
+        <RecipientHero
+          boxRef={heroRef}
+          look={{ kind: "name", seed }}
+          name={nameQuery}
+          domain={`@${NAME_DOMAIN}`}
+          onChange={goWho}
+        />
+      );
+    } else if (bipTarget !== null && bipActive) {
+      const at = bipTarget.name.indexOf("@");
+      hero = (
+        <RecipientHero
+          boxRef={heroRef}
+          look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }}
+          name={at > 0 ? bipTarget.name.slice(0, at) : bipTarget.name}
+          domain={at > 0 ? bipTarget.name.slice(at) : undefined}
+          sub={currentBip?.state === "found" ? t(pageKindLabel(currentBip.pick.kind)) : undefined}
+          onChange={goWho}
+        />
+      );
+    } else if (kind === "lightning-address") {
+      const at = normalized.indexOf("@");
+      hero = (
+        <RecipientHero
+          boxRef={heroRef}
+          look={{ kind: "mono", seed: normalized, label: normalized }}
+          name={normalized.slice(0, at)}
+          domain={normalized.slice(at)}
+          sub={t(pageKindLabel(kind))}
+          onChange={goWho}
+        />
+      );
+    } else {
+      const k = kindReady ? (kind as Exclude<DestinationKind, null | "invalid">) : null;
+      // An offer or LNURL goes by the same name as in Recent when it has one.
+      const label = k ? heroLabel(k, normalized) : null;
+      hero = (
+        <RecipientHero
+          boxRef={heroRef}
+          look={k ? { kind: "mono", seed: normalized, label: label ?? "" } : { kind: "invoice" }}
+          name={label ?? (k ? t(pageKindLabel(k)) : t("Ověřuji…"))}
+          sub={label && k ? t(pageKindLabel(k)) : shortAddress(normalized)}
+          onChange={goWho}
+        />
+      );
+    }
+    const rate = rates ? rates[currency] : null;
+    const fmtSats = (n: number) => n.toLocaleString(localeFor(lang));
+    const howMuch = (
+      <>
+        {hero}
+        <div className="snd-amount-zone">
+          {invoiceHasAmount && invoiceAmountSats !== null ? (
+            <div ref={amountBoxRef} className="sht-bigamount snd-fixed">
+              <div className="sht-bigamount-sats">
+                {fmtSats(invoiceAmountSats)} <span className="sht-bigamount-unit">sats</span>
+              </div>
+              {rate && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(invoiceAmountSats, rate), currency)}</div>}
+              <p className="snd-tag">{t("Částka z faktury")}</p>
+            </div>
+          ) : (
+            <BigAmountInput
+              sats={amount}
+              onSatsChange={setAmount}
+              unit={amountUnit}
+              onUnitChange={setAmountUnit}
+              rate={rate}
+              currency={currency}
+              over={false}
+              label={t("Částka")}
+              amountRef={amountBoxRef}
+              onSubmit={proceed}
+            />
+          )}
+        </div>
+        {spendable !== undefined && (
+          <div className="snd-meta" ref={amountMetaRef}>
+            <span>
+              {tf(t("Máš {amount} sats"), { amount: fmtSats(spendable) })}
+            </span>
+            {canSendMax && !invoiceHasAmount && (
+              <button
+                type="button"
+                className={`rcv-chip snd-chip${sendingMax ? " is-busy" : ""}`}
+                disabled={sendingMax}
+                aria-busy={sendingMax}
+                aria-label={sendingMax ? t("Počítám…") : undefined}
+                onClick={sendMax}
+              >
+                <span className="snd-chip-label">{t("Vše")}</span>
+                {sendingMax && <WaitingDots />}
+              </button>
+            )}
+          </div>
+        )}
+        <div className="snd-bottom">
+          <button
+            type="button"
+            className={`primary snd-cta${motionOn && busy ? " sending" : ""}`}
+            disabled={busy || (amountRequired && !amount)}
+            onClick={proceed}
+          >
+            {continuePending ? t("Ověřuji…") : t("Pokračovat")}
+          </button>
+        </div>
+      </>
+    );
+
+    return (
+      <>
+        <div ref={sndRef} className={`panel snd${quickHold ? " is-quick-hold" : ""}`}>
+          {/* While searching it leaves the search first; pressing it must not blur the field before the click. */}
+          <button
+            type="button"
+            className="subview-back"
+            onPointerDown={(e) => {
+              if (searching) e.preventDefault();
+            }}
+            onClick={step === "amount" ? goWho : searching ? closeSearch : onExit}>
+            <BackIcon />
+            {t("Zpět")}
+          </button>
+          <div key={step} className={`snd-step snd-step--${stepDir}`}>
+            {step === "amount" ? howMuch : who}
+          </div>
+        </div>
+        {confirmSheet}
+      </>
+    );
+  }
 
   return (
     <>
@@ -1716,12 +2466,6 @@ export function SendPanel({
         <div className="banner banner-danger" ref={errorRef}>
           <ErrorCircleIcon />
           <span>{error}</span>
-        </div>
-      )}
-      {success && (
-        <div className="banner banner-success">
-          <SuccessCircleIcon />
-          <span>{success}</span>
         </div>
       )}
       <button

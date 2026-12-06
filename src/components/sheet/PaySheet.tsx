@@ -24,6 +24,9 @@ import { fiatToSats, formatFiat, satsToFiat } from "../../lib/price";
 import type { FiatCurrency } from "../../lib/currency";
 import { hapticTap } from "../../lib/ui/haptics";
 import { useBackLayer } from "../../lib/ui/backLayers";
+import { getDesignVersion, useDesignVersion } from "../../lib/ui/designVersion";
+import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
+import { useT } from "../../lib/i18n";
 import "./PaySheet.css";
 
 export const CURRENCY_SYMBOLS: Record<FiatCurrency, string> = { czk: "Kč", eur: "€", usd: "$" };
@@ -214,6 +217,8 @@ export interface AmountEntry {
   shown: string;
   /** The "≈ …" line under the input, or null when no rate is known. */
   secondary: string | null;
+  /** The switch's text: "≈ 118 Kč", or at zero just the other unit ("Kč"); null without a rate. */
+  other: string | null;
   setText: (raw: string) => void;
   switchUnit: () => void;
   reset: () => void;
@@ -231,8 +236,17 @@ export function useAmountEntry(
   currency: FiatCurrency,
   fmt: (n: number) => string,
   onChange?: () => void,
+  // V2: open in the unit last used, and remember a switch.
+  opts?: { rememberUnit?: boolean },
 ): AmountEntry {
-  const [unit, setUnit] = useState<AmountUnit>("sats");
+  const remember = !!opts?.rememberUnit && getDesignVersion() === "v2";
+  const [unit, setUnit] = useState<AmountUnit>(() => (remember && rate ? loadAmountUnit() : "sats"));
+  // reset() must keep one identity: callers key effects on it (BumpOverlay
+  // restarts its whole session when it changes), and the rate ticks every minute.
+  const resetUnitRef = useRef<() => AmountUnit>(() => "sats");
+  useEffect(() => {
+    resetUnitRef.current = () => (remember && rate ? loadAmountUnit() : "sats");
+  });
   const [text, setTextRaw] = useState("");
   const ref = useRef<HTMLDivElement>(null);
 
@@ -262,14 +276,16 @@ export function useAmountEntry(
     if (unit === "sats") {
       setUnit("fiat");
       setTextRaw(sats > 0 ? formatFiatPlain(satsToFiat(sats, rate), currency) : "");
+      if (remember) saveAmountUnit("fiat");
     } else {
       setUnit("sats");
       setTextRaw(sats > 0 ? String(sats) : "");
+      if (remember) saveAmountUnit("sats");
     }
   };
 
   const reset = useCallback(() => {
-    setUnit("sats");
+    setUnit(resetUnitRef.current());
     setTextRaw("");
   }, []);
 
@@ -297,7 +313,9 @@ export function useAmountEntry(
         : `≈ ${fmt(sats)} sats`
       : null;
 
-  return { text, unit, sats, shown, secondary, setText, switchUnit, reset, ref, shake, canSwitch: !!rate };
+  const other = rate ? otherUnitText(unit, sats, rate, currency, fmt) : null;
+
+  return { text, unit, sats, shown, secondary, other, setText, switchUnit, reset, ref, shake, canSwitch: !!rate };
 }
 
 export function AmountField({
@@ -326,6 +344,24 @@ export function AmountField({
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const v2 = useDesignVersion() === "v2";
+  if (v2) {
+    return (
+      <AmountLine
+        shown={entry.shown}
+        unitLabel={entry.unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
+        other={entry.other}
+        onSwitch={entry.canSwitch ? entry.switchUnit : undefined}
+        onText={entry.setText}
+        inputMode={entry.unit === "sats" ? "numeric" : "decimal"}
+        over={over}
+        label={label}
+        boxRef={entry.ref}
+        inputRef={inputRef}
+        autoFocus={autoFocus && !deferFocus}
+      />
+    );
+  }
   return (
     <div className={`sht-amount${over ? " is-over" : ""}`} ref={entry.ref}>
       <div className="sht-amount-row">
@@ -350,6 +386,127 @@ export function AmountField({
       <p className="sht-secondary">{entry.secondary ?? " "}</p>
     </div>
   );
+}
+
+// V2 amount: the unit right after the number (like the balance on Home), and
+// under it the same amount in the other unit, always shown, as the switch.
+export function AmountLine({
+  shown,
+  unitLabel,
+  other,
+  onSwitch,
+  onText,
+  inputMode,
+  over,
+  label,
+  boxRef,
+  inputRef,
+  autoFocus,
+  onEnter,
+  enterKeyHint,
+}: {
+  shown: string;
+  unitLabel: string;
+  /** The switch's text (otherUnitText); null hides the switch. */
+  other: string | null;
+  onSwitch?: () => void;
+  onText: (raw: string) => void;
+  inputMode: "numeric" | "decimal";
+  over?: boolean;
+  label: string;
+  boxRef: RefObject<HTMLDivElement | null>;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  autoFocus?: boolean;
+  onEnter?: () => void;
+  enterKeyHint?: "done" | "go" | "next";
+}) {
+  const t = useT();
+  // A switch of unit trades the two lines' places: the new amount rises into
+  // the big line, the old one settles into the switch below. Animated in place
+  // (no remount), so the field keeps its focus and the keyboard stays up.
+  const lineRef = useRef<HTMLDivElement>(null);
+  const swapRef = useRef<HTMLButtonElement>(null);
+  const lastUnit = useRef(unitLabel);
+  useLayoutEffect(() => {
+    if (lastUnit.current === unitLabel) return;
+    lastUnit.current = unitLabel;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const ease = "cubic-bezier(0.16, 1, 0.3, 1)";
+    lineRef.current?.animate(
+      [
+        { opacity: 0, transform: "translateY(14px) scale(0.92)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 340, easing: ease },
+    );
+    swapRef.current?.animate(
+      [
+        { opacity: 0, transform: "translateY(-10px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 300, delay: 40, easing: ease, fill: "backwards" },
+    );
+  }, [unitLabel]);
+  return (
+    <div className={`sht-amount sht-amount--line${over ? " is-over" : ""}`} ref={boxRef}>
+      <div className="sht-amount-line" ref={lineRef} style={{ fontSize: amountFontSize(shown.length) }}>
+        {/* The hidden copy sizes the field to its digits, so the unit sits right after them. */}
+        <span className="sht-amount-fit">
+          <span className="sht-amount-sizer" aria-hidden="true">
+            {shown || "0"}
+          </span>
+          <input
+            ref={inputRef}
+            className="sht-amount-input"
+            type="text"
+            // Its own default width (size 20) would size the cell instead of the digits.
+            size={1}
+            inputMode={inputMode}
+            autoComplete="off"
+            aria-label={label}
+            placeholder="0"
+            value={shown}
+            onChange={(e) => onText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onEnter?.();
+            }}
+            enterKeyHint={enterKeyHint ?? "done"}
+            autoFocus={autoFocus}
+          />
+        </span>
+        <span className="sht-amount-unitlabel">{unitLabel}</span>
+      </div>
+      {other !== null && onSwitch ? (
+        <button
+          type="button"
+          ref={swapRef}
+          className="sht-swap"
+          // Not taking the focus from the amount field: the keyboard stays up.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={onSwitch}
+          aria-label={t("Přepnout jednotku")}
+        >
+          {other}
+          <SwapGlyph />
+        </button>
+      ) : (
+        <p className="sht-swap is-static">{other ?? " "}</p>
+      )}
+    </div>
+  );
+}
+
+// The switch under a V2 amount: the amount in the other unit, or at zero only
+// that unit's name ("≈ 0 sats" says nothing).
+export function otherUnitText(
+  unit: AmountUnit,
+  sats: number,
+  rate: number,
+  currency: FiatCurrency,
+  fmt: (n: number) => string,
+): string {
+  if (sats <= 0) return unit === "sats" ? CURRENCY_SYMBOLS[currency] : "sats";
+  return unit === "sats" ? `≈ ${formatFiat(satsToFiat(sats, rate), currency)}` : `≈ ${fmt(sats)} sats`;
 }
 
 export function formatFiatPlain(amount: number, currency: FiatCurrency): string {
