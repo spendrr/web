@@ -125,7 +125,15 @@ async function copyAddress(page, tab) {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       await page.getByRole("button", { name: /^Přijmout$/ }).first().click({ timeout: 10_000 });
-      if (tab) await page.getByRole("button", { name: tab }).click({ timeout: 10_000 });
+      if (tab) {
+        // The format is a switch (tab) or sits in the "Jiný formát" menu.
+        const direct = page.getByRole("tab", { name: tab });
+        if (await direct.count()) await direct.click({ timeout: 10_000 });
+        else {
+          await page.getByRole("button", { name: /Jiný formát/ }).click({ timeout: 10_000 });
+          await page.getByRole("menuitemradio", { name: new RegExp(tab.source.replace(/\$$/, "")) }).click({ timeout: 10_000 });
+        }
+      }
       await page.getByRole("button", { name: /Kopírovat adresu/ }).first().click({ timeout: 10_000 });
       const addr = await page.evaluate(() => navigator.clipboard.readText());
       await page.getByRole("button", { name: /^Zpět$/ }).click({ timeout: 10_000 });

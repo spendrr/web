@@ -57,6 +57,8 @@ class World implements EngineWallet {
   local: { id: number; state: string; inputs: string[]; held?: boolean }[] = [];
   completed = new Set<number>();
   failed = new Set<number>();
+  // bark's refresh movement per local round state (same id here).
+  movements = new Map<number, { id: number; status: string; inputIds: string[]; createdAt: number }>();
   submitsAt: number[] = [];
   violations: string[] = [];
   nextId = 1;
@@ -95,6 +97,7 @@ class World implements EngineWallet {
     this.call(() => [...this.vtxos.values()].filter((v) => v.state.type === "spendable" || v.state.type === "locked").map((v) => structuredClone(v)));
   pendingRoundStates = () => this.call((): EngineRoundState[] => this.local.map((x) => ({ id: x.id, state: x.state })));
   pendingRoundInputs = () => this.call(() => this.local.flatMap((x) => x.inputs));
+  refreshMovements = () => this.call(() => [...this.movements.values()].map((m) => ({ ...m, inputIds: [...m.inputIds] })));
   progressPendingRounds = () => this.call(() => this.syncRounds());
   estimateRefreshFee = (ids: string[]) =>
     this.call(() => {
@@ -146,10 +149,14 @@ class World implements EngineWallet {
     this.nextId = id + 1;
     this.server.push({ id, inputs: [...ids], issued: false, engine: true });
     if (f < this.faultRate) {
-      if (this.r() < 0.5) this.local.push({ id, state: "delegated-pending", inputs: [...ids] });
+      if (this.r() < 0.5) {
+        this.local.push({ id, state: "delegated-pending", inputs: [...ids] });
+        this.movements.set(id, { id, status: "pending", inputIds: [...ids], createdAt: this.now });
+      }
       throw new Error("error submitting round participation to server: code: 'Unknown error', message: \"JS API error: TypeError: Failed to fetch\"");
     }
     this.local.push({ id, state: "delegated-pending", inputs: [...ids] });
+    this.movements.set(id, { id, status: "pending", inputIds: [...ids], createdAt: this.now });
     return { round: { id, state: "delegated-pending" } };
   }
   lockVtxos = (ids: string[], holderId: string) => this.call(() => this.lockNow(ids, holderId));
@@ -185,6 +192,7 @@ class World implements EngineWallet {
       if (!p) {
         this.local = this.local.filter((x) => x !== loc);
         this.failed.add(loc.id);
+        this.finishMovement(loc.id, "failed");
         continue;
       }
       if (!p.issued) continue;
@@ -219,7 +227,13 @@ class World implements EngineWallet {
       this.server = this.server.filter((x) => x !== p);
       this.local = this.local.filter((x) => x !== loc);
       this.completed.add(loc.id);
+      this.finishMovement(loc.id, "successful");
     }
+  }
+
+  private finishMovement(id: number, status: string) {
+    const m = this.movements.get(id);
+    if (m) m.status = status;
   }
 
   // --- actors (not engine calls) ---
@@ -354,12 +368,12 @@ describe("interleaving fuzzer", () => {
     for (let seed = 1; seed <= 150; seed++) results.push(await scenario(seed, 120, 0.06));
     const stats = results.reduce((a, r) => a + r.w.submitsAt.length, 0);
     expect(stats).toBeGreaterThan(300); // it actually exercises submits
-    // Most finished rounds are seen held by bark first and count as
-    // completed; one issued and finished between two looks, or dropped for a
-    // send, ends as "ended-unseen" (measured: 288 of 357 completed rounds).
+    // bark's movement says how a round ended, so every finished one counts
+    // as completed, also one issued and finished between two looks (by
+    // bark's lock alone it was 288 of 357).
     const logged = results.reduce((a, r) => a + r.st.log.filter((e) => e.kind === "completed").length, 0);
     const finished = results.reduce((a, r) => a + r.w.completed.size, 0);
-    expect(logged).toBeGreaterThan(finished * 0.6);
+    expect(logged).toBe(finished);
     expect(tally(results)).toEqual([]);
   }, 120_000);
 

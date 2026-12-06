@@ -114,6 +114,10 @@ export function engineDeps(wallet: WalletClient): EngineDeps {
       allVtxos: async () => (await t(wallet.allVtxos())) as EngineVtxo[],
       pendingRoundStates: () => t(wallet.pendingRoundStates()),
       pendingRoundInputs: async () => [...(await t(pendingRoundInputIds(wallet)))],
+      refreshMovements: async () =>
+        (await t(wallet.history()))
+          .filter((m) => m.subsystemName === "bark.round" && m.subsystemKind === "refresh")
+          .map((m) => ({ id: m.id, status: m.status, inputIds: m.inputVtxoIds, createdAt: Date.parse(m.createdAt) })),
       progressPendingRounds: () => t(wallet.progressPendingRounds()).finally(() => dropVtxoSnapshot(wallet.fingerprint)),
       estimateRefreshFee: (ids) => t(wallet.estimateRefreshFee(ids)),
       // No UI-level timeout here, on purpose: in the worker's FIFO queue a
@@ -323,7 +327,7 @@ export async function computeOverview(wallet: WalletClient): Promise<EngineOverv
     maxExitDepth: info.maxVtxoExitDepth,
     maxAmountSats: info.maxVtxoAmountSats,
     quarantined: unplannable(state),
-    inFlight: new Set([...state.batches.flatMap((b) => b.ids), ...(state.submitting?.ids ?? [])]),
+    inFlight: new Set([...state.batches.filter((b) => !b.dead).flatMap((b) => b.ids), ...(state.submitting?.ids ?? [])]),
     held: new Set(state.held.filter((h) => h.until > now).flatMap((h) => h.ids)),
     noCompanion: new Set(Object.entries(state.suspects).filter(([, until]) => until > now).map(([id]) => id)),
     groups: state.groups,
