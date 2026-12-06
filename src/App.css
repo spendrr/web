@@ -731,6 +731,11 @@ textarea:focus {
   opacity: 0.75;
 }
 
+/* Unlock screen: sits under the underlined "use password" link, so no underline here. */
+.forgot-password-link.forgot-password-plain {
+  text-decoration: none;
+}
+
 /* button:disabled (above) restores the offset shadow, which outranks the
    plain class: without this the link grows an outline while the unlock runs. */
 .forgot-password-link:disabled {
