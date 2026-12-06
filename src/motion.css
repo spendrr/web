@@ -280,3 +280,84 @@
 @keyframes motion-row-in {
   from { opacity: 0; transform: translateY(10px); }
 }
+
+/* ---- Settings page changes (Settings.tsx go(), data-settings-nav) ----
+   The dashboard's slide, but the two pages barely overlap: they are both
+   full lists, and crossfaded they read as one jumbled page. Only the page
+   content moves (its own layer): the background glow belongs to #root and
+   stays where it is. The back button stays put and the title moves on its
+   own, a short step in the same direction. */
+:root[data-settings-nav] .settings {
+  view-transition-name: settings-page;
+}
+:root[data-settings-nav]::view-transition-old(root),
+:root[data-settings-nav]::view-transition-new(root) {
+  animation: none;
+}
+:root[data-settings-nav]::view-transition-group(settings-page) {
+  animation-duration: 0s;
+}
+:root[data-settings-nav]::view-transition-old(settings-page),
+:root[data-settings-nav]::view-transition-new(settings-page) {
+  height: auto;
+  object-fit: none;
+  object-position: top;
+}
+:root[data-settings-nav] .settings-back {
+  view-transition-name: settings-back;
+}
+/* The page is scrolled back to the top inside the transition, so a button that
+   was scrolled off the top would otherwise glide in from there. It does not move. */
+:root[data-settings-nav]::view-transition-group(settings-back) {
+  animation-duration: 0s;
+}
+:root[data-settings-nav] .settings-title {
+  view-transition-name: settings-title;
+}
+:root[data-settings-nav]::view-transition-group(settings-title) {
+  animation-duration: 0s;
+}
+:root[data-settings-nav]::view-transition-old(settings-title),
+:root[data-settings-nav]::view-transition-new(settings-title) {
+  height: 100%;
+  width: auto;
+  object-fit: none;
+  object-position: left center;
+}
+:root[data-settings-nav][data-nav-dir="forward"]::view-transition-old(settings-page) {
+  animation: 130ms var(--ease-in) both motion-out-left;
+}
+:root[data-settings-nav][data-nav-dir="forward"]::view-transition-new(settings-page) {
+  animation: 320ms var(--ease-out) 100ms both motion-in-right;
+}
+:root[data-settings-nav][data-nav-dir="back"]::view-transition-old(settings-page) {
+  animation: 130ms var(--ease-in) both motion-out-right;
+}
+:root[data-settings-nav][data-nav-dir="back"]::view-transition-new(settings-page) {
+  animation: 320ms var(--ease-out) 100ms both motion-in-left;
+}
+:root[data-settings-nav][data-nav-dir="forward"]::view-transition-old(settings-title) {
+  animation: 110ms var(--ease-in) both settings-title-out-left;
+}
+:root[data-settings-nav][data-nav-dir="forward"]::view-transition-new(settings-title) {
+  animation: 280ms var(--ease-out) 100ms both settings-title-in-right;
+}
+:root[data-settings-nav][data-nav-dir="back"]::view-transition-old(settings-title) {
+  animation: 110ms var(--ease-in) both settings-title-out-right;
+}
+:root[data-settings-nav][data-nav-dir="back"]::view-transition-new(settings-title) {
+  animation: 280ms var(--ease-out) 100ms both settings-title-in-left;
+}
+
+@keyframes settings-title-out-left {
+  to { opacity: 0; transform: translateX(-8px); }
+}
+@keyframes settings-title-in-right {
+  from { opacity: 0; transform: translateX(8px); }
+}
+@keyframes settings-title-out-right {
+  to { opacity: 0; transform: translateX(8px); }
+}
+@keyframes settings-title-in-left {
+  from { opacity: 0; transform: translateX(-8px); }
+}

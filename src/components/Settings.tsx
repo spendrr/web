@@ -63,7 +63,8 @@ import {
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { getBackupEngineNote, getLastBackupStatus } from "../lib/backup/backup";
 import { isHapticsEnabled, isHapticsSupported, setHapticsEnabled } from "../lib/ui/haptics";
-import { useMotionOn } from "../lib/ui/motion";
+import { useMotionOn, withViewTransition } from "../lib/ui/motion";
+import { flushSync } from "react-dom";
 import {
   setChatEnabled,
   setChatPushSettings,
@@ -164,6 +165,8 @@ const PARENT: Record<Exclude<Section, "menu">, SectionPage> = {
   "chat-settings": "appearance",
 };
 
+const depthOf = (s: Section): number => (s === "menu" ? 0 : PARENT[s] === "menu" ? 1 : 2);
+
 // Czech source strings — run through t() at the call site like everything else.
 const SECTION_TITLE: Record<SectionPage, string> = {
   menu: "Nastavení",
@@ -255,15 +258,21 @@ export default function Settings({
     void probePlatformAuthenticator();
   }, []);
   const parentOf = (s: Exclude<Section, "menu">): SectionPage => PARENT[s];
+  // Page changes slide like the dashboard's screen changes (motion.css, nav-dir):
+  // deeper is forward, shallower is back.
+  const go = (next: Section) => {
+    const dir = depthOf(next) < depthOf(section) ? "back" : "forward";
+    withViewTransition(() => flushSync(() => setSection(next)), { "nav-dir": dir, "settings-nav": "" });
+  };
   // Back inside Settings goes where the header's back button goes. One back
   // layer per level of depth (section, then leaf under it): a single layer for
   // "anywhere but the menu" was used up by the first back from a leaf and never
   // pushed again, so the second back closed Settings and dropped the user on
   // the dashboard instead of the menu.
-  const depth = section === "menu" ? 0 : PARENT[section] === "menu" ? 1 : 2;
-  useBackLayer(depth >= 1, () => setSection("menu"));
+  const depth = depthOf(section);
+  useBackLayer(depth >= 1, () => go("menu"));
   useBackLayer(depth >= 2, () => {
-    if (section !== "menu") setSection(parentOf(section));
+    if (section !== "menu") go(parentOf(section));
   });
 
   return (
@@ -272,7 +281,7 @@ export default function Settings({
         <button
           type="button"
           className="settings-back"
-          onClick={section === "menu" ? onClose : () => setSection(parentOf(section))}
+          onClick={section === "menu" ? onClose : () => go(parentOf(section))}
           aria-label={t(section === "menu" ? "Zpět do peněženky" : "Zpět")}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
@@ -282,10 +291,10 @@ export default function Settings({
         <h1 className="settings-title">{t(section === "menu" ? "Nastavení" : sectionTitle(section))}</h1>
       </header>
 
-      {section === "menu" && <SettingsMenu onNavigate={setSection} />}
-      {section === "security" && <SecuritySection onNavigate={setSection} />}
-      {section === "wallet" && <WalletSection wallet={wallet} onNavigate={setSection} />}
-      {section === "appearance" && <AppearanceSection wallet={wallet} onNavigate={setSection} />}
+      {section === "menu" && <SettingsMenu onNavigate={go} />}
+      {section === "security" && <SecuritySection onNavigate={go} />}
+      {section === "wallet" && <WalletSection wallet={wallet} onNavigate={go} />}
+      {section === "appearance" && <AppearanceSection wallet={wallet} onNavigate={go} />}
       {section === "danger" && <DangerSection onOpenExit={onOpenExit} onReset={onReset} />}
       {section === "vtxos" && <VtxoList wallet={wallet} waitForIdleRefresh={onWaitForIdleRefresh} />}
       {section === "onchain-txs" && <OnchainTxList wallet={wallet} />}
@@ -293,7 +302,7 @@ export default function Settings({
       {section === "gifts" && <SentGiftsList wallet={wallet} encryptionKey={giftEncryptionKey ?? null} />}
       {section === "seed" && <SeedReveal />}
       {section === "nsec" && <NsecReveal />}
-      {section === "password" && <ChangePassword onDone={() => setSection(parentOf("password"))} />}
+      {section === "password" && <ChangePassword onDone={() => go(parentOf("password"))} />}
       {section === "biometric" && <BiometricUnlock />}
       {section === "chat-settings" && <ChatSettingsPage />}
       {section === "limits" && <SpendLimitsSettings />}
