@@ -1,4 +1,6 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
+import { photoUrl } from "../lib/names/photo";
+import "./Avatar.css";
 import { AVATAR_VIEWBOX, type AvatarShape } from "../lib/names/avatar";
 import { friendSpec } from "../lib/names/avatarFriends";
 
@@ -57,7 +59,52 @@ function renderShape(shape: AvatarShape, i: number) {
   }
 }
 
+// Photos already shown since the app started: those appear at once, only a first
+// load fades in.
+const loadedPhotos = new Set<string>();
+
+// With a `photo` the owner's picture replaces the drawing; a picture that fails
+// to load falls back to it.
 export default function Avatar({
+  photo,
+  ...props
+}: {
+  seed: string;
+  size?: number;
+  className?: string;
+  photo?: string;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!photo || failed === photo) return <DrawnAvatar {...props} />;
+  const { size = 48, className } = props;
+  return (
+    <img
+      key={photo}
+      className={`${className ?? ""} avatar-photo${loadedPhotos.has(photo) ? "" : " is-loading"}`.trim()}
+      // A cached picture paints with the rest of the row, not a frame later.
+      decoding="sync"
+      ref={(img) => {
+        if (img?.complete && img.naturalWidth > 0) {
+          loadedPhotos.add(photo);
+          img.classList.remove("is-loading");
+        }
+      }}
+      onLoad={(e) => {
+        loadedPhotos.add(photo);
+        e.currentTarget.classList.remove("is-loading");
+      }}
+      src={photoUrl(photo)}
+      width={size}
+      height={size}
+      alt=""
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(photo)}
+      style={{ borderRadius: "50%", flexShrink: 0, display: "block", objectFit: "cover" }}
+    />
+  );
+}
+
+function DrawnAvatar({
   seed,
   size = 48,
   className,

@@ -152,7 +152,8 @@
 .prf-edit:hover:not(:disabled),
 .prf-edit:active:not(:disabled),
 .prf-close:hover:not(:disabled),
-.prf-close:active:not(:disabled) {
+.prf-close:active:not(:disabled),
+button.prf-close:disabled {
   transform: none;
   box-shadow: none;
 }
@@ -363,4 +364,45 @@
   transform: none;
   box-shadow: none;
   color: var(--text-h);
+}
+
+.prf-avatar {
+  position: relative;
+}
+
+.prf-photo-draft {
+  display: block;
+  border-radius: 50%;
+}
+
+.prf-avatar button.prf-avatar-edit {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+
+/* The generic button's offset shadow reads as a lopsided outline on this round
+   badge, in every state, and its disabled fade would show the avatar through. */
+.prf-avatar button.prf-avatar-edit,
+.prf-avatar button.prf-avatar-edit:hover:not(:disabled),
+.prf-avatar button.prf-avatar-edit:active:not(:disabled),
+.prf-avatar button.prf-avatar-edit:disabled {
+  box-shadow: none;
+  transform: none;
+  opacity: 1;
+}
+
+.prf-avatar button.prf-avatar-edit:disabled {
+  color: var(--text-dim);
 }

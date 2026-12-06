@@ -11,6 +11,8 @@
 //   block <name> [--reason <text>]  block a name that nobody holds yet
 //   unblock <name>                  lift a block (also undoes a remove)
 //   unban <mailboxId>               let a banned mailbox register names again
+//   photo-remove <name> [--ban]     take the profile photo off a name, keep the name; --ban stops new uploads by its holder
+//   photo-unban <mailboxId>         let that mailbox upload photos again
 //
 // Lightning address (worker/lnLedger.ts, /api/lnaddr/admin/*, same token):
 //   ln-status                       manual and automatic kill switch, node health (lastOkAt, downSince)
@@ -63,6 +65,8 @@ const bodies = {
   block: () => ({ name: need(positional[0], "name"), reason: flags.reason }),
   unblock: () => ({ name: need(positional[0], "name") }),
   unban: () => ({ mailboxId: need(positional[0], "mailboxId") }),
+  "photo-remove": () => ({ name: need(positional[0], "name"), ban: flags.ban === true }),
+  "photo-unban": () => ({ mailboxId: need(positional[0], "mailboxId") }),
 };
 
 function need(value, what) {
@@ -72,7 +76,7 @@ function need(value, what) {
 
 if (!command || !(command in bodies || command in lnCommands)) {
   fail(
-    "Usage: node scripts/names-admin.mjs <get|list|assign|remove|block|unblock|unban|ln-status|ln-kill|ln-unkill> [args]  (see the top of this file)",
+    "Usage: node scripts/names-admin.mjs <get|list|assign|remove|block|unblock|unban|photo-remove|photo-unban|ln-status|ln-kill|ln-unkill> [args]  (see the top of this file)",
   );
 }
 

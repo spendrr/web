@@ -106,6 +106,10 @@ The build must stay reproducible (no timestamps or machine values).
   use `proveNameMailbox` (fresh, one-time); `mine` does not count against the KV-backed daily write cap.
 - @handles: owner = mailbox key. Avatar `SEED_PREFIX` must not change for a given address. Reserved names are
   decided by the registry, not the HTTP handler. `worker/avatarPng.ts` is a second renderer of the avatar.
+- Profile photos (`worker/profilePhoto.ts`, beta): belong to a @handle's owner, never to an address (anyone can
+  point a name at any address). Dropped on release, takeover and admin removal. Viewing goes past the Worker:
+  `photos.spendrr.app` serves them, the only third-host `img-src`. A photo replaces the drawn avatar,
+  also when paying, so it is no check of the address: the address row and the changed-address warning are.
 - Payment push relay (`relay/`, `worker/pushRelay.ts`, docs/payment-push-relay.md): the VPS relay only pokes
   (signed `/api/push/hook`); the shard DO reads the mailbox and sends the push, one check per mailbox at a time.
   Never let the relay send pushes or hold push subscriptions. Shards sweep every 15 min, relay up or down (a 1-minute

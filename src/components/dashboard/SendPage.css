@@ -168,7 +168,8 @@
 @media (prefers-reduced-motion: reduce) {
   .history-list .history-home-bundle .snd-swipe > .history-item { transition: none; }
 }
-.snd-person-icon > svg[width] { width: 100%; height: 100%; }
+.snd-person-icon > svg[width],
+.snd-person-icon > img { width: 100%; height: 100%; }
 .snd-person .history-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .snd-chev { width: 18px; height: 18px; flex: none; color: var(--text-dim); }
 

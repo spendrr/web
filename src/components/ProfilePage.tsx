@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import Avatar from "./Avatar";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import { useCopyLink } from "./sheet/ShareLink";
-import { useT } from "../lib/i18n";
+import { useLang, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { encodeLnurl } from "../lib/send/lnurl";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
@@ -25,6 +25,16 @@ import "./ProfilePage.css";
 //
 // Nothing on this screen is a secret and nothing here spends anything; the
 // payment itself always happens in the send flow, behind its own review.
+
+function ReportPhotoLink() {
+  const t = useT();
+  const lang = useLang();
+  return (
+    <a className="sht-link" href={lang === "en" ? "/learn/en#nahlasit" : "/learn#nahlasit"} target="_blank" rel="noopener">
+      {t("Nahlásit fotku")}
+    </a>
+  );
+}
 
 export default function ProfilePage({
   name,
@@ -76,7 +86,8 @@ export default function ProfilePage({
     screenKey = "found";
     body = (
       <Screen>
-        <Avatar seed={result.address} size={96} />
+        <Avatar seed={result.address} photo={result.photo} size={96} />
+        {result.photo && <ReportPhotoLink />}
         {result.lnAddress ? (
           <>
             <h2 className="sht-title pfp-name">

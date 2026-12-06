@@ -7,11 +7,13 @@ import type { WalletClient } from "../lib/wallet/bark";
 import { NAME_DOMAIN, checkHandle, handleUrl, type HandleProblem } from "../lib/names/handle";
 import { FRIEND_BARE_ATTEMPTS, friendHandle } from "../lib/names/friendName";
 import { useT } from "../lib/i18n";
-import { fetchMyName, lookupName, releaseMyName, saveName, setMyLnAddress, type NameError } from "../lib/names/names";
+import { fetchMyName, lookupName, releaseMyName, saveName, setMyLnAddress, setMyPhoto, type NameError } from "../lib/names/names";
 import { forgetReleasedName, rememberReleasedName, wasReleasedBy } from "../lib/names/releasedNames";
 import { getCachedName, setCachedName, setHasHandle } from "../lib/names/nameTouch";
 import { invalidateChatNameBinding } from "../lib/chat/chatClient";
 import { reportError } from "../lib/appErrors";
+import { prepareProfilePhoto } from "../lib/names/photo";
+import { useDesignVersion } from "../lib/ui/designVersion";
 import "./ProfileSheet.css";
 
 // "Profil": the user's public @handle, an abstract avatar drawn from their
@@ -34,9 +36,9 @@ type Mine =
   | { state: "loading" }
   | { state: "error" }
   | { state: "none" }
-  | { state: "registered"; name: string; address: string; lnAddress: boolean };
+  | { state: "registered"; name: string; address: string; lnAddress: boolean; photo?: string };
 
-type Phase = "profile" | "edit" | "release";
+type Phase = "profile" | "edit" | "release" | "photo";
 
 // How many suggestions to try before giving up on an auto-registration: the
 // bare "anonymous-pea" is common, so the first few can already be taken.
@@ -114,6 +116,10 @@ export default function ProfileSheet({
   const close = () => closeThen(onClose);
 
   const [phase, setPhase] = useState<Phase>("profile");
+  const photosOn = useDesignVersion() === "v2";
+  // The prepared picture waiting for "Nahrát"; nothing is sent before that.
+  const [draft, setDraft] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [mine, setMine] = useState<Mine>(() => {
     const cached = address ? getCachedName(address) : null;
     return cached ? { state: "registered", ...cached } : { state: "loading" };
@@ -153,7 +159,13 @@ export default function ProfileSheet({
         }
         setMine(
           result
-            ? { state: "registered", name: result.name, address: result.address, lnAddress: result.lnAddress }
+            ? {
+                state: "registered",
+                name: result.name,
+                address: result.address,
+                lnAddress: result.lnAddress,
+                photo: result.photo,
+              }
             : { state: "none" },
         );
       })
@@ -170,7 +182,7 @@ export default function ProfileSheet({
   useEffect(() => {
     if (!address) return;
     if (mine.state === "registered") {
-      setCachedName(address, { name: mine.name, address: mine.address, lnAddress: mine.lnAddress });
+      setCachedName(address, { name: mine.name, address: mine.address, lnAddress: mine.lnAddress, photo: mine.photo });
     } else if (mine.state === "none") {
       setCachedName(address, null);
     }
@@ -283,6 +295,7 @@ export default function ProfileSheet({
       name: result.name,
       address: result.address,
       lnAddress: lnAddressAfterSave(result.action, previousLnAddress),
+      photo: mine.state === "registered" ? mine.photo : undefined,
     });
     setPhase("profile");
   };
@@ -303,6 +316,7 @@ export default function ProfileSheet({
       name: result.name,
       address: result.address,
       lnAddress: lnAddressAfterSave(result.action, previousLnAddress),
+      photo: mine.photo,
     });
     // The avatar (and the kind 0 picture) follows the address.
     invalidateChatNameBinding();
@@ -360,6 +374,35 @@ export default function ProfileSheet({
     setMessage(errorText(error, t));
   };
 
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setMessage(null);
+    try {
+      setDraft(await prepareProfilePhoto(file));
+    } catch {
+      setDraft(null);
+      setMessage(t("Obrázek se nepodařilo načíst."));
+    }
+  };
+
+  const savePhoto = async (dataUrl: string | null) => {
+    if (busy || mine.state !== "registered") return;
+    setBusy(true);
+    setMessage(null);
+    const result = await setMyPhoto(wallet, dataUrl);
+    setBusy(false);
+    if (!result.ok) {
+      if (result.error === "closed") setMessage(t("Nahrávání fotek teď není dostupné."));
+      else if (result.error === "rate-limited") setMessage(t("Fotku jsi měnil/a příliš často. Zkus to později."));
+      else if (result.error === "banned") setMessage(t("Tahle peněženka nemůže nahrávat fotky."));
+      else fail(result.error);
+      return;
+    }
+    setMine({ ...mine, photo: result.photo });
+    setDraft(null);
+    setPhase("profile");
+  };
+
   const startEdit = () => {
     if (mine.state !== "registered") return;
     setInput(`@${mine.name}`);
@@ -380,6 +423,65 @@ export default function ProfileSheet({
         <button type="button" className="secondary sht-wide" onClick={close}>
           {t("Zavřít")}
         </button>
+      </Screen>
+    );
+  } else if (phase === "photo" && mine.state === "registered") {
+    const choose = () => fileInput.current?.click();
+    const another = draft || mine.photo ? t("Vybrat jinou") : t("Vybrat fotku");
+    body = (
+      <Screen>
+        <div className="prf-body">
+          <button
+            type="button"
+            className="prf-close"
+            disabled={busy}
+            aria-label={t("Zrušit")}
+            onClick={() => {
+              setDraft(null);
+              setMessage(null);
+              setPhase("profile");
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          <h2 className="sht-title">{t("Profilová fotka")}</h2>
+          <div className="prf-head">
+            {draft ? (
+              <img className="prf-photo-draft" src={draft} width={128} height={128} alt="" />
+            ) : (
+              <Avatar seed={avatarSeed} photo={mine.photo} size={128} />
+            )}
+          </div>
+          <p className="sht-sub">{t("Fotka je veřejná: uvidí ji kdokoli, kdo otevře tvoje @jméno.")}</p>
+          {message && <p className="sht-error">{message}</p>}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              void pickPhoto(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          {draft && (
+            <button type="button" className="primary sht-wide" disabled={busy} onClick={() => void savePhoto(draft)}>
+              {busy ? t("Ukládám…") : t("Nahrát")}
+            </button>
+          )}
+          {photosOn && (
+            <button type="button" className={`${draft ? "secondary" : "primary"} sht-wide`} disabled={busy} onClick={choose}>
+              {another}
+            </button>
+          )}
+          {mine.photo && !draft && (
+            <button type="button" className="sht-link" disabled={busy} onClick={() => void savePhoto(null)}>
+              {t("Odebrat fotku")}
+            </button>
+          )}
+        </div>
       </Screen>
     );
   } else if (phase === "release") {
@@ -623,7 +725,28 @@ export default function ProfileSheet({
               because until then the full form only works from Spendrr; tapping
               it offers to turn it on, and once on, tapping copies it. */}
           <div className="prf-head">
-            <Avatar seed={avatarSeed} size={88} />
+            <div className="prf-avatar">
+              <Avatar seed={avatarSeed} photo={registered.photo} size={88} />
+              {(photosOn || registered.photo) && (
+                <button
+                  type="button"
+                  className="prf-avatar-edit"
+                  disabled={busy}
+                  aria-label={t("Profilová fotka")}
+                  onClick={() => {
+                    setMessage(null);
+                    setDraft(null);
+                    setPhase("photo");
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    {/* Lucide pencil (ISC). */}
+                    <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+                    <path d="m15 5 4 4" />
+                  </svg>
+                </button>
+              )}
+            </div>
             <div className="prf-addr-card">
               <h2 className="sht-title prf-handle prf-address">
                 <button

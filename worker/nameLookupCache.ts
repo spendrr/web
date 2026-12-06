@@ -26,6 +26,7 @@ export interface NameLookupResult {
   address?: string;
   lnAddress?: boolean;
   chatPubkey?: string;
+  photo?: string;
 }
 
 export interface LookupCache {

@@ -8,6 +8,7 @@
 import type { WalletClient } from "../wallet/bark";
 import { checkHandle, isReservedName, normalizeHandle } from "./handle";
 import { currentClientNameSnapshot } from "./nameSnapshotClient";
+import { isPhotoId, rememberPhoto } from "./photo";
 import { withTimeout } from "../wallet/walletCall";
 
 const PROOF_TIMEOUT_MS = 20_000;
@@ -16,7 +17,7 @@ const PROOF_TIMEOUT_MESSAGE = "Počkej chvíli…";
 export type NameAbsentStatus = "free" | "quarantined" | "reserved" | "invalid";
 
 export type LookupOutcome =
-  | { kind: "found"; name: string; address: string; lnAddress: boolean; chatPubkey?: string }
+  | { kind: "found"; name: string; address: string; lnAddress: boolean; chatPubkey?: string; photo?: string }
   | { kind: "absent"; status: NameAbsentStatus }
   | { kind: "error" };
 
@@ -43,6 +44,7 @@ export function cachedLookup(name: string, now = Date.now()): LookupOutcome | nu
 
 function remember(name: string, outcome: LookupOutcome): LookupOutcome {
   if (outcome.kind === "error") return outcome;
+  if (outcome.kind === "found") rememberPhoto(outcome.name, outcome.address, outcome.photo);
   lookupCache.delete(name);
   lookupCache.set(name, { at: Date.now(), outcome });
   if (lookupCache.size > LOOKUP_CACHE_MAX) lookupCache.delete(lookupCache.keys().next().value as string);
@@ -132,7 +134,8 @@ async function fetchLookup(name: string, signal?: AbortSignal): Promise<LookupOu
         typeof (body as { name?: unknown }).name === "string" &&
         typeof (body as { address?: unknown }).address === "string"
       ) {
-        const { name: n, address, lnAddress, chatPubkey } = body as {
+        const { name: n, address, lnAddress, chatPubkey, photo } = body as {
+          photo?: unknown;
           name: string;
           address: string;
           lnAddress?: unknown;
@@ -147,6 +150,7 @@ async function fetchLookup(name: string, signal?: AbortSignal): Promise<LookupOu
           address,
           lnAddress: lnAddress === true,
           ...(typeof chatPubkey === "string" && /^[0-9a-f]{64}$/.test(chatPubkey) ? { chatPubkey } : {}),
+          ...(isPhotoId(photo) ? { photo } : {}),
         };
       }
       return { kind: "error" };
@@ -231,7 +235,7 @@ async function post(path: string, body: unknown): Promise<{ status: number; json
 // The name this wallet owns, or null when it has none. Throws when the answer
 // is unknown (network, auth, server), so a failed read is never mistaken for
 // "you have no name" and offered a fresh registration on top of a real one.
-type MyName = { name: string; address: string; lnAddress: boolean; chatPubkey?: string };
+type MyName = { name: string; address: string; lnAddress: boolean; chatPubkey?: string; photo?: string };
 
 // Several places ask at once after an unlock (the receive screen, the profile,
 // the chat, the weekly touch), each one a Worker request that also checks the
@@ -269,13 +273,14 @@ export function fetchMyName(wallet: WalletClient, opts: { fresh?: boolean } = {}
 async function readMyName(wallet: WalletClient): Promise<MyName | null> {
   const { status, json } = await post("/api/names/mine", await mailboxProof(wallet));
   if (status === 404) return null;
-  const j = json as { name?: unknown; address?: unknown; lnAddress?: unknown; chatPubkey?: unknown } | null;
+  const j = json as { name?: unknown; address?: unknown; lnAddress?: unknown; chatPubkey?: unknown; photo?: unknown } | null;
   if (status === 200 && typeof j?.name === "string" && typeof j.address === "string") {
     return {
       name: j.name,
       address: j.address,
       lnAddress: j.lnAddress === true,
       ...(typeof j.chatPubkey === "string" ? { chatPubkey: j.chatPubkey } : {}),
+      ...(isPhotoId(j.photo) ? { photo: j.photo } : {}),
     };
   }
   throw new Error(`names/mine ${status}`);
@@ -377,6 +382,26 @@ export async function publishChatPubkey(
     const { status, json } = await post("/api/names/chat", { ...proof, chatPubkey, chatSig });
     if (status === 200) return { ok: true };
     if (status === 404) return { ok: false, error: "no-name" };
+    return { ok: false, error: errorFrom(status, json) };
+  } catch {
+    return { ok: false, error: "network" };
+  }
+}
+
+export type PhotoError = NameError | "closed";
+
+// `dataUrl` from prepareProfilePhoto, or null to remove the photo. Resolves to
+// the new photo id (undefined after a removal).
+export async function setMyPhoto(
+  wallet: WalletClient,
+  dataUrl: string | null,
+): Promise<{ ok: true; photo?: string } | { ok: false; error: PhotoError }> {
+  try {
+    const photo = dataUrl === null ? null : dataUrl.slice(dataUrl.indexOf(",") + 1);
+    const { status, json } = await post("/api/names/photo", { ...(await mailboxProof(wallet)), photo });
+    const j = json as { photo?: unknown; error?: unknown } | null;
+    if (status === 200) return { ok: true, ...(isPhotoId(j?.photo) ? { photo: j.photo } : {}) };
+    if ((status === 429 || status === 503) && j?.error === "closed") return { ok: false, error: "closed" };
     return { ok: false, error: errorFrom(status, json) };
   } catch {
     return { ok: false, error: "network" };

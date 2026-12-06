@@ -47,6 +47,7 @@ import { hexToBytes } from "@noble/hashes/utils.js";
 import { escapeHtml, profileMeta, profileMetaTags } from "./profileMeta";
 import { avatarPng, isAvatarAddress } from "./avatarPng";
 import { ensurePublicAvatar } from "./avatarPublic";
+import { PHOTO_MAX_BYTES, deletePhoto, newPhotoId, putPhoto, sanitizePhoto, type PhotoBucket } from "./profilePhoto";
 import {
   ARK_ADDRESS_MAX_CHARS,
   isPlausibleArkAddress,
@@ -189,6 +190,12 @@ export interface Env {
   // Public bucket behind https://data.spendrr.app holding only the price
   // (priceCache.ts's publishPublicPrice). Optional until it is set up.
   PRICE_PUBLIC?: R2Bucket;
+  // Profile photos (profilePhoto.ts). Uploads need the bucket AND
+  // PHOTO_UPLOADS="1"; removal works either way. PHOTOS_HIDDEN="1" stops
+  // lookups from naming any photo.
+  PROFILE_PHOTOS?: PhotoBucket;
+  PHOTO_UPLOADS?: string;
+  PHOTOS_HIDDEN?: string;
   // The Android app's update channel (worker/appRelease.ts): update.json and the APKs. Optional until the bucket exists.
   APP_RELEASES?: R2Bucket;
   MAILBOX_WATCHER: DurableObjectNamespace;
@@ -440,6 +447,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
   if (request.method === "POST" && url.pathname === "/api/names/mine") {
     return handleNameMine(request, env, ctx);
+  }
+  if (request.method === "POST" && url.pathname === "/api/names/photo") {
+    return handleNamePhoto(request, env);
   }
   if (request.method === "POST" && url.pathname === "/api/names/chat") {
     return handleNameChat(request, env);
@@ -2473,6 +2483,8 @@ const NAME_MAX_INPUT_CHARS = 64;
 // after the probe, see proveNameMailbox). Bounds what one caller with unlimited
 // throwaway keys can register per day; same idea as DAILY_NEW_SUBSCRIBE_CAP.
 const DAILY_NAME_WRITE_CAP = 1000;
+// Photo upload attempts, accepted or not, counted apart from name writes.
+const DAILY_PHOTO_ATTEMPT_CAP = 600;
 
 // Taking a name (claim, rename, takeover) is the scarce thing, since a mailbox
 // key costs nothing to make. Two daily budgets, both charged only when a name
@@ -2601,6 +2613,7 @@ async function handleNameLookup(request: Request, url: URL, env: Env): Promise<R
         address: result.address,
         lnAddress: result.lnAddress === true,
         ...(result.chatPubkey ? { chatPubkey: result.chatPubkey } : {}),
+        ...(result.photo && env.PHOTOS_HIDDEN !== "1" ? { photo: result.photo } : {}),
       }),
       { status: 200, headers },
     );
@@ -2613,7 +2626,11 @@ type NameWriteBody = Record<string, unknown> & { mailboxId: string; mailboxAutho
 // The shared front of every name write: same-origin, per-IP limit, capped JSON
 // body, well-formed mailbox id + authorization, the account-wide daily cap and
 // finally proof of the mailbox. Returns the parsed body or the Response to send.
-async function readAuthorizedNameWrite(request: Request, env: Env): Promise<NameWriteBody | Response> {
+async function readAuthorizedNameWrite(
+  request: Request,
+  env: Env,
+  maxBytes: number = MAX_NAME_BODY_BYTES,
+): Promise<NameWriteBody | Response> {
   const originError = checkSameOrigin(request);
   if (originError) return originError;
 
@@ -2621,7 +2638,7 @@ async function readAuthorizedNameWrite(request: Request, env: Env): Promise<Name
   const { success } = await env.NAME_WRITE_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) });
   if (!success) return jsonError(429, "Rate limit exceeded.");
 
-  const bodyText = await readCappedBody(request, MAX_NAME_BODY_BYTES);
+  const bodyText = await readCappedBody(request, maxBytes);
   if (typeof bodyText !== "string") return bodyText;
   let body: unknown;
   try {
@@ -2656,7 +2673,7 @@ async function proveNameMailbox(
   env: Env,
   mailboxId: string,
   mailboxAuthorization: string,
-  { countsAsWrite = true }: { countsAsWrite?: boolean } = {},
+  { countsAsWrite = true, photoUpload = false }: { countsAsWrite?: boolean; photoUpload?: boolean } = {},
 ): Promise<Response | null> {
   const nowSeconds = Date.now() / 1000;
   if (mailboxAuthorizationProblem(mailboxId, mailboxAuthorization, nowSeconds) !== null) {
@@ -2682,11 +2699,17 @@ async function proveNameMailbox(
   // atomically inside NameRegistry's /consume call.
   const used = await callNameRegistry<{ ok: boolean; reason?: "replay" | "cap" }>(env, "/consume", {
     hash: await sha256Hex(mailboxAuthorization),
-    ...(countsAsWrite ? { writeCap: DAILY_NAME_WRITE_CAP } : {}),
+    ...(photoUpload
+      ? { writeCap: DAILY_PHOTO_ATTEMPT_CAP, counter: "photo-try" }
+      : countsAsWrite
+        ? { writeCap: DAILY_NAME_WRITE_CAP }
+        : {}),
   });
   if (!used) return jsonError(502, "Name registry unavailable.");
   if (!used.ok) {
-    if (used.reason === "cap") return jsonError(429, "Daily name limit reached, try again tomorrow.");
+    if (used.reason === "cap") {
+      return jsonError(429, photoUpload ? "closed" : "Daily name limit reached, try again tomorrow.");
+    }
     return jsonError(403, "Invalid mailbox authorization.");
   }
   return null;
@@ -2722,7 +2745,7 @@ async function handleNameSet(request: Request, env: Env, ctx: ExecutionContext):
   const source = ip === "unknown" ? undefined : await sha256Hex(guardPrefix(ip));
 
   const result = await callNameRegistry<
-    { ok: true; action: string; name: string; address: string } | { ok: false; error: string }
+    { ok: true; action: string; name: string; address: string; droppedPhoto?: string } | { ok: false; error: string }
   >(env, "/set", {
     name: check.handle,
     mailboxId,
@@ -2741,6 +2764,7 @@ async function handleNameSet(request: Request, env: Env, ctx: ExecutionContext):
   await publishNameSnapshot(env);
   // The picture in the owner's kind 0 profile points at this file.
   ctx.waitUntil(ensurePublicAvatar(env, result.address));
+  ctx.waitUntil(deletePhoto(env.PROFILE_PHOTOS, result.droppedPhoto));
   return new Response(JSON.stringify({ name: result.name, address: result.address, action: result.action }), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -2754,13 +2778,14 @@ async function handleNameRelease(request: Request, env: Env): Promise<Response> 
   const proofError = await proveNameMailbox(env, mailboxId, mailboxAuthorization);
   if (proofError) return proofError;
 
-  const result = await callNameRegistry<{ ok: true; name: string } | { ok: false; error: string }>(
+  const result = await callNameRegistry<{ ok: true; name: string; droppedPhoto?: string } | { ok: false; error: string }>(
     env,
     "/release",
     { mailboxId },
   );
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(404, result.error);
+  await deletePhoto(env.PROFILE_PHOTOS, result.droppedPhoto);
   await invalidateNameLookup(caches.default, result.name);
   await invalidateNameSnapshot(caches.default);
   await publishNameSnapshot(env);
@@ -2775,22 +2800,82 @@ async function handleNameMine(request: Request, env: Env, ctx: ExecutionContext)
   const proofError = await proveNameMailbox(env, mailboxId, mailboxAuthorization, { countsAsWrite: false });
   if (proofError) return proofError;
 
-  const result = await callNameRegistry<{ name: string; address: string } | null>(env, "/mine", { mailboxId });
+  const result = await callNameRegistry<{ name: string; address: string; photo?: string } | null>(env, "/mine", { mailboxId });
   if (result === null) return jsonError(404, "No name.");
   // Names claimed before the picture existed get their file here, on the
   // app's weekly check; one bucket read when it is already there.
   ctx.waitUntil(ensurePublicAvatar(env, result.address));
+  if (env.PHOTOS_HIDDEN === "1") delete result.photo;
   return new Response(JSON.stringify(result), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 }
 
-// Moderation: POST /api/names/admin/{get,list,assign,remove,block,unblock,unban}, each
+// Base64 of the largest photo plus the mailbox proof.
+const MAX_PHOTO_BODY_BYTES = Math.ceil(PHOTO_MAX_BYTES / 3) * 4 + 1024;
+
+const PHOTO_SET_STATUS: Record<string, number> = {
+  "no-name": 404,
+  invalid: 400,
+  banned: 403,
+  "rate-limited": 429,
+  closed: 429,
+};
+
+// POST /api/names/photo: `{photo: <base64 JPEG> | null}` alongside the usual
+// mailbox proof. The file is written before the registry points at it and the
+// old one deleted after, so a failure leaves an orphan, never a broken profile.
+async function handleNamePhoto(request: Request, env: Env): Promise<Response> {
+  const parsed = await readAuthorizedNameWrite(request, env, MAX_PHOTO_BODY_BYTES);
+  if (parsed instanceof Response) return parsed;
+  const { mailboxId, mailboxAuthorization, photo } = parsed as NameWriteBody & { photo?: unknown };
+  const bucket = env.PROFILE_PHOTOS;
+  let jpeg: Uint8Array | null = null;
+  if (photo !== null) {
+    if (!bucket || env.PHOTO_UPLOADS !== "1") return jsonError(503, "closed");
+    if (typeof photo !== "string" || !isCanonicalBase64(photo)) return jsonError(400, "invalid");
+    jpeg = sanitizePhoto(Uint8Array.from(atob(photo), (c) => c.charCodeAt(0)));
+    if (!jpeg) return jsonError(400, "invalid");
+  }
+
+  // Removing a photo must always be possible.
+  const proofError = await proveNameMailbox(env, mailboxId, mailboxAuthorization, {
+    countsAsWrite: false,
+    photoUpload: jpeg !== null,
+  });
+  if (proofError) return proofError;
+
+  const id = jpeg ? newPhotoId() : null;
+  if (bucket && jpeg && id) {
+    try {
+      await putPhoto(bucket, id, jpeg);
+    } catch {
+      return jsonError(502, "Photo storage unavailable.");
+    }
+  }
+  const result = await callNameRegistry<
+    { ok: true; name: string; droppedPhoto?: string } | { ok: false; error: string }
+  >(env, "/photo/set", { mailboxId, photo: id });
+  // No answer may mean the write happened: the new file stays.
+  if (!result) return jsonError(502, "Name registry unavailable.");
+  if (!result.ok) {
+    await deletePhoto(bucket, id ?? undefined);
+    return jsonError(PHOTO_SET_STATUS[result.error] ?? 400, result.error);
+  }
+  await deletePhoto(bucket, result.droppedPhoto);
+  await invalidateNameLookup(caches.default, result.name);
+  return new Response(JSON.stringify({ photo: id }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+// Moderation: POST /api/names/admin/{get,list,assign,remove,block,unblock,unban,photo-remove,photo-unban}, each
 // with `Authorization: Bearer <NAMES_ADMIN_TOKEN>`. Not for browsers: no
 // same-origin check (it is called from scripts/names-admin.mjs), the token is
 // the whole gate, and a wrong one gets the same 403 whatever the route.
-const ADMIN_ACTIONS = new Set(["get", "list", "assign", "remove", "block", "unblock", "unban"]);
+const ADMIN_ACTIONS = new Set(["get", "list", "assign", "remove", "block", "unblock", "unban", "photo-remove", "photo-unban"]);
 
 async function handleNameAdmin(request: Request, url: URL, env: Env): Promise<Response> {
   if (!env.NAMES_ADMIN_TOKEN) return jsonError(503, "Not configured.");
@@ -2817,14 +2902,19 @@ async function handleNameAdmin(request: Request, url: URL, env: Env): Promise<Re
     method: "POST",
     body: JSON.stringify(body),
   });
-  // remove, block, unblock, assign and unban change what a name reads as.
+  const answer = await res.text();
+  if (res.ok && (action === "remove" || action === "photo-remove")) {
+    const done = JSON.parse(answer) as { droppedPhoto?: string; removed?: { photo?: string } | null };
+    await deletePhoto(env.PROFILE_PHOTOS, done.droppedPhoto ?? done.removed?.photo);
+  }
+  // remove, block, unblock, assign, unban and photo-remove change what a name reads as.
   if (action !== "get" && action !== "list") {
     const named = typeof (body as { name?: unknown }).name === "string" ? checkHandle((body as { name: string }).name, { allowReserved: true }) : null;
     if (named?.ok) await invalidateNameLookup(caches.default, named.handle);
     await invalidateNameSnapshot(caches.default);
     await publishNameSnapshot(env);
   }
-  return new Response(await res.text(), {
+  return new Response(answer, {
     status: res.status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });

@@ -1,0 +1,9 @@
+/* A first load fades in over a quiet disc instead of popping into a hole. */
+.avatar-photo {
+  background: var(--border-soft, transparent);
+  transition: opacity 0.2s ease;
+}
+
+.avatar-photo.is-loading {
+  opacity: 0;
+}

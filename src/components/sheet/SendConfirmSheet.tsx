@@ -57,7 +57,7 @@ export interface SendConfirmPlan {
   lightningAddress: boolean;
   destination: string;
   amountSats: number | undefined;
-  recipient?: { name: string; address: string; changed: boolean };
+  recipient?: { name: string; address: string; changed: boolean; photo?: string };
   // A BIP 353 name (user@domain) whose DNSSEC-validated record `destination` came from.
   bip353?: { name: string; validUntil?: number };
 }
@@ -153,7 +153,7 @@ export function SendConfirmSheet({
             <div className="sht-send-row">
               <span className="sht-send-label">{t("Komu")}</span>
               <span className="sht-send-who">
-                <Avatar seed={recipient.address} size={26} />
+                <Avatar seed={recipient.address} photo={recipient.photo} size={26} />
                 <strong>
                   {recipient.name}
                   <span className="sht-send-domain">@{NAME_DOMAIN}</span>

@@ -89,7 +89,7 @@ function ChevronIcon() {
 }
 
 export type RecipientLook =
-  | { kind: "name"; seed: string }
+  | { kind: "name"; seed: string; photo?: string }
   | { kind: "mono"; seed: string; label: string }
   | { kind: "invoice" | "address" | "ark" | "onchain" };
 
@@ -109,7 +109,7 @@ function monoLetter(label: string): string {
 }
 
 function Mark({ look, size }: { look: RecipientLook; size: number }) {
-  if (look.kind === "name") return <Avatar seed={look.seed} size={size} />;
+  if (look.kind === "name") return <Avatar seed={look.seed} photo={look.photo} size={size} />;
   if (look.kind === "mono")
     return (
       <span className="snd-mono" style={{ ["--h" as string]: monoHue(look.seed) }} aria-hidden="true">

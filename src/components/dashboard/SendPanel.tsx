@@ -51,6 +51,7 @@ import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
 import Avatar from "../Avatar";
 import { NAME_DOMAIN, handleFromProfileUrl, parseHandleDestination } from "../../lib/names/handle";
 import { cachedLookup, lookupName, type LookupOutcome, type NameAbsentStatus } from "../../lib/names/names";
+import { rememberedPhoto, warmPhotos } from "../../lib/names/photo";
 import { nameLookupDelayMs } from "../../lib/names/lookupDelay";
 import {
   checkNamePin,
@@ -126,7 +127,7 @@ type SendPlan = {
   // frozen with everything else, so the confirm screen can show who the payment
   // is for AND where it is really going. `pin` is what this wallet remembers
   // about the handle from earlier payments.
-  recipient?: { name: string; address: string; pin: PinCheck };
+  recipient?: { name: string; address: string; pin: PinCheck; photo?: string };
   // Set when the destination was typed as a BIP 353 name (user@domain). The
   // DNSSEC-validated record it resolved to is frozen in `destination`/`kind`
   // above; `name` is what the confirm screen shows as the payee, `validUntil`
@@ -186,9 +187,9 @@ const NAME_LOOKUP_RETRY_MS = 1_200;
 type NameResolution = {
   query: string;
 } & (
-  | { state: "found"; address: string }
+  | { state: "found"; address: string; photo?: string }
   // Resolved by the registry, not yet accepted by the SDK: shown, not payable.
-  | { state: "checking"; address: string }
+  | { state: "checking"; address: string; photo?: string }
   | { state: "absent"; status: NameAbsentStatus }
   | { state: "error" }
   | { state: "bad-address" }
@@ -521,6 +522,10 @@ export function SendPanel({
   const [amount, setAmount] = useState(initialAmountSats ? String(initialAmountSats) : "");
   // Which unit the amount was typed in; the V2 confirm sheet leads with it.
   // The page opens in the unit last used (amountUnitPref.ts) when a rate is there to convert with.
+  // Photos of the names seen last, fetched ahead so the lists paint with them.
+  useEffect(() => {
+    if (sendPageOn()) warmPhotos();
+  }, []);
   const [amountUnit, setAmountUnitState] = useState<"sats" | "fiat">(() =>
     sendPageOn() && rates ? loadAmountUnit() : "sats",
   );
@@ -701,12 +706,12 @@ export function SendPanel({
         return;
       }
       if (isKnownValidArkAddress(result.address)) {
-        setNameResolution({ query: nameQuery, state: "found", address: result.address });
+        setNameResolution({ query: nameQuery, state: "found", address: result.address, photo: result.photo });
         return;
       }
       // Who it is can show now; Send waits for the SDK's verdict below, which
       // queues behind whatever the wallet worker is busy with.
-      setNameResolution({ query: nameQuery, state: "checking", address: result.address });
+      setNameResolution({ query: nameQuery, state: "checking", address: result.address, photo: result.photo });
       // The registry is a third party for this purpose: only pay an address
       // the SDK itself accepts as an Ark address.
       let valid = false;
@@ -719,7 +724,7 @@ export function SendPanel({
       if (valid) rememberValidArkAddress(result.address);
       setNameResolution(
         valid
-          ? { query: nameQuery, state: "found", address: result.address }
+          ? { query: nameQuery, state: "found", address: result.address, photo: result.photo }
           : { query: nameQuery, state: "bad-address" },
       );
     };
@@ -1342,7 +1347,7 @@ export function SendPanel({
     const effectiveAmountSats = invoiceAmountSats ?? typedAmountSats;
     const recipient =
       resolved && nameQuery !== null
-        ? { name: nameQuery, address: resolved.address, pin: checkNamePin(nameQuery, resolved.address) }
+        ? { name: nameQuery, address: resolved.address, pin: checkNamePin(nameQuery, resolved.address), photo: resolved.photo }
         : undefined;
     const bip353 = bipFound && bipTarget ? { name: bipTarget.name, validUntil: bipFound.validUntil } : undefined;
     return { kind: planKind, destination: destinationArg, amountSats, effectiveAmountSats, recipient, bip353 };
@@ -1761,6 +1766,7 @@ export function SendPanel({
               name: plan.recipient.name,
               address: plan.recipient.address,
               changed: plan.recipient.pin === "changed",
+              photo: plan.recipient.photo,
             },
             bip353: plan.bip353,
           }}
@@ -2079,7 +2085,7 @@ export function SendPanel({
           result = (
             <PeopleList title={t("Výsledek")}>
               <PersonRow
-                look={{ kind: "name", seed: r.address }}
+                look={{ kind: "name", seed: r.address, photo: r.photo }}
                 title={`@${nameQuery}`}
                 sub="Spendrr"
                 go
@@ -2154,7 +2160,7 @@ export function SendPanel({
           {(contacts.length > 0 || lnContacts.length > 0) && (
             <PeopleList title={t("Kontakty")}>
               {contacts.map((c) => (
-                <PersonRow key={c.name} look={{ kind: "name", seed: c.address }} title={`@${c.name}`} onPick={() => pickName(c.name)} />
+                <PersonRow key={c.name} look={{ kind: "name", seed: c.address, photo: rememberedPhoto(c.name, c.address) }} title={`@${c.name}`} onPick={() => pickName(c.name)} />
               ))}
               {lnContacts.map((c) => (
                 <PersonRow key={c.address} {...recentLnLook(c.address)} onPick={() => pickLn(c.address)} />
@@ -2167,7 +2173,7 @@ export function SendPanel({
                 r.kind === "name" ? (
                   <PersonRow
                     key={`n:${r.name}`}
-                    look={{ kind: "name", seed: r.address }}
+                    look={{ kind: "name", seed: r.address, photo: rememberedPhoto(r.name, r.address) }}
                     title={`@${r.name}`}
                     sub={r.at !== null ? shortDay(r.at, lang, t) : undefined}
                     onPick={() => pickName(r.name)}
@@ -2236,7 +2242,7 @@ export function SendPanel({
       hero = (
         <RecipientHero
           boxRef={heroRef}
-          look={{ kind: "name", seed }}
+          look={{ kind: "name", seed, photo: r && "photo" in r ? r.photo : undefined }}
           name={nameQuery}
           domain={`@${NAME_DOMAIN}`}
           onChange={goWho}
@@ -2417,7 +2423,7 @@ export function SendPanel({
                   setResolvedKind(null);
                 }}
               >
-                <Avatar seed={s.address} size={28} />
+                <Avatar seed={s.address} photo={rememberedPhoto(s.name, s.address)} size={28} />
                 <span className="recipient-chip-name">
                   {s.name}
                   <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>
@@ -2563,8 +2569,8 @@ function nameProblemText(resolution: NameResolution, t: (cs: string) => string):
 }
 
 // The line under the send field while a @handle is being typed: who it
-// resolves to (avatar drawn from the address, so a one-character typo in the
-// name is a visibly different picture) or why it can't be paid.
+// resolves to (the owner's photo, else the avatar drawn from the address, where a
+// one-character typo in the name is a visibly different picture) or why it can't be paid.
 // The name is written out as the full address, "pavel@spendrr.app" with the
 // domain muted: "@pavel" is only the short way to type it in Spendrr, and the
 // full form is the one that also works from other wallets.
@@ -2574,7 +2580,7 @@ function NameLookupStatus({ query, resolution }: { query: string; resolution: Na
   if (resolution.state === "found" || resolution.state === "checking") {
     return (
       <span className={`recipient-chip${resolution.state === "checking" ? " is-checking" : ""}`}>
-        <Avatar seed={resolution.address} size={24} />
+        <Avatar seed={resolution.address} photo={resolution.photo} size={24} />
         <span className="recipient-chip-name">
           {query}
           <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>

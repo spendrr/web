@@ -2392,7 +2392,8 @@ export default function Dashboard({
   const [myName, setMyName] = useState<CachedName | null>(null);
   // Same seed as the profile sheet: the registered name's address, else the wallet's. Read on every render, so
   // closing the sheet after registering or releasing a name updates it.
-  const headerAvatarSeed = address ? (getCachedName(address)?.address ?? address) : null;
+  const headerName = address ? getCachedName(address) : null;
+  const headerAvatarSeed = address ? (headerName?.address ?? address) : null;
   const avatarShown = view === "home" || view === "history";
   useEffect(() => {
     if (view !== "receive" || profileOpen || !address) return;
@@ -3047,7 +3048,7 @@ export default function Dashboard({
           inert={!avatarShown}
         >
           {/* The seed needs the wallet's address: until then the same skeleton as the balance. */}
-          {headerAvatarSeed ? <Avatar seed={headerAvatarSeed} size={40} /> : <span className="header-me-skeleton" aria-hidden="true" />}
+          {headerAvatarSeed ? <Avatar seed={headerAvatarSeed} photo={headerName?.photo} size={40} /> : <span className="header-me-skeleton" aria-hidden="true" />}
         </button>
       </header>
       {view === "home" && (

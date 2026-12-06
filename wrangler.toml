@@ -239,6 +239,7 @@ bucket_name = "btc-wallet-bump-lab"
 
 [vars]
 BUMP_LAB_RECORDING = "0"
+PHOTO_UPLOADS = "1"
 
 # Reserved names ("spendrr", "support", ...) that ONE specific mailbox may
 # register, as JSON: {"spendrr": "<66 hex mailbox id>"}. Mailbox ids are public
@@ -328,6 +329,13 @@ bucket_name = "spendrr-public-data"
 # backups one, and never one that someone else can write to. Commented out until it
 # exists (a binding to a missing bucket fails the deploy): `npx wrangler r2 bucket
 # create spendrr-app-releases`, then uncomment. Until then /app/* answers 404.
+# Profile photos of @handle owners (worker/profilePhoto.ts). A PUBLIC bucket on
+# its own domain, photos.spendrr.app (R2 custom domain). A binding to a missing
+# bucket fails the deploy. Uploads are switched by PHOTO_UPLOADS under [vars].
+[[r2_buckets]]
+binding = "PROFILE_PHOTOS"
+bucket_name = "spendrr-profile-photos"
+
 [[r2_buckets]]
 binding = "APP_RELEASES"
 bucket_name = "spendrr-app-releases"

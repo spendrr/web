@@ -166,6 +166,9 @@ export interface NameRecord {
   // (index.ts checks it). Never carried over, same as lnAddress: a name that
   // changes hands starts without one, and the app publishes its own again.
   chatPubkey?: string;
+  // Id of the owner's profile photo (profilePhoto.ts). Follows the owner across
+  // a rename, never to another owner. Whoever drops it must delete the file.
+  photo?: string;
 }
 
 interface Blocked {
@@ -189,14 +192,20 @@ interface Quarantine {
 }
 
 export type LookupResult =
-  | { status: "taken"; name: string; address: string; lnAddress: boolean; chatPubkey?: string }
+  | { status: "taken"; name: string; address: string; lnAddress: boolean; chatPubkey?: string; photo?: string }
   | { status: "free" }
   | { status: "quarantined" }
   | { status: "reserved" }
   | { status: "invalid"; problem: HandleProblem };
 
 export type SetResult =
-  | { ok: true; action: "claimed" | "renamed" | "address-updated" | "unchanged"; name: string; address: string }
+  | {
+      ok: true;
+      action: "claimed" | "renamed" | "address-updated" | "unchanged";
+      name: string;
+      address: string;
+      droppedPhoto?: string;
+    }
   | {
       ok: false;
       error: "invalid" | "reserved" | "bad-address" | "taken" | "quarantined" | "rate-limited" | "banned" | "closed";
@@ -208,9 +217,16 @@ export interface ClaimBudget {
   sourceCap?: number;
 }
 
-export type ReleaseResult = { ok: true; name: string } | { ok: false; error: "not-found" };
+export type ReleaseResult = { ok: true; name: string; droppedPhoto?: string } | { ok: false; error: "not-found" };
 
-export type MineResult = { name: string; address: string; lnAddress: boolean; chatPubkey?: string } | null;
+export type MineResult = { name: string; address: string; lnAddress: boolean; chatPubkey?: string; photo?: string } | null;
+
+export type SetPhotoResult =
+  | { ok: true; name: string; droppedPhoto?: string }
+  | { ok: false; error: "no-name" | "invalid" | "banned" | "rate-limited" | "closed" };
+
+export const PHOTO_MAX_CHANGES = 5;
+export const PHOTO_DAILY_CAP = 300;
 
 export type SetChatPubkeyResult = { ok: true; chatPubkey: string } | { ok: false; error: "no-name" | "invalid" };
 
@@ -223,6 +239,9 @@ const mailboxKey = (mailboxId: string) => `m:${mailboxId}`;
 const quarantineKey = (name: string) => `q:${name}`;
 const blockedKey = (name: string) => `b:${name}`;
 const bannedKey = (mailboxId: string) => `x:${mailboxId}`;
+const photoBanKey = (mailboxId: string) => `y:${mailboxId}`;
+// Upload times, apart from MailboxRecord so a release does not reset them.
+const photoLogKey = (mailboxId: string) => `z:${mailboxId}`;
 
 // RESERVED_NAME_OWNERS is a JSON object {"spendrr": "<mailbox id>", ...}. It is
 // configuration typed by a person, so it is read defensively: anything that is
@@ -316,6 +335,7 @@ export class NameRegistryCore {
         address: record.address,
         lnAddress: record.lnAddress === true,
         ...(record.chatPubkey ? { chatPubkey: record.chatPubkey } : {}),
+        ...(record.photo ? { photo: record.photo } : {}),
       };
     }
     if (await this.storage.get<Blocked>(blockedKey(name))) return { status: "reserved" };
@@ -435,6 +455,10 @@ export class NameRegistryCore {
     }
 
     const previousName = m?.name ?? null;
+    const previous = previousName ? await this.storage.get<NameRecord>(nameKey(previousName)) : undefined;
+    const photo = previous?.mailboxId === mailboxId ? previous.photo : undefined;
+    // A takeover must not inherit the previous owner's picture.
+    const droppedPhoto = existing && existing.mailboxId !== mailboxId ? existing.photo : undefined;
     const writes: Promise<unknown>[] = [
       ...budgetWrites,
       this.storage.put(nameKey(name), {
@@ -444,6 +468,7 @@ export class NameRegistryCore {
         createdAt: now,
         updatedAt: now,
         lastSeenAt: now,
+        ...(photo ? { photo } : {}),
       } satisfies NameRecord),
       this.storage.put(mailboxKey(mailboxId), { name, changes: m ? [...recent, now] : [] } satisfies MailboxRecord),
     ];
@@ -466,20 +491,21 @@ export class NameRegistryCore {
       );
     }
     await Promise.all(writes);
-    return { ok: true, action: m ? "renamed" : "claimed", name, address };
+    return { ok: true, action: m ? "renamed" : "claimed", name, address, ...(droppedPhoto ? { droppedPhoto } : {}) };
   }
 
   async release(mailboxId: string): Promise<ReleaseResult> {
     const m = await this.storage.get<MailboxRecord>(mailboxKey(mailboxId));
     if (!m || !m.name) return { ok: false, error: "not-found" };
     const now = this.now();
+    const droppedPhoto = (await this.storage.get<NameRecord>(nameKey(m.name)))?.photo;
     await Promise.all([
       this.storage.delete(nameKey(m.name)),
       this.storage.put(quarantineKey(m.name), { until: now + NAME_QUARANTINE_MS, mailboxId } satisfies Quarantine),
       // Keep the history of claims and renames, so claiming again stays limited.
       this.storage.put(mailboxKey(mailboxId), { name: null, changes: this.recentChanges(m) } satisfies MailboxRecord),
     ]);
-    return { ok: true, name: m.name };
+    return { ok: true, name: m.name, ...(droppedPhoto ? { droppedPhoto } : {}) };
   }
 
   // Also the weekly sign of life: reading your own name refreshes lastSeenAt.
@@ -494,6 +520,7 @@ export class NameRegistryCore {
       address: record.address,
       lnAddress: record.lnAddress === true,
       ...(record.chatPubkey ? { chatPubkey: record.chatPubkey } : {}),
+      ...(record.photo ? { photo: record.photo } : {}),
     };
   }
 
@@ -523,6 +550,53 @@ export class NameRegistryCore {
     if ((record.lnAddress === true) === enabled) return { ok: true, lnAddress: enabled };
     await this.storage.put(nameKey(record.name), { ...record, lnAddress: enabled, updatedAt: this.now() });
     return { ok: true, lnAddress: enabled };
+  }
+
+  // Owner-only, `mailboxId` already proven. `photo: null` removes it, which is
+  // never refused for a ban or a limit.
+  async setPhoto(mailboxId: string, photo: string | null): Promise<SetPhotoResult> {
+    if (photo !== null && !/^[0-9a-f]{32}$/.test(photo)) return { ok: false, error: "invalid" };
+    const m = await this.storage.get<MailboxRecord>(mailboxKey(mailboxId));
+    if (!m || !m.name) return { ok: false, error: "no-name" };
+    const record = await this.storage.get<NameRecord>(nameKey(m.name));
+    if (!record || record.mailboxId !== mailboxId) return { ok: false, error: "no-name" };
+    const now = this.now();
+    const { photo: old, ...rest } = record;
+    if (photo !== null) {
+      if (await this.storage.get(photoBanKey(mailboxId))) return { ok: false, error: "banned" };
+      const cutoff = now - NAME_CHANGE_WINDOW_MS;
+      const log = ((await this.storage.get<number[]>(photoLogKey(mailboxId))) ?? []).filter((t) => t > cutoff);
+      if (log.length >= PHOTO_MAX_CHANGES) return { ok: false, error: "rate-limited" };
+      await this.pruneDailyCounters();
+      const dayKey = this.counterKey("photo", now);
+      const today = (await this.storage.get<number>(dayKey)) ?? 0;
+      if (today >= PHOTO_DAILY_CAP) return { ok: false, error: "closed" };
+      await Promise.all([this.storage.put(dayKey, today + 1), this.storage.put(photoLogKey(mailboxId), [...log, now])]);
+    } else if (!old) {
+      return { ok: true, name: record.name };
+    }
+    await this.storage.put(nameKey(record.name), { ...rest, ...(photo ? { photo } : {}), updatedAt: now });
+    return { ok: true, name: record.name, ...(old ? { droppedPhoto: old } : {}) };
+  }
+
+  // Moderation: take the photo off a name and keep the name. `ban` stops the
+  // holder's mailbox from uploading again.
+  async adminRemovePhoto(
+    raw: string,
+    options: { ban?: boolean } = {},
+  ): Promise<{ ok: true; droppedPhoto?: string } | { ok: false; error: "invalid" | "no-name" }> {
+    const check = checkHandle(raw, { allowReserved: true });
+    if (!check.ok) return { ok: false, error: "invalid" };
+    const record = await this.storage.get<NameRecord>(nameKey(check.handle));
+    if (!record) return { ok: false, error: "no-name" };
+    const { photo, ...rest } = record;
+    if (options.ban) await this.storage.put(photoBanKey(record.mailboxId), { at: this.now() });
+    if (photo) await this.storage.put(nameKey(record.name), { ...rest, updatedAt: this.now() });
+    return { ok: true, ...(photo ? { droppedPhoto: photo } : {}) };
+  }
+
+  async adminUnbanPhoto(mailboxId: string): Promise<{ ok: boolean }> {
+    return { ok: await this.storage.delete(photoBanKey(mailboxId)) };
   }
 
   // Read-only, used by the LNURL callback: is this name both taken and
@@ -559,6 +633,8 @@ export class NameRegistryCore {
   async consumeProofWithCap(
     hash: string,
     writeCap?: number,
+    // Which counter `writeCap` applies to.
+    counter: "write" | "photo-try" = "write",
   ): Promise<{ ok: true } | { ok: false; reason: "replay" | "cap" }> {
     const now = this.now();
     const key = `p:${hash}`;
@@ -569,7 +645,7 @@ export class NameRegistryCore {
     let writeCount = 0;
     if (writeCap !== undefined) {
       await this.pruneDailyCounters();
-      writeKey = this.counterKey("write", now);
+      writeKey = this.counterKey(counter, now);
       writeCount = (await this.storage.get<number>(writeKey)) ?? 0;
       if (writeCount >= writeCap) return { ok: false, reason: "cap" };
     }
@@ -871,6 +947,12 @@ export class NameRegistry {
       if (mailboxId === null || chatPubkey === null) return json({ error: "Invalid body" }, 400);
       return json(await this.core.setChatPubkey(mailboxId, chatPubkey));
     }
+    if (path === "/photo/set") {
+      const mailboxId = str("mailboxId");
+      const photo = str("photo");
+      if (mailboxId === null || (photo === null && body.photo !== null)) return json({ error: "Invalid body" }, 400);
+      return json(await this.core.setPhoto(mailboxId, photo));
+    }
     if (path === "/ln-address/target") {
       const name = str("name");
       if (name === null) return json({ error: "Invalid body" }, 400);
@@ -883,7 +965,7 @@ export class NameRegistry {
         typeof body.writeCap === "number" && Number.isInteger(body.writeCap) && body.writeCap >= 1
           ? body.writeCap
           : undefined;
-      return json(await this.core.consumeProofWithCap(hash, writeCap));
+      return json(await this.core.consumeProofWithCap(hash, writeCap, body.counter === "photo-try" ? "photo-try" : "write"));
     }
     // Admin routes. index.ts checks the admin token before forwarding here.
     if (path === "/admin/get") {
@@ -920,6 +1002,16 @@ export class NameRegistry {
       const name = str("name");
       if (name === null) return json({ error: "Invalid body" }, 400);
       return json(await this.core.adminUnblock(name));
+    }
+    if (path === "/admin/photo-remove") {
+      const name = str("name");
+      if (name === null) return json({ error: "Invalid body" }, 400);
+      return json(await this.core.adminRemovePhoto(name, { ban: body.ban === true }));
+    }
+    if (path === "/admin/photo-unban") {
+      const mailboxId = str("mailboxId");
+      if (mailboxId === null) return json({ error: "Invalid body" }, 400);
+      return json(await this.core.adminUnbanPhoto(mailboxId));
     }
     if (path === "/admin/unban") {
       const mailboxId = str("mailboxId");

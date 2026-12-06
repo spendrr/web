@@ -11,6 +11,7 @@
 // reset the stale flag costs one extra call that finds no name and clears it.
 import type { WalletClient } from "../wallet/bark";
 import { fetchMyName } from "./names";
+import { isPhotoId } from "./photo";
 
 const HAS_KEY = "btc-wallet-has-handle";
 const TOUCHED_KEY = "btc-wallet-handle-touched";
@@ -51,15 +52,21 @@ export interface CachedName {
   name: string;
   address: string;
   lnAddress: boolean;
+  photo?: string;
 }
 
 export function getCachedName(walletAddress: string, storage: Storage = localStorage): CachedName | null {
   try {
     const raw = storage.getItem(CACHED_KEY);
     if (!raw) return null;
-    const v = JSON.parse(raw) as { wallet?: unknown; name?: unknown; address?: unknown; lnAddress?: unknown };
+    const v = JSON.parse(raw) as { wallet?: unknown; name?: unknown; address?: unknown; lnAddress?: unknown; photo?: unknown };
     if (v.wallet !== walletAddress || typeof v.name !== "string" || typeof v.address !== "string") return null;
-    return { name: v.name, address: v.address, lnAddress: v.lnAddress === true };
+    return {
+      name: v.name,
+      address: v.address,
+      lnAddress: v.lnAddress === true,
+      ...(isPhotoId(v.photo) ? { photo: v.photo } : {}),
+    };
   } catch {
     return null;
   }
