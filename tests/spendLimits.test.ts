@@ -23,7 +23,7 @@ describe("applyChange", () => {
     expect(r).toEqual({ ok: true, limits: hard(50_000, 5000), needsAuth: false });
   });
   it("raising the no-password amount needs the password", () => {
-    const r = applyChange(DEFAULT_LIMITS, { kind: "noPassword", sats: 200_000 }, NOW);
+    const r = applyChange(DEFAULT_LIMITS, { kind: "noPassword", sats: DEFAULT_LIMITS.noPasswordSats + 1 }, NOW);
     expect(r.ok && r.needsAuth).toBe(true);
   });
   it("refuses a no-password amount above the hard limit", () => {

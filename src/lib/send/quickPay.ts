@@ -1,4 +1,4 @@
-// Quick pay (beta): small payments that go out without a confirm screen. A convenience, not a security
+// Quick pay: small payments that go out without a confirm screen. A convenience, not a security
 // control: it lives on the main thread and fails towards the confirm screen (no price, budget used up).
 // The limits that are enforced (password amount, daily limit) live in the wallet worker.
 import type { FiatCurrency } from "../currency";
@@ -68,8 +68,16 @@ export function loadQuickLedger(now: number): QuickEntry[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    // A tampered or clock-skewed entry (non-positive amount, a time in the future) must not shrink or pin the budget.
     return parsed.filter(
-      (e): e is QuickEntry => typeof e === "object" && e !== null && Number.isFinite((e as QuickEntry).at) && Number.isFinite((e as QuickEntry).sats) && now - (e as QuickEntry).at < WINDOW_MS,
+      (e): e is QuickEntry =>
+        typeof e === "object" &&
+        e !== null &&
+        Number.isFinite((e as QuickEntry).at) &&
+        Number.isFinite((e as QuickEntry).sats) &&
+        (e as QuickEntry).sats > 0 &&
+        (e as QuickEntry).at <= now + WINDOW_MS &&
+        now - (e as QuickEntry).at < WINDOW_MS,
     );
   } catch {
     return [];
@@ -81,6 +89,30 @@ export function chargeQuick(sats: number, now: number): void {
     localStorage.setItem(LEDGER_KEY, JSON.stringify([...loadQuickLedger(now), { at: now, sats }]));
   } catch {
     // no storage: the budget is not counted, the worker's own limits still hold
+  }
+}
+
+// Takes back one charge when the worker refused the payment outright (it needs a password or the daily limit is
+// used up): nothing was sent, so the budget must not shrink.
+export function refundQuick(sats: number, at: number): void {
+  try {
+    const kept = loadQuickLedger(at);
+    const i = kept.findIndex((e) => e.at === at && e.sats === sats);
+    if (i < 0) return;
+    kept.splice(i, 1);
+    localStorage.setItem(LEDGER_KEY, JSON.stringify(kept));
+  } catch {
+    // no storage: nothing was counted either
+  }
+}
+
+// The settings and the ledger belong to the wallet that made them: a reset must not hand them to the next one.
+export function clearQuickPay(): void {
+  try {
+    localStorage.removeItem(STATE_KEY);
+    localStorage.removeItem(LEDGER_KEY);
+  } catch {
+    // no storage: nothing to clear
   }
 }
 

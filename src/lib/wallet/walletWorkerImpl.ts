@@ -309,7 +309,7 @@ const refreshSubmitBudget = createRefreshSubmitBudget(REFRESH_SUBMIT_MAX, REFRES
 // The user's spend limits (spendLimits.ts). Same trust level as the budget above: its storage is encrypted
 // under a seed-derived key, which the main thread cannot forge but which it can delete (limitsStorage.ts), so
 // these limits are a brake, not a boundary. With nothing stored the defaults apply, which are the old fixed
-// rules (100 000 sats, no hard limit), so a wallet that never touches the feature behaves as before.
+// rules (250 000 sats, no hard limit), so a wallet that never touches the feature behaves as before.
 const limitsKeeper = new SpendLimitsKeeper();
 // Derived in prepareSession (the seed is only there), promoted by a successful open like the chat key.
 let pendingLimitsKey: CryptoKey | null = null;
@@ -433,8 +433,10 @@ function enforceSend(msg: Extract<Request, { type: "call" }>): Promise<void> {
 
 // get / change on the limits (the "limits" request).
 async function runLimitsOp(op: Extract<Request, { type: "limits" }>["op"]): Promise<unknown> {
-  if (currentWallet === null) throw new Error(WALLET_NOT_OPEN);
   return limitsKeeper.exclusive(async () => {
+    // Inside the lock: a close() queued just before this op has already run by now, and answering "unreadable" for
+    // a wallet that is merely locking would flash a warning.
+    if (currentWallet === null || !limitsKeeper.isOpen) throw new Error(WALLET_NOT_OPEN);
     const now = Date.now();
     if (op.kind === "get") return limitsKeeper.status(now);
     const preview = limitsKeeper.preview(op.change, now);

@@ -43,6 +43,7 @@ import { getThemePreference, setThemePreference, type ThemePreference } from "..
 import { getBgGlowEnabled, setBgGlowEnabled } from "../lib/ui/bgGlow";
 import { getColorTheme, setColorTheme, type ColorTheme } from "../lib/ui/colorTheme";
 import { getDesignVersion, setDesignVersion, useDesignVersion, type DesignVersion } from "../lib/ui/designVersion";
+import { QUICK_PAY_FOR_ALL, useQuickPay } from "../lib/send/quickPayGate";
 import { APP_NETWORK, ARK_CONFIG, NETWORK_LABEL } from "../lib/network";
 import { formatCallLogHeader } from "../lib/wallet/callLogHeader";
 import {
@@ -830,7 +831,7 @@ function NavRow({
 function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
   const t = useT();
   const chatOn = useChatEnabled();
-  const isBeta = useDesignVersion() === "v2";
+  const limitsOn = useQuickPay();
   // A wallet without a password has nothing to change: the row sets one instead (the same sheet as everywhere else).
   const [passwordless, setPasswordless] = useState(() => loadVault() === null && hasDeviceVault());
   useEffect(() => {
@@ -884,14 +885,14 @@ function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
         {isShakeSupported() && <ShakeSetting icon={<ShakeIcon />} />}
       </div>
 
-      {isBeta && (
+      {limitsOn && (
         <div className="settings-group">
           <div className="settings-label settings-label--section">{t("Platby")}</div>
           <button className="settings-item settings-item--stacked" onClick={() => onNavigate("limits")}>
             <span className="settings-lead">
               <ShieldIcon />
               <span className="settings-item-text">
-                <span>{t("Limity výdajů (beta)")}</span>
+                <span>{QUICK_PAY_FOR_ALL ? t("Limity výdajů") : t("Limity výdajů (beta)")}</span>
                 <span className="settings-item-sub">{t("Heslo, denní limit, rychlá platba")}</span>
               </span>
             </span>

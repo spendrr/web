@@ -16,7 +16,7 @@
 
 export const SPEND_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const LIMIT_RAISE_DELAY_MS = 24 * 60 * 60 * 1000;
-export const DEFAULT_NO_PASSWORD_SATS = 100_000;
+export const DEFAULT_NO_PASSWORD_SATS = 250_000;
 
 // 21M BTC in sats; anything above is a corrupt record, not a limit.
 export const MAX_LIMIT_SATS = 2_100_000_000_000_000;

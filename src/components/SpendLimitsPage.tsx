@@ -1,11 +1,11 @@
 import { useRef } from "react";
 import { useT } from "../lib/i18n";
-import { satsToFiat, fiatToSats } from "../lib/price";
+import { satsToFiat } from "../lib/price";
 import type { FiatCurrency } from "../lib/currency";
 import type { SpendLimitsStatus } from "../lib/wallet/spendLimits";
 import { SPEND_WINDOW_MS } from "../lib/wallet/spendLimits";
 import { niceFiat } from "../lib/send/fiatDisplay";
-import { QUICK_BUDGET_MULTIPLES, QUICK_STEPS_FIAT, type QuickPayState } from "../lib/send/quickPay";
+import { QUICK_BUDGET_MULTIPLES, QUICK_STEPS_FIAT, quickThresholdSats, type QuickPayState } from "../lib/send/quickPay";
 import { VaultDrawing } from "./VaultDrawing";
 import "./SpendLimitsPage.css";
 
@@ -81,7 +81,9 @@ export function SpendLimitsPage(p: Props) {
   const fmt = (sats: number): string => (p.btcRate ? formatFiat(satsToFiat(sats, p.btcRate), p.currency) : `${sats.toLocaleString("cs-CZ")} sats`);
   const steps = QUICK_STEPS_FIAT[p.currency];
   const quickFiat = p.quick.step > 0 ? steps[p.quick.step - 1] : null;
-  const quickSats = quickFiat !== null && p.btcRate ? Math.min(fiatToSats(quickFiat, p.btcRate), limits.noPasswordSats) : null;
+  // The same threshold the payment path uses (below the password amount, null when it cannot work), so the scale
+  // never promises a quick payment that will not happen.
+  const quickSats = quickThresholdSats(p.quick, p.currency, p.btcRate, limits.noPasswordSats);
   const hard = limits.hardSats;
   const spent = hard !== null && hardRemainingSats !== null ? hard - hardRemainingSats : 0;
   const usedPct = hard ? Math.min(100, (spent / hard) * 100) : 0;

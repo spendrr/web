@@ -18,6 +18,7 @@ import { clearEngineStates } from "../refreshEngine/runner";
 import { clearPushSlots } from "../chat/pushSlots";
 import { setChatPushSettings } from "../chat/chatEnabled";
 import { clearLnComments } from "../names/lnComments";
+import { clearQuickPay } from "../send/quickPay";
 
 const ONCHAIN_SCANNED_KEY = "btc-wallet-onchain-scanned";
 const LAST_SEEN_MOVEMENT_KEY = "btc-wallet-last-seen-movement-id";
@@ -53,6 +54,8 @@ export async function clearAllLocalWalletState(): Promise<void> {
   clearEngineStates();
   // Messages payers attached to this wallet's Lightning payments.
   clearLnComments();
+  // Quick pay setting and its daily budget.
+  clearQuickPay();
   // A failed restore latches uploads off for the wallet it belonged to; the
   // next wallet on this device must not inherit that.
   clearRestoreFailure();

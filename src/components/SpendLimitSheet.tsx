@@ -22,6 +22,13 @@ const PRESETS: Record<LimitKind, { fiat: Record<FiatCurrency, number[]>; sats: n
   },
 };
 
+// A quick pick in sats, short enough for five in a row on a narrow phone: 100k, 2,5M.
+function compactSats(v: number, nf: Intl.NumberFormat): string {
+  if (v >= 1_000_000) return `${nf.format(v / 1_000_000)}M`;
+  if (v >= 1_000) return `${nf.format(v / 1_000)}k`;
+  return nf.format(v);
+}
+
 interface Props {
   kind: LimitKind;
   limits: SpendLimits;
@@ -84,10 +91,13 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
   const amountSize = (off ? 0 : text.length) <= 6 ? 40 : text.length <= 9 ? 34 : 26;
   const parsed = parseLimitAmount(text, allowDecimals);
   const typed = parsed ?? 0;
-  const typedOk = parsed !== null && parsed > 0;
+  // A typed 0 is a real answer for the password amount ("a password for every payment"); the daily limit is
+  // switched off with its own button instead.
+  const zeroOk = kind === "noPassword" && parsed === 0;
+  const typedOk = parsed !== null && (parsed > 0 || zeroOk);
   const rawSats = typedOk ? Math.round(btcRate === null ? typed : fiatToSats(typed, btcRate)) : null;
-  // An amount that rounds to no sats at all is not a limit; neither is one that cannot be held.
-  const satsOk = rawSats !== null && rawSats >= 1 && rawSats <= MAX_LIMIT_SATS;
+  // An amount that rounds to no sats at all is not a limit (except that typed 0); neither is one that cannot be held.
+  const satsOk = rawSats !== null && rawSats >= (zeroOk ? 0 : 1) && rawSats <= MAX_LIMIT_SATS;
   const unusable = typedOk && !satsOk;
   const sats = off ? null : satsOk ? rawSats : undefined;
 
@@ -193,7 +203,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
                   setError(null);
                 }}
               >
-                {nf.format(v)}
+                {btcRate === null ? compactSats(v, nf) : nf.format(v)}
               </button>
             ))}
           </div>

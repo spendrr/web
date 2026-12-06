@@ -112,7 +112,7 @@ export interface SpendAuth {
 // threshold the UI and the enforcement point could disagree about is worse
 // than no threshold, since the UI would decide not to ask for something the
 // worker then insists on (or, far worse, the other way round).
-export const PASSWORD_REQUIRED_THRESHOLD_SATS = 100_000;
+export const PASSWORD_REQUIRED_THRESHOLD_SATS = 250_000;
 
 // Sub-threshold sends stay frictionless, so an attacker who can post
 // messages to the worker can still move money below the threshold. That is
@@ -121,7 +121,7 @@ export const PASSWORD_REQUIRED_THRESHOLD_SATS = 100_000;
 // capped amount instead of the whole balance. Deliberately equal to the
 // threshold above — a wallet spending more than this in a day is expected to
 // type its password at least once along the way.
-export const UNAUTHORIZED_SPEND_CAP_SATS = 100_000;
+export const UNAUTHORIZED_SPEND_CAP_SATS = 250_000;
 export const UNAUTHORIZED_SPEND_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // This call moves funds and needs a SpendAuth that wasn't supplied.

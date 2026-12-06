@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SpendLimitsKeeper, type LimitsLoad, type LimitsStore } from "../src/lib/wallet/limitsKeeper";
-import { encodeRecord, decodeRecord, type LimitsRecord } from "../src/lib/wallet/spendLimits";
+import { DEFAULT_NO_PASSWORD_SATS, encodeRecord, decodeRecord, type LimitsRecord } from "../src/lib/wallet/spendLimits";
 
 const NOW = 1_700_000_000_000;
 
@@ -29,7 +29,7 @@ describe("SpendLimitsKeeper", () => {
     const k = new SpendLimitsKeeper();
     await k.open(memStore().store);
     const s = await k.exclusive(async () => k.status(NOW));
-    expect(s).toEqual({ limits: { noPasswordSats: 100_000, hardSats: null, pending: null }, hardRemainingSats: null, oldestAt: null, unreadable: false });
+    expect(s).toEqual({ limits: { noPasswordSats: DEFAULT_NO_PASSWORD_SATS, hardSats: null, pending: null }, hardRemainingSats: null, oldestAt: null, unreadable: false });
   });
 
   it("no store or an unreadable one is the strict setting, not no limits", async () => {
@@ -65,7 +65,7 @@ describe("SpendLimitsKeeper", () => {
     await k.open(m.store);
     m.failSave(true);
     await expect(k.exclusive(async () => k.commitLimits({ noPasswordSats: 5, hardSats: null, pending: null }, NOW))).rejects.toThrow();
-    expect((await k.exclusive(async () => k.limits(NOW))).noPasswordSats).toBe(100_000);
+    expect((await k.exclusive(async () => k.limits(NOW))).noPasswordSats).toBe(DEFAULT_NO_PASSWORD_SATS);
     m.failSave(false);
     await k.exclusive(async () => k.commitLimits({ noPasswordSats: 5, hardSats: null, pending: null }, NOW));
     expect((await k.exclusive(async () => k.limits(NOW))).noPasswordSats).toBe(5);

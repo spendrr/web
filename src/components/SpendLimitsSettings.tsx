@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../lib/i18n";
 import { getFiatCurrency } from "../lib/currency";
 import { fetchBtcRates } from "../lib/price";
@@ -7,11 +7,11 @@ import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
 import { changeSpendLimits } from "../lib/wallet/bark";
 import { refreshSpendLimits, setSpendLimitsStatus, useSpendLimitsStatus } from "../lib/wallet/spendLimitsClient";
 import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED } from "../lib/wallet/walletSession";
-import { DEFAULT_LIMITS, type LimitChange } from "../lib/wallet/spendLimits";
+import { DEFAULT_LIMITS, SPEND_WINDOW_MS, type LimitChange } from "../lib/wallet/spendLimits";
 import { SpendLimitSheet, type LimitKind } from "./SpendLimitSheet";
 import { SpendLimitsPage } from "./SpendLimitsPage";
 
-// Settings > Limity výdajů (beta). The worker holds and enforces the limits; this reads them, asks for changes
+// Settings > Limity výdajů. The worker holds and enforces the limits; this reads them, asks for changes
 // and keeps the quick-pay setting, which is a main-thread convenience and not a limit.
 export function SpendLimitsSettings() {
   const t = useT();
@@ -36,6 +36,18 @@ export function SpendLimitsSettings() {
       window.clearInterval(tick);
     };
   }, [currency]);
+
+  // A waiting change takes effect, and the oldest payment leaves the daily window, while the page is open: the
+  // worker's numbers moved then, so read them again (once per moment, in case the clocks disagree).
+  const pendingAt = status?.limits.pending?.effectiveAt ?? null;
+  const freesAt = status?.oldestAt != null ? status.oldestAt + SPEND_WINDOW_MS : null;
+  const dueAt = pendingAt !== null && freesAt !== null ? Math.min(pendingAt, freesAt) : (pendingAt ?? freesAt);
+  const refreshedForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (dueAt === null || now < dueAt || refreshedForRef.current === dueAt) return;
+    refreshedForRef.current = dueAt;
+    void refreshSpendLimits();
+  }, [dueAt, now]);
 
   const apply = async (change: LimitChange, password: string): Promise<string | null> => {
     let auth;

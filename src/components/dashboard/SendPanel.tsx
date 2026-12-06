@@ -42,8 +42,9 @@ import {
 } from "../../lib/wallet/walletCall";
 import { useDesignVersion } from "../../lib/ui/designVersion";
 import { sendPageOn, useSendPage } from "../../lib/send/sendPage";
+import { useQuickPay } from "../../lib/send/quickPayGate";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
-import { chargeQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
+import { chargeQuick, refundQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
 import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLimitsStatus } from "../../lib/wallet/spendLimitsClient";
 import { surfaceError } from "../../lib/appErrors";
 import { isOffline } from "../../lib/connectivity/connectivity";
@@ -1204,6 +1205,7 @@ export function SendPanel({
       setResolvedKind(null);
       setPlan(null);
       setConfirmPassword("");
+      quickChargeRef.current = null;
       hapticSuccess();
       onSent();
       onSendComplete?.();
@@ -1240,10 +1242,22 @@ export function SendPanel({
       // behaviour the (now removed) main-thread password check had, just
       // decided one realm further in.
       if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED) {
+        refundQuickCharge();
+        // The worker wants a password the screen did not ask for (limits not loaded yet, or unreadable): the field
+        // appears now, on the sheet the user is already looking at, and a quick sheet turns into a normal one.
+        if (message === SPEND_AUTH_REQUIRED && !(planNeedsPassword(plan) || spendLimitReached)) {
+          setSpendLimitReached(true);
+          setQuickSheet(false);
+          setError(t("Potvrď platbu heslem."));
+          return;
+        }
+        setQuickSheet(false);
         setError(t("Nesprávné heslo."));
         return;
       }
       if (message === SPEND_LIMIT_EXCEEDED) {
+        refundQuickCharge();
+        setQuickSheet(false);
         // Sub-threshold sends are capped per rolling day precisely so a
         // compromised page can't drain a wallet in small pieces. Reaching
         // it legitimately just means this payment needs the password too,
@@ -1370,7 +1384,8 @@ export function SendPanel({
   // unseen (the kind badge shows what landed). If the browser refuses to read
   // it, the field is focused so a long-press paste is one tap away.
   const pasteBeta = useDesignVersion() === "v2";
-  const quickBeta = pasteBeta;
+  // Quick pay and the spend limits (quickPayGate.ts).
+  const quickOn = useQuickPay();
   const [step, setStep] = useState<"who" | "amount">("who");
   const [stepDir, setStepDir] = useState<"none" | "fwd" | "back">("none");
   // Set by a paste, a scan or a prefill: the amount step follows on its own
@@ -1433,6 +1448,13 @@ export function SendPanel({
   const autoQuickFiredRef = useRef(false);
   const [quickNote, setQuickNote] = useState<QuickReason | null>(null);
   const [quickSheet, setQuickSheet] = useState(false);
+  // The quick-pay budget is charged before the worker is asked; a refusal (password needed, limit used up) takes it back.
+  const quickChargeRef = useRef<{ sats: number; at: number } | null>(null);
+  const refundQuickCharge = useCallback(() => {
+    const c = quickChargeRef.current;
+    quickChargeRef.current = null;
+    if (c !== null) refundQuick(c.sats, c.at);
+  }, []);
   // Re-renders the panel when the worker reports new limits, so the password field follows the user's amount.
   useSpendLimitsStatus();
   const destinationRef = useRef<HTMLInputElement>(null);
@@ -1524,11 +1546,11 @@ export function SendPanel({
     let quickPaid = false;
     let denied: QuickReason | null = null;
     if (reviewable) {
-      if (!quickBeta) {
-        // V1: payments up to 1000 sats typed in, as ever (never above what the worker lets through without a password).
+      if (!quickOn) {
+        // Without quick pay (QUICK_PAY_FOR_ALL off, V1): payments up to 1000 sats typed in (never above what the worker lets through without a password).
         fast = built.amountSats !== undefined && built.amountSats <= Math.min(CONFIRM_THRESHOLD_SATS, getNoPasswordSats() - 1);
       } else {
-        // V2 beta: quick pay is opt-in, only for what the camera just scanned, inside the user's own limits.
+        // Quick pay is opt-in, only for what the camera just scanned, inside the user's own limits.
         const scanned = scannedDestRef.current;
         if (scanned !== null && normalizeDestination(built.destination) === scanned) {
           const d = quickDecision({
@@ -1549,7 +1571,9 @@ export function SendPanel({
     setQuickNote(fromAutoScan && denied !== null ? denied : null);
     if (fast) {
       if (quickPaid && effective !== undefined) {
-        chargeQuick(effective, Date.now());
+        const at = Date.now();
+        chargeQuick(effective, at);
+        quickChargeRef.current = { sats: effective, at };
         // The sheet opens already sending: nothing to tap. It closes itself when the payment is through.
         setQuickSheet(true);
         setPlan(built);
@@ -1559,7 +1583,7 @@ export function SendPanel({
       setQuickSheet(false);
       setPlan(built);
     }
-  }, [buildPlan, send, spendLimitReached, motionOn, quickBeta, currency, rates, sendPage, kind, destination, t]);
+  }, [buildPlan, send, spendLimitReached, motionOn, quickOn, currency, rates, sendPage, kind, destination, t]);
 
   // Same-origin gift / payment-request links and invalid gift links are decided by the Dashboard; this gets
   // only what is a payment destination.
@@ -1574,9 +1598,9 @@ export function SendPanel({
       return;
     }
     const { destination: dest, amountSats } = parseScannedPayload(raw);
-    // Quick pay (beta) only applies to what the camera read, and only while the field still holds exactly that.
+    // Quick pay only applies to what the camera read, and only while the field still holds exactly that.
     scannedDestRef.current = normalizeDestination(dest);
-    const auto = quickBeta && scanAutoQuick(loadQuickState(), amountSats, decodeBolt11Amount(normalizeDestination(dest)));
+    const auto = quickOn && scanAutoQuick(loadQuickState(), amountSats, decodeBolt11Amount(normalizeDestination(dest)));
     if (auto) {
       autoQuickUntilRef.current = Date.now() + 4000;
       holdSawPlanRef.current = false;
@@ -1593,7 +1617,7 @@ export function SendPanel({
     // The scan-lock landing animation is for a field the person is about to read; a quick payment skips the field.
     if (!auto) setJustScanned(true);
     if (amountSats !== undefined) setAmount(String(amountSats));
-  }, [quickBeta]);
+  }, [quickOn]);
 
   // The scanner (a Dashboard sheet) hands its result over here. The nonce keeps one result from being applied
   // twice (strict-mode effects, a changed handleScanResult).

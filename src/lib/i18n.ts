@@ -371,6 +371,7 @@ const DICT: Record<string, string> = {
   "Potvrdit": "Confirm",
   "Trezor nenalezen.": "Vault not found.",
   "Nesprávné heslo.": "Incorrect password.",
+  "Potvrď platbu heslem.": "Confirm the payment with your password.",
   "Neznámá čekající akce": "Unknown pending action",
   "Záznamy bez podpisu. Synchronizace stojí.": "Unsigned records. Sync is paused.",
   "Potvrď, jen pokud právě probíhala tvoje platba nebo obnova mincí.": "Confirm only if your payment or a coin refresh was in progress.",
