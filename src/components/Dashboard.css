@@ -658,7 +658,7 @@
 /* Dark: a fainter line, and a fill lifted off the page so the button keeps its shape without a bright edge. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .big-actions {
-    --ba-line: color-mix(in srgb, var(--border) 32%, var(--bg));
+    --ba-line: color-mix(in srgb, var(--border-strong) 32%, var(--bg));
   }
 
   :root:not([data-theme="light"]) .big-actions .big-action-btn {
@@ -667,7 +667,7 @@
 }
 
 :root[data-theme="dark"] .big-actions {
-  --ba-line: color-mix(in srgb, var(--border) 32%, var(--bg));
+  --ba-line: color-mix(in srgb, var(--border-strong) 32%, var(--bg));
 }
 
 :root[data-theme="dark"] .big-actions .big-action-btn {
