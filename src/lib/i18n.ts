@@ -410,8 +410,7 @@ const DICT: Record<string, string> = {
   "Na tomto zařízení je zapnuté odemykání otiskem. Heslo pořád funguje jako záloha, pokud otisk selže.":
     "Fingerprint unlock is on for this device. The password still works as a fallback if the fingerprint fails.",
   "Vypnout odemykání otiskem": "Turn off fingerprint unlock",
-  "Pro zapnutí odemykání otiskem potvrď své heslo. Otisk pak bude sloužit k rychlému odemčení místo hesla; heslo zůstává funkční jako záloha.":
-    "Confirm your password to turn on fingerprint unlock. Your fingerprint will then unlock the wallet quickly instead of the password; the password stays working as a fallback.",
+  "Potvrď heslo. Zůstane jako záloha.": "Confirm your password. It stays as a backup.",
   "Nastavuji…": "Setting up…",
   "Zapnout odemykání otiskem": "Turn on fingerprint unlock",
   "Heslo k peněžence": "Wallet password",

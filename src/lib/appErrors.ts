@@ -184,7 +184,10 @@ export function describeError(e: unknown, t: T, lang: Lang): DescribedError {
 // toast lives in Dashboard; a tiny event channel spares threading a callback
 // through every component. Dashboard subscribes for as long as it's mounted.
 
-export type ErrorToastEvent = { type: "show"; error: unknown } | { type: "dismiss" };
+export type ErrorToastEvent =
+  | { type: "show"; error: unknown }
+  | { type: "notice"; text: string }
+  | { type: "dismiss" };
 type Listener = (event: ErrorToastEvent) => void;
 const listeners = new Set<Listener>();
 
@@ -198,6 +201,15 @@ export function onErrorToast(listener: Listener): () => void {
 export function reportError(e: unknown): boolean {
   if (listeners.size === 0) return false;
   listeners.forEach((l) => l({ type: "show", error: e }));
+  return true;
+}
+
+// Shows `text` (already translated) as a quiet success toast: no payment buzz,
+// no OS notification. False when nothing is listening, so the caller can show
+// the confirmation itself.
+export function reportNotice(text: string): boolean {
+  if (listeners.size === 0) return false;
+  listeners.forEach((l) => l({ type: "notice", text }));
   return true;
 }
 

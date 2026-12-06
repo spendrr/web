@@ -1396,6 +1396,10 @@ export default function Dashboard({
           setToast((current) => (current?.kind === "danger" ? { ...current, closing: true } : current));
           return;
         }
+        if (event.type === "notice") {
+          showToast(event.text, "success", undefined, { quiet: true });
+          return;
+        }
         const { text, raw } = describeError(event.error, t, lang);
         showToast(text, "danger", undefined, { raw, quiet: true });
       }),
@@ -2960,6 +2964,48 @@ export default function Dashboard({
     />
   ) : null;
 
+  // Shared by the dashboard and the Settings page, which replaces it whole.
+  const toastIsland = toast ? (
+    <BodyPortal>
+      <div className="toast-island-wrap">
+        <div
+          className={`toast-island toast-island--${toastTone(toast.kind, toast.detail)}${toast.closing ? " toast-island--closing" : ""}`}
+          role="status"
+          {...swipeAway(() => {
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+            if (toastCloseTimerRef.current !== null) window.clearTimeout(toastCloseTimerRef.current);
+            setToast(null);
+          })}
+        >
+          <span className="toast-island-icon" aria-hidden="true">
+            <ToastIslandIcon tone={toastTone(toast.kind, toast.detail)} />
+          </span>
+          {toast.detail ? (
+            <>
+              <span className="toast-island-text">
+                <span className="toast-island-title">{toast.detail.title}</span>
+                <span className="toast-island-amount">
+                  {toast.detail.direction === "in" ? "+" : "−"}
+                  {toast.detail.amountSats.toLocaleString(localeFor(lang))} sats
+                </span>
+              </span>
+              {rates !== null && (
+                <span className="toast-island-fiat">
+                  {formatFiat(satsToFiat(toast.detail.amountSats, rates[currency]), currency)}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="toast-island-message">{toast.message}</span>
+          )}
+          {toast.raw && (
+            <ToastCopyButton raw={toast.raw} copied={toastRawCopied} onCopy={copyToastRaw} />
+          )}
+        </div>
+      </div>
+    </BodyPortal>
+  ) : null;
+
   if (showSettings) {
     return (
       <>
@@ -2984,52 +3030,14 @@ export default function Dashboard({
         />
       </Suspense>
       {exitSheet}
+      {toastIsland}
       </>
     );
   }
 
   return (
     <div className={`dashboard${view === "home" ? " has-bottom-bar" : ""}`}>
-      {toast && (
-        <BodyPortal>
-          <div className="toast-island-wrap">
-            <div
-              className={`toast-island toast-island--${toastTone(toast.kind, toast.detail)}${toast.closing ? " toast-island--closing" : ""}`}
-              role="status"
-              {...swipeAway(() => {
-                if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-                if (toastCloseTimerRef.current !== null) window.clearTimeout(toastCloseTimerRef.current);
-                setToast(null);
-              })}
-            >
-              <span className="toast-island-icon" aria-hidden="true">
-                <ToastIslandIcon tone={toastTone(toast.kind, toast.detail)} />
-              </span>
-              {toast.detail ? (
-                <>
-                  <span className="toast-island-text">
-                    <span className="toast-island-title">{toast.detail.title}</span>
-                    <span className="toast-island-amount">
-                      {toast.detail.direction === "in" ? "+" : "−"}
-                      {toast.detail.amountSats.toLocaleString(localeFor(lang))} sats
-                    </span>
-                  </span>
-                  {rates !== null && (
-                    <span className="toast-island-fiat">
-                      {formatFiat(satsToFiat(toast.detail.amountSats, rates[currency]), currency)}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="toast-island-message">{toast.message}</span>
-              )}
-              {toast.raw && (
-                <ToastCopyButton raw={toast.raw} copied={toastRawCopied} onCopy={copyToastRaw} />
-              )}
-            </div>
-          </div>
-        </BodyPortal>
-      )}
+      {toastIsland}
       <header className="dashboard-header">
         {/* The 3D mark replaces the wordmark. Two renders, one per theme
             (dark ink on light, cream on dark); Dashboard.css shows the right one. */}

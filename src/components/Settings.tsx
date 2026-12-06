@@ -107,7 +107,7 @@ import {
   type StorageProtection,
 } from "../lib/vault/storageProtection";
 import "./Settings.css";
-import { rawErrorMessage, surfaceError } from "../lib/appErrors";
+import { rawErrorMessage, reportNotice, surfaceError } from "../lib/appErrors";
 import RefreshEnginePanel from "./RefreshEnginePanel";
 import { approxTime } from "./RefreshEngineOverview";
 import { effectiveEngineMode } from "../lib/refreshEngine/mode";
@@ -2696,7 +2696,9 @@ function BiometricUnlock() {
       // next to the vault it opens, in the clear, for the life of the wallet.
       clearPendingGiftPassword();
       setEnabled(true);
-      setSuccess(true);
+      // The confirmation goes to the island; the inline banner only when no
+      // Dashboard is there to show it.
+      setSuccess(!reportNotice(t("Odemykání otiskem je zapnuté.")));
     } catch (e) {
       setError(e instanceof Error ? e.message : t("Nesprávné heslo."));
     } finally {
@@ -2733,9 +2735,7 @@ function BiometricUnlock() {
   return (
     <div className="settings-body">
       <p className="muted">
-        {t(
-          "Pro zapnutí odemykání otiskem potvrď své heslo. Otisk pak bude sloužit k rychlému odemčení místo hesla; heslo zůstává funkční jako záloha.",
-        )}
+        {t("Potvrď heslo. Zůstane jako záloha.")}
       </p>
       <input
         type="password"

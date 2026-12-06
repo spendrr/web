@@ -138,8 +138,15 @@ export async function enrollBiometricUnlock(mnemonicBytes: Uint8Array): Promise<
           { type: "public-key", alg: -7 }, // ES256
           { type: "public-key", alg: -257 }, // RS256
         ],
-        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
-        extensions: { prf: { enable: true } } as PrfExtensionInputs,
+        // Discoverable: Chrome on Android otherwise may create a device-bound
+        // credential without PRF instead of a passkey in the credential manager.
+        authenticatorSelection: {
+          authenticatorAttachment: "platform",
+          userVerification: "required",
+          residentKey: "required",
+          requireResidentKey: true,
+        },
+        extensions: { prf: {} } as PrfExtensionInputs,
         timeout: 60_000,
       },
     }),
