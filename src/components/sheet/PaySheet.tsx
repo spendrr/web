@@ -27,6 +27,7 @@ import { useBackLayer } from "../../lib/ui/backLayers";
 import { getDesignVersion, useDesignVersion } from "../../lib/ui/designVersion";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { useT } from "../../lib/i18n";
+import { useSheetSpring, whenSheetLanded } from "./useSheetSpring";
 import "./PaySheet.css";
 
 export const CURRENCY_SYMBOLS: Record<FiatCurrency, string> = { czk: "Kč", eur: "€", usd: "$" };
@@ -108,15 +109,27 @@ export function Sheet({
   // Where the page was scrolled, read before either hook changes it.
   const [scrollY] = useState(() => window.scrollY);
   useBodyScrollLock(scrollY);
+  // Spring motion and drag-to-dismiss; reduced motion keeps the plain fade below.
+  const [reducedMotion] = useState(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  const spring = !reducedMotion;
+  const dimRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useSheetSpring(spring, sheetRef, dimRef, !!closing, onBackdrop);
   const sheet = (
     <div
-      className={`sht-backdrop${closing ? " is-closing" : ""}${keyboardInset > 80 ? " has-keyboard" : ""}`}
+      className={`sht-backdrop${spring ? " is-spring" : ""}${closing ? " is-closing" : ""}${keyboardInset > 80 ? " has-keyboard" : ""}`}
       style={{ ["--kb" as string]: `${keyboardInset}px` }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onBackdrop?.();
       }}
     >
-      <div className={`sht-sheet${closing ? " is-closing" : ""}${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true">
+      {spring && <div ref={dimRef} className="sht-dim" aria-hidden="true" />}
+      <div
+        ref={sheetRef}
+        className={`sht-sheet${spring ? " is-spring" : ""}${closing ? " is-closing" : ""}${className ? ` ${className}` : ""}`}
+        role="dialog"
+        aria-modal="true"
+      >
         <AutoHeight>
           <div className="sht-screen" key={screenKey}>
             {children}
@@ -332,16 +345,16 @@ export function AmountField({
   over?: boolean;
   autoFocus?: boolean;
   /** Wait until the sheet's own entrance animation has landed before
-   * actually focusing (see SHEET_ENTER_MS) — only correct when this field is
-   * the sheet's first screen; a later step has nothing left to race. */
+   * actually focusing (whenSheetLanded: the spring's settle, else
+   * SHEET_ENTER_MS) — only correct when this field is the sheet's first
+   * screen; a later step has nothing left to race. */
   deferFocus?: boolean;
   label: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!autoFocus || !deferFocus) return;
-    const t = window.setTimeout(() => inputRef.current?.focus(), SHEET_ENTER_MS);
-    return () => window.clearTimeout(t);
+    return whenSheetLanded(inputRef.current, SHEET_ENTER_MS, () => inputRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const v2 = useDesignVersion() === "v2";

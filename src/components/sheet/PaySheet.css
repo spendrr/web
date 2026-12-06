@@ -99,6 +99,30 @@
   to { transform: translateY(40%); opacity: 0; }
 }
 
+/* Spring sheet (useSheetSpring.ts): the hook moves the sheet with Web Animations
+   and fades its own dim element (opacity set inline), so the keyframes above stay off.
+   The dim takes no taps: they belong to the backdrop. */
+.sht-backdrop.is-spring::before {
+  content: none;
+}
+
+.sht-dim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.sht-sheet.is-spring,
+.sht-sheet.is-spring.is-closing {
+  animation: none;
+}
+
+.sht-sheet.is-spring:not(.is-overflowing) {
+  touch-action: none;
+}
+
 /* Height follows the current step (AutoHeight in the component). Animating
    `height` forces layout every frame; `contain` scopes that recalculation to
    this box alone instead of the whole document, so the browser isn't

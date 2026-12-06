@@ -96,6 +96,7 @@ export default function DeleteWalletSheet({
         <button
           type="button"
           className={`dws-hold${holding ? " is-holding" : ""}`}
+          data-sheet-no-drag
           style={{ ["--dws-hold-ms" as string]: `${HOLD_MS}ms` }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture?.(e.pointerId);

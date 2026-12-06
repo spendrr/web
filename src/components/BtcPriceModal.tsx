@@ -250,6 +250,7 @@ function usePriceWidget(currency: FiatCurrency) {
       ) : chart ? (
         <div
           className="btc-price-chart-frame scrubbable"
+          data-sheet-no-drag
           key={range}
           onPointerDown={handleChartPointerDown}
           onPointerMove={handleChartPointerMove}
