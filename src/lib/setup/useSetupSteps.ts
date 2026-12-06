@@ -125,7 +125,7 @@ export function useSetupSteps(
     // A failure keeps the step unknown: never offered, so a failed read can't lead to a second registration.
     fetchMyName(wallet)
       .then((mine) => {
-        if (mine) setCachedName(address, { name: mine.name, address: mine.address, lnAddress: mine.lnAddress });
+        if (mine) setCachedName(address, { name: mine.name, address: mine.address, lnAddress: mine.lnAddress, photo: mine.photo });
         else noNameFor.add(address);
         if (!cancelled) setNamed({ address, name: mine ? { name: mine.name, lnAddress: mine.lnAddress } : null });
       })

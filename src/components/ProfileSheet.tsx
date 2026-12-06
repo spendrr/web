@@ -12,7 +12,7 @@ import { forgetReleasedName, rememberReleasedName, wasReleasedBy } from "../lib/
 import { getCachedName, setCachedName, setHasHandle } from "../lib/names/nameTouch";
 import { invalidateChatNameBinding } from "../lib/chat/chatClient";
 import { reportError } from "../lib/appErrors";
-import { prepareProfilePhoto } from "../lib/names/photo";
+import { hadPhoto, markHadPhoto, prepareProfilePhoto } from "../lib/names/photo";
 import { useDesignVersion } from "../lib/ui/designVersion";
 import "./ProfileSheet.css";
 
@@ -116,7 +116,6 @@ export default function ProfileSheet({
   const close = () => closeThen(onClose);
 
   const [phase, setPhase] = useState<Phase>("profile");
-  const photosOn = useDesignVersion() === "v2";
   // The prepared picture waiting for "Nahrát"; nothing is sent before that.
   const [draft, setDraft] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -125,6 +124,12 @@ export default function ProfileSheet({
     return cached ? { state: "registered", ...cached } : { state: "loading" };
   });
   const [attempt, setAttempt] = useState(0);
+  const v2 = useDesignVersion() === "v2";
+  const havingPhoto = mine.state === "registered" && !!mine.photo;
+  useEffect(() => {
+    if (havingPhoto) markHadPhoto();
+  }, [havingPhoto]);
+  const photosOn = v2 || havingPhoto || hadPhoto();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [input, setInput] = useState("");

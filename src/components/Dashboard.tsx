@@ -2408,7 +2408,7 @@ export default function Dashboard({
     fetchMyName(wallet)
       .then((mine) => {
         if (cancelled || !mine) return;
-        const record = { name: mine.name, address: mine.address, lnAddress: mine.lnAddress };
+        const record = { name: mine.name, address: mine.address, lnAddress: mine.lnAddress, photo: mine.photo };
         setCachedName(address, record);
         setMyName(record);
       })

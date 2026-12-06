@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { photoUrl } from "../lib/names/photo";
+import { photoUrl, rememberPhotoSeen, wasPhotoSeen } from "../lib/names/photo";
 import "./Avatar.css";
 import { AVATAR_VIEWBOX, type AvatarShape } from "../lib/names/avatar";
 import { friendSpec } from "../lib/names/avatarFriends";
@@ -80,17 +80,19 @@ export default function Avatar({
   return (
     <img
       key={photo}
-      className={`${className ?? ""} avatar-photo${loadedPhotos.has(photo) ? "" : " is-loading"}`.trim()}
+      className={`${className ?? ""} avatar-photo${loadedPhotos.has(photo) || wasPhotoSeen(photo) ? "" : " is-loading"}`.trim()}
       // A cached picture paints with the rest of the row, not a frame later.
       decoding="sync"
       ref={(img) => {
         if (img?.complete && img.naturalWidth > 0) {
           loadedPhotos.add(photo);
+          rememberPhotoSeen(photo);
           img.classList.remove("is-loading");
         }
       }}
       onLoad={(e) => {
         loadedPhotos.add(photo);
+        rememberPhotoSeen(photo);
         e.currentTarget.classList.remove("is-loading");
       }}
       src={photoUrl(photo)}

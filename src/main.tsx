@@ -13,6 +13,7 @@ import { hapticTap } from './lib/ui/haptics.ts'
 import { applyDesignVersion, getDesignVersion } from './lib/ui/designVersion.ts'
 import { initMotionDesign } from './lib/ui/motion.ts'
 import { IS_SIGNET } from './lib/network.ts'
+import { warmOwnPhoto } from './lib/names/photo.ts'
 
 // Applied before render so a stored manual theme choice doesn't flash the
 // system-default colors first.
@@ -21,6 +22,7 @@ applyColorTheme(getColorTheme())
 applyBgGlow(getBgGlowEnabled())
 applyDesignVersion(getDesignVersion())
 initMotionDesign()
+warmOwnPhoto()
 
 // Signet dev mode (src/lib/network.ts): impossible to mistake for the real
 // wallet. Never in a deployed build (IS_SIGNET is false there).

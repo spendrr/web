@@ -27,6 +27,7 @@ import { amountScaleClass } from "../../lib/ui/amountScale";
 import { useLnComment, type LnMovement } from "../../lib/names/lnComments";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
 import Avatar from "../Avatar";
+import { rememberedPhoto } from "../../lib/names/photo";
 import { NAME_DOMAIN } from "../../lib/names/handle";
 import { nameForPayment } from "../../lib/names/namePins";
 import {
@@ -955,13 +956,14 @@ function TxDetailModal({
         const n = m.effectiveBalanceSats < 0 ? nameForPayment(m) : null;
         if (!n) return null;
         // The avatar is a checksum of the address, so it is drawn from where the
-        // money actually went, never from what the name points at today.
+        // money actually went, never from what the name points at today. The photo only
+        // shows when the name's remembered address is that one.
         const paidTo = m.sentToAddresses.map(formatAddressValue).find((a) => /^t?ark1/i.test(a));
         return (
           <div className="info-row">
             <span>{t("Příjemce")}</span>
             <span className="recipient-chip">
-              {paidTo && <Avatar seed={paidTo} size={32} />}
+              {paidTo && <Avatar seed={paidTo} photo={rememberedPhoto(n, paidTo)} size={32} />}
               <strong className="recipient-chip-name">
                 {n}
                 <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>

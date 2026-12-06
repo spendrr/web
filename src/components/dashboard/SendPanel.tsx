@@ -735,7 +735,7 @@ export function SendPanel({
     // hint: "checking" is not payable, and the registry's answer (asked with no
     // wait) replaces it, since the address behind a handle can have changed.
     const pinned = cached ? null : pinnedAddressFor(nameQuery);
-    if (pinned) setNameResolution({ query: nameQuery, state: "checking", address: pinned });
+    if (pinned) setNameResolution({ query: nameQuery, state: "checking", address: pinned, photo: rememberedPhoto(nameQuery, pinned) });
     // Requests are numbered when they START: two can overlap (the first
     // lookup and a refresh), and a slow older answer arriving after a newer one
     // must not put its address back over it.
@@ -2270,7 +2270,8 @@ export function SendPanel({
       hero = (
         <RecipientHero
           boxRef={heroRef}
-          look={{ kind: "name", seed, photo: r && "photo" in r ? r.photo : undefined }}
+          // Until the lookup answers, the photo the list row showed (same address), not the bare drawing.
+          look={{ kind: "name", seed, photo: r && "address" in r ? r.photo : rememberedPhoto(nameQuery, seed) }}
           name={nameQuery}
           domain={`@${NAME_DOMAIN}`}
           onChange={goWho}

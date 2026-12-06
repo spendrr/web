@@ -9,6 +9,62 @@ export const isPhotoId = (v: unknown): v is string => typeof v === "string" && /
 
 export const photoUrl = (id: string) => `${PHOTO_ORIGIN}/photo/${id}.jpg`;
 
+// Photos this browser has already shown. The HTTP cache answers from disk, which is async: a freshly
+// mounted <img> is not `complete` on the first frame after a reload, so without this record the
+// avatar would fade in from empty every time the app opens.
+const SHOWN_KEY = "spendrr-photos-seen";
+const SHOWN_MAX = 24;
+
+function readShown(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(SHOWN_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter(isPhotoId) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const wasPhotoSeen = (id: string) => readShown().includes(id);
+
+export function rememberPhotoSeen(id: string): void {
+  try {
+    const seen = readShown();
+    if (seen.includes(id)) return;
+    localStorage.setItem(SHOWN_KEY, JSON.stringify([...seen, id].slice(-SHOWN_MAX)));
+  } catch {
+    // storage blocked: the photo just fades in again next time
+  }
+}
+
+// Called once at startup: loading the own photo into the in-memory image cache before the header
+// mounts makes its <img> complete on the first frame. Key and shape are nameTouch.ts's cached name.
+export function warmOwnPhoto(): void {
+  try {
+    const id = (JSON.parse(localStorage.getItem("btc-wallet-my-name") ?? "null") as { photo?: unknown } | null)?.photo;
+    if (isPhotoId(id)) new Image().src = photoUrl(id);
+  } catch {
+    // best effort
+  }
+}
+
+// Photos are a V2 beta, but whoever has had one keeps the editor (pencil, choose) in V1 too: removing
+// the photo must not take away the way to set another.
+const HAD_PHOTO_KEY = "spendrr-had-photo";
+export function hadPhoto(): boolean {
+  try {
+    return localStorage.getItem(HAD_PHOTO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function markHadPhoto(): void {
+  try {
+    localStorage.setItem(HAD_PHOTO_KEY, "1");
+  } catch {
+    // storage blocked: the pencil follows the current photo only
+  }
+}
+
 // The centre square of the picked image, as a data: URL (the CSP allows data:
 // images, not blob:). Throws when the file is not a readable image.
 export async function prepareProfilePhoto(file: Blob): Promise<string> {
