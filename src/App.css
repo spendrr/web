@@ -949,7 +949,18 @@ textarea:focus {
 
 /* Light/dark switch from Settings: colours glide instead of snapping. Set by
    fadeThemeChange() in lib/ui/theme.ts for ~450 ms only. Colours only, never
-   transform, so nothing that moves is touched. */
+   transform, so nothing that moves is touched. Fallback only: browsers without view
+   transitions and reduced motion. */
+/* Theme and language crossfade the whole screen as one view
+   transition (lib/ui/crossfade.ts). Named layers (island, header) fade on the same clock,
+   not their own. */
+:root[data-xfade]::view-transition-group(*),
+:root[data-xfade]::view-transition-old(*),
+:root[data-xfade]::view-transition-new(*) {
+  animation-duration: 400ms;
+  animation-timing-function: ease;
+}
+
 :root.theme-fading,
 :root.theme-fading *,
 :root.theme-fading *::before,

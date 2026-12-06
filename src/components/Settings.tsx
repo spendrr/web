@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { FeeEstimate, RoundFlowKind, RoundState, Vtxo, VtxoState, WalletTransaction } from "@secondts/bark";
 import {
   clearCallLog,
@@ -40,6 +41,7 @@ import {
 import { useBackLayer } from "../lib/ui/backLayers";
 import { disableShake, enableShake, isShakeEnabled, isShakeSupported } from "../lib/ui/shakeToHide";
 import { getThemePreference, setThemePreference, type ThemePreference } from "../lib/ui/theme";
+import { crossfadeScreen } from "../lib/ui/crossfade";
 import { getBgGlowEnabled, setBgGlowEnabled } from "../lib/ui/bgGlow";
 import { getColorTheme, setColorTheme, type ColorTheme } from "../lib/ui/colorTheme";
 import { getDesignVersion, setDesignVersion, useDesignVersion, type DesignVersion } from "../lib/ui/designVersion";
@@ -1185,8 +1187,12 @@ function LanguageToggle() {
   const [lang, setLangState] = useState<Lang>(getLang());
 
   const choose = useCallback((value: Lang) => {
-    setLang(value);
-    setLangState(value);
+    const update = () =>
+      flushSync(() => {
+        setLang(value);
+        setLangState(value);
+      });
+    if (!crossfadeScreen(update)) update();
   }, []);
 
   return (

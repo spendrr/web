@@ -1,3 +1,5 @@
+import { crossfadeScreen } from "./crossfade";
+
 export type ThemePreference = "system" | "light" | "dark";
 
 const STORAGE_KEY = "btc-wallet-theme";
@@ -77,6 +79,9 @@ export function setThemePreference(pref: ThemePreference): void {
   } else {
     localStorage.setItem(STORAGE_KEY, pref);
   }
+  // One crossfade of the whole screen (crossfade.ts). The per-element colour
+  // transitions of fadeThemeChange repaint every element and shadow each frame.
+  if (crossfadeScreen(() => applyTheme(pref))) return;
   fadeThemeChange();
   applyTheme(pref);
 }
