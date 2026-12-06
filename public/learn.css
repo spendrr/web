@@ -136,6 +136,9 @@
   --surface: #ffffff;
   --surface-2: #ece6d9;
   --border: #16130d;
+  /* The phone shows the app, whose lines and button fill differ from the page's (index.css, Dashboard.css .big-actions). */
+  --app-line: #16130d;
+  --app-btn: #ffffff;
   --border-soft: #d8d0bf;
   --text: #55503f;
   --text-h: #0f0d09;
@@ -158,6 +161,8 @@
   --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   --out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* The app's --muted (index.css): the unit labels next to amounts. */
+  --muted: color-mix(in srgb, var(--text) 60%, var(--bg));
   color-scheme: light dark;
   font-synthesis: none;
 }
@@ -170,6 +175,8 @@
     --surface: #1c1811;
     --surface-2: #1a1610;
     --border: #f2ede4;
+    --app-line: color-mix(in srgb, #f2ede4 30%, #100e0a);
+    --app-btn: #29241b;
     --border-soft: #3a3226;
     --text: #b3aa96;
     --text-h: #f9f5ec;
@@ -191,6 +198,9 @@
     --surface: #ffffff;
     --surface-2: #ece6d9;
     --border: #16130d;
+    /* The phone shows the app, whose lines and button fill differ from the page's (index.css, Dashboard.css .big-actions). */
+    --app-line: #16130d;
+    --app-btn: #ffffff;
     --border-soft: #d8d0bf;
     --text: #55503f;
     --text-h: #0f0d09;
@@ -215,6 +225,8 @@
     --surface: #1c1811;
     --surface-2: #1a1610;
     --border: #f2ede4;
+    --app-line: color-mix(in srgb, #f2ede4 30%, #100e0a);
+    --app-btn: #29241b;
     --border-soft: #3a3226;
     --text: #b3aa96;
     --text-h: #f9f5ec;
@@ -751,6 +763,7 @@ section h2 {
 /* Measured from the V2 home screen rendered by tools/learn-shots (390 px
    wide) and scaled by ~0.78 to this phone. */
 .app {
+  --border: var(--app-line);
   position: absolute;
   inset: 0;
   /* The header sits right under the island, as in the app. */
@@ -763,60 +776,86 @@ section h2 {
   justify-content: space-between;
 }
 
+/* The 3D mark and the profile avatar (Dashboard.css .header-mark, .header-me), scaled by 0.78. */
 .app-mark {
-  font-size: 23px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  transform: rotate(-3deg);
+  display: inline-flex;
+  align-items: center;
+  height: 33px;
 }
 
-.app-icons {
-  display: flex;
-  gap: 6px;
+.app-mark img {
+  display: block;
+  width: auto;
+  margin-left: 2.3px;
 }
 
-/* Flat rounded squares, no offset shadow (design-v2.css header). */
-.icon-btn {
+.app-mark .mark-ink {
+  height: 28.5px;
+}
+
+.app-mark .mark-cream {
+  display: none;
+  height: 27.7px;
+}
+
+/* Ink mark on light, cream on dark: the same conditions as the tokens above. */
+@media (prefers-color-scheme: dark) {
+  .app-mark .mark-ink {
+    display: none;
+  }
+  .app-mark .mark-cream {
+    display: block;
+  }
+  :root:has(#theme:checked) .app-mark .mark-ink {
+    display: block;
+  }
+  :root:has(#theme:checked) .app-mark .mark-cream {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  :root:has(#theme:checked) .app-mark .mark-ink {
+    display: none;
+  }
+  :root:has(#theme:checked) .app-mark .mark-cream {
+    display: block;
+  }
+}
+
+.app-me {
   display: grid;
   place-items: center;
-  width: 33px;
-  height: 33px;
-  border: 2px solid var(--border);
-  border-radius: 10.5px;
-  background: var(--surface);
-  color: var(--text-h);
+  width: 34px;
+  height: 34px;
+  border: 1.3px solid color-mix(in srgb, var(--border) 30%, transparent);
+  border-radius: 50%;
+  background: var(--bg);
+  overflow: hidden;
 }
 
-.icon-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* As design-v2.css: one stroke width for all three, and the gear lifted by
-   its own off-centre drawing (painted centre is y 13.05 of 24). */
-.icon-btn svg :is(path, circle, rect) {
-  stroke-width: 1.8;
-}
-
-.icon-btn:nth-child(3) svg {
-  transform: translateY(calc(-1.05 / 24 * 16px));
+.app-me svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
 }
 
 .balance {
   display: flex;
   justify-content: center;
   align-items: flex-end;
-  gap: 7px;
+  gap: 7.8px;
   margin: 30px 0 0;
-  font-size: 51px;
+  font-size: 48px;
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1;
 }
 
 .balance-unit {
-  font-size: 20px;
-  color: var(--accent);
+  font-size: 17.6px;
+  color: var(--muted);
   letter-spacing: 0;
   padding-bottom: 1px;
 }
@@ -825,8 +864,9 @@ section h2 {
 .fiat {
   display: grid;
   justify-items: center;
-  margin-top: 14px;
-  font-size: 12px;
+  margin-top: 5px;
+  font-size: 11.7px;
+  line-height: 1.45;
   font-weight: 700;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -845,22 +885,23 @@ section h2 {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  margin-top: 30px;
+  margin-top: 34px;
 }
 
 .big-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 5.5px;
   height: 44px;
   border: 2px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 2.7px 2.7px 0 var(--border);
-  background: var(--surface);
+  border-radius: 15.6px;
+  box-shadow: 1.6px 1.6px 0 var(--border);
+  background: var(--app-btn);
   color: var(--text-h);
   font-size: 12.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .big-btn svg {
@@ -877,26 +918,44 @@ section h2 {
   height: 53px;
   border: 2px solid var(--border);
   border-radius: 50%;
-  box-shadow: 2.4px 2.4px 0 var(--border);
+  box-shadow: 1.6px 1.6px 0 var(--border);
   background: var(--accent);
   color: var(--accent-ink);
 }
 
 .scan svg {
-  width: 20px;
-  height: 20px;
+  width: 22.6px;
+  height: 22.6px;
+}
+
+.scan svg :is(path, rect) {
+  stroke-width: 2.4;
+}
+
+.recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 23.5px;
 }
 
 .recent {
-  margin: 26px 0 0;
+  margin: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-h);
 }
 
+/* .link-btn in the app (Dashboard.css), shown once there are more rows than the home list holds. */
+.recent-all {
+  font-size: 10.6px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
 .history {
-  margin-top: 19px;
-  border: 1px solid var(--card-line);
+  margin-top: 15.6px;
+  border: 0.8px solid var(--card-line);
   border-radius: 12.5px;
   background: var(--surface);
   overflow: hidden;
@@ -908,17 +967,11 @@ section h2 {
   gap: 9px;
   height: 61px;
   padding: 0 14px;
-  border-top: 1px solid var(--card-line);
+  border-bottom: 1px solid var(--card-line);
 }
 
-.h-row:first-child {
-  border-top: none;
-}
-
-/* The new payment slides in at the top; the card keeps its size and the
-   rows move by transform only, so nothing else on the screen shifts. */
-.h-row--new + .h-row {
-  border-top: 1px solid var(--card-line);
+.h-row:last-child {
+  border-bottom: none;
 }
 
 .h-icon {
@@ -928,7 +981,7 @@ section h2 {
   width: 34px;
   height: 34px;
   margin-right: 3px;
-  border: 2px solid var(--h-ring);
+  border: 1.6px solid var(--h-ring);
   border-radius: 50%;
   box-shadow: 1.4px 1.4px 0 var(--h-ring);
   color: var(--h-ink);
@@ -984,6 +1037,11 @@ section h2 {
 
 .h-amt.plus {
   color: var(--h-plus);
+}
+
+.h-amt .u {
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .plus {
@@ -1953,6 +2011,7 @@ section h2 {
   .history .h-row {
     animation: rows-down 8s infinite;
   }
+  .h-row--new .h-icon,
   .h-row--new .h-info,
   .h-row--new .h-amt {
     animation: row-in 8s infinite;
@@ -1965,9 +2024,6 @@ section h2 {
   }
   .fiat-b {
     animation: fiat-in 8s infinite;
-  }
-  .h-row--new .h-icon {
-    animation: fly-in 8s infinite;
   }
 
   /* --- tap to pay (10 s loop) --- */
@@ -2292,21 +2348,6 @@ section h2 {
   }
   37%,
   100% {
-    opacity: 1;
-  }
-}
-
-/* The icon arrives along its own arrow, as in the app (history-icon fly-in). */
-@keyframes fly-in {
-  0%,
-  31% {
-    transform: translate(-16px, -16px) scale(0.6);
-    opacity: 0;
-    animation-timing-function: var(--spring);
-  }
-  38%,
-  100% {
-    transform: none;
     opacity: 1;
   }
 }
