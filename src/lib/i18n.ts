@@ -1319,6 +1319,8 @@ const DICT: Record<string, string> = {
   "Nahrát": "Upload",
   "Vybrat fotku": "Choose a photo",
   "Vybrat jinou": "Choose another",
+  "Platba jde přes Spendrr, ten vidí výši.": "The payment goes through Spendrr, which sees the amount.",
+  "Zaplatíš jen z Ark peněženky, Lightning tahle adresa neumí.": "Only an Ark wallet can pay, this address has no Lightning.",
   "Odebrat fotku": "Remove photo",
   "Nahlásit fotku": "Report photo",
   "Odebrat jméno?": "Remove name?",

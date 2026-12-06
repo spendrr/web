@@ -7,21 +7,16 @@ import { useLang, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { encodeLnurl } from "../lib/send/lnurl";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
+import "./ProfileSheet.css";
 import "./ProfilePage.css";
 
 // What someone sees when they open spendrr.app/@name, typically by scanning a
 // profile QR: the public face of a handle, and the paying side of it.
 //
-// Two audiences on the same screen:
-//   - a Spendrr user: one button that hands the payment to the send form. The
-//     beta gets "@name" (its review screen shows the avatar and catches a
-//     changed address); everyone else gets the plain Ark address, which the
-//     ordinary send form already understands.
-//   - anyone else: the Lightning address first when the owner turned it on
-//     (almost every other wallet speaks Lightning, few speak Ark), then the Ark
-//     address behind the name, as a QR and a copy button.
-// With the Lightning address on, the name is titled as the full
-// "pavel@spendrr.app" and "@pavel" is shown as the Spendrr shortcut.
+// One code, one action. With Spendrr on the device: the Ark QR and "Zaplatit".
+// Anyone else: the Lightning code and "Zvolit částku" when the owner turned the
+// address on, and only otherwise the Ark address, the one way to pay then.
+// The title is the address itself and copies on tap.
 //
 // Nothing on this screen is a secret and nothing here spends anything; the
 // payment itself always happens in the send flow, behind its own review.
@@ -56,9 +51,6 @@ export default function ProfilePage({
   const { closing, closeThen } = useSheetClose();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<LookupOutcome | null>(null);
-  // With a Lightning address, the Ark one is only for the rare payer whose
-  // wallet speaks Ark but not Lightning: folded away behind a link.
-  const [showArk, setShowArk] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,7 +63,9 @@ export default function ProfilePage({
   }, [name, attempt]);
 
   const address = result?.kind === "found" ? result.address : null;
-  const { copied, copy, error: copyError } = useCopyLink(address);
+  // What a tap on the title or the chip copies: the Lightning address when there is one.
+  const lnAddress = result?.kind === "found" && result.lnAddress ? `${result.name}@${NAME_DOMAIN}` : null;
+  const { copied, copy, error: copyError } = useCopyLink(lnAddress ?? address);
 
   let body;
   let screenKey = "loading";
@@ -84,94 +78,82 @@ export default function ProfilePage({
     );
   } else if (result.kind === "found") {
     screenKey = "found";
+    const lightningPayer = !hasWallet && lnAddress !== null;
+    const arkPayer = !hasWallet && lnAddress === null;
     body = (
       <Screen>
-        <Avatar seed={result.address} photo={result.photo} size={96} />
-        {result.photo && <ReportPhotoLink />}
-        {result.lnAddress ? (
-          <>
-            <h2 className="sht-title pfp-name">
-              {result.name}
-              <span className="pfp-name-domain">@{NAME_DOMAIN}</span>
-            </h2>
-            <p className="sht-sub pfp-name-hint">
-              {t("Ve Spendrru stačí napsat")} <strong>@{result.name}</strong>
-            </p>
-          </>
-        ) : (
-          <h2 className="sht-title pfp-name">@{result.name}</h2>
-        )}
-        {hasWallet ? (
-          <>
-            {/* Spendrr is on this device, so the pay button is the way in; the
-                QR stays for paying from another phone, with nothing around it. */}
-            <div className="pfp-qr">
-              <QRCodeSVG value={result.address} size={220} />
-            </div>
+        <div className="prf-body pfp">
+          <button type="button" className="prf-close" onClick={() => closeThen(onDismiss)} aria-label={t("Zavřít")}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          <Avatar seed={result.address} photo={result.photo} size={88} className="pfp-avatar" />
+          <h2 className="sht-title pfp-name">
+            {lnAddress ? (
+              <button type="button" className="pfp-name-copy" onClick={copy} aria-label={t("Kopírovat adresu")}>
+                {result.name}
+                <span className="pfp-name-domain">@{NAME_DOMAIN}</span>
+                <span className="pfp-name-icon" aria-hidden="true">
+                  {copied ? <CheckIcon /> : <CopyIcon />}
+                </span>
+              </button>
+            ) : (
+              `@${result.name}`
+            )}
+          </h2>
+          <div className="pfp-qr">
+            <QRCodeSVG
+              value={
+                lightningPayer
+                  ? `lightning:${encodeLnurl(`${window.location.origin}/.well-known/lnurlp/${result.name}`)}`
+                  : result.address
+              }
+              size={220}
+            />
+          </div>
+          {arkPayer && (
+            <button
+              type="button"
+              className="pfp-chip"
+              onClick={copy}
+              aria-label={copied ? t("Zkopírováno") : t("Kopírovat adresu")}
+              title={result.address}
+            >
+              {result.address.slice(0, 10)}...{result.address.slice(-6)}
+              <span className="pfp-name-icon" aria-hidden="true">
+                {copied ? <CheckIcon /> : <CopyIcon />}
+              </span>
+            </button>
+          )}
+          {copyError && (
+            <>
+              <p className="sht-sub pfp-note">{t("Kopírování selhalo. Označ adresu a zkopíruj ji ručně.")}</p>
+              <div className="pfp-full">{lnAddress ?? result.address}</div>
+            </>
+          )}
+          {hasWallet && (
+            <button type="button" className="primary sht-wide" onClick={() => closeThen(() => onPay(`@${result.name}`))}>
+              {walletReady ? t("Zaplatit") : t("Odemknout a zaplatit")}
+            </button>
+          )}
+          {lightningPayer && (
+            // The standalone page (src/tip/): pick an amount and get an invoice.
             <button
               type="button"
               className="primary sht-wide"
-              onClick={() => closeThen(() => onPay(`@${result.name}`))}
+              onClick={() => window.location.assign(`/tip/${encodeURIComponent(result.name)}`)}
             >
-              {walletReady ? t("Zaplatit") : t("Odemknout a zaplatit")}
+              {t("Zvolit částku")}
             </button>
-            {!walletReady && (
-              <p className="sht-sub">{t("Nejdřív odemkni peněženku, pak se platba předvyplní sama.")}</p>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="sht-sub">
-              {result.lnAddress
-                ? t("Zaplatit můžeš z jakékoli Lightning peněženky.")
-                : t("Platit můžeš ze Spendrru nebo z jiné Ark peněženky.")}
-            </p>
-            {result.lnAddress && <LightningSection name={result.name} />}
-            {result.lnAddress && !showArk ? (
-              <button type="button" className="sht-link" onClick={() => setShowArk(true)}>
-                {t("Platíš z Ark peněženky? Ukázat Ark adresu")}
-              </button>
-            ) : (
-              <div className="pfp-ark">
-                <span className="pfp-ark-label">{t("Ark adresa")}</span>
-                <div className="pfp-ark-qr">
-                  <QRCodeSVG value={result.address} size={172} />
-                </div>
-                {/* The QR is the address; the text is only a check that it is the
-                    right one, so a short head…tail beats three lines of bech32. The
-                    full value goes to the clipboard, and appears in full only if
-                    copying failed and it has to be selected by hand. */}
-                <button
-                  type="button"
-                  className={`pfp-ark-copy${copied ? " is-copied" : ""}`}
-                  onClick={copy}
-                  aria-label={copied ? t("Zkopírováno") : t("Kopírovat adresu")}
-                  title={result.address}
-                >
-                  <span className="pfp-ark-addr">
-                    {result.address.slice(0, 10)}
-                    <span className="pfp-ark-dots">...</span>
-                    {result.address.slice(-6, -5)}
-                    <span className="pfp-ark-tail">{result.address.slice(-5)}</span>
-                  </span>
-                  <span className="pfp-ark-icon" aria-hidden="true">
-                    {copied ? <CheckIcon /> : <CopyIcon />}
-                  </span>
-                </button>
-                {copyError && (
-                  <>
-                    <p className="sht-sub pfp-note">{t("Kopírování selhalo. Označ adresu a zkopíruj ji ručně.")}</p>
-                    <div className="pfp-ark-full">{result.address}</div>
-                  </>
-                )}
-                {!result.lnAddress && <p className="pfp-ark-note">{t("Lightning tahle adresa zatím neumí.")}</p>}
-              </div>
-            )}
-          </>
-        )}
-        <button type="button" className="sht-link" onClick={() => closeThen(onDismiss)}>
-          {hasWallet ? t("Teď ne") : t("Zavřít")}
-        </button>
+          )}
+          {hasWallet && !walletReady && (
+            <p className="pfp-foot">{t("Nejdřív odemkni peněženku, pak se platba předvyplní sama.")}</p>
+          )}
+          {lightningPayer && <p className="pfp-foot">{t("Platba jde přes Spendrr, ten vidí výši.")}</p>}
+          {arkPayer && <p className="pfp-foot">{t("Zaplatíš jen z Ark peněženky, Lightning tahle adresa neumí.")}</p>}
+          {result.photo && <ReportPhotoLink />}
+        </div>
       </Screen>
     );
   } else if (result.kind === "absent") {
@@ -220,55 +202,6 @@ export default function ProfilePage({
     <Sheet closing={closing} onBackdrop={() => closeThen(onDismiss)} screenKey={screenKey}>
       {body}
     </Sheet>
-  );
-}
-
-// Shown only when the name's owner opted into Lightning (docs/ln-address-plan.md
-// section 4.3) and only on the "no Ark wallet" branch above — anyone who does
-// have an Ark wallet gets the cheaper direct @name payment instead, which the
-// send flow already resolves without ever touching Lightning (see
-// handle.ts's parseHandleDestination). This is purely for a wallet that can't
-// speak Ark at all: the same bech32-encoded payRequest URL a LUD-06 QR always
-// is (LUD-01), so any LNURL-aware wallet can scan it.
-function LightningSection({ name }: { name: string }) {
-  const t = useT();
-  const lnAddressText = `${name}@${NAME_DOMAIN}`;
-  const { copied, copy, error: copyError } = useCopyLink(lnAddressText);
-  const lnurlQrValue = `lightning:${encodeLnurl(`${window.location.origin}/.well-known/lnurlp/${name}`)}`;
-  return (
-    <div className="pfp-ark pfp-ln">
-      <span className="pfp-ark-label">{t("Lightning adresa")}</span>
-      <div className="pfp-ark-qr">
-        <QRCodeSVG value={lnurlQrValue} size={172} />
-      </div>
-      <button
-        type="button"
-        className={`pfp-ark-copy${copied ? " is-copied" : ""}`}
-        onClick={copy}
-        aria-label={copied ? t("Zkopírováno") : t("Kopírovat adresu")}
-        title={lnAddressText}
-      >
-        <span className="pfp-ark-addr">{lnAddressText}</span>
-        <span className="pfp-ark-icon" aria-hidden="true">
-          {copied ? <CheckIcon /> : <CopyIcon />}
-        </span>
-      </button>
-      {copyError && (
-        <>
-          <p className="sht-sub pfp-note">{t("Kopírování selhalo. Označ adresu a zkopíruj ji ručně.")}</p>
-          <div className="pfp-ark-full">{lnAddressText}</div>
-        </>
-      )}
-      {/* The standalone page (src/tip/): pick an amount in EUR, CZK, USD or sats and get an invoice. */}
-      <a className="sht-link" href={`/tip/${encodeURIComponent(name)}`}>
-        {t("Zvolit částku")}
-      </a>
-      <p className="pfp-ark-note">
-        {t(
-          "Platbu přijme a hned pošle dál služba Spendrr. Nemůže ji utratit ani přesměrovat, ale vidí její výši.",
-        )}
-      </p>
-    </div>
   );
 }
 
