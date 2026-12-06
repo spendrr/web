@@ -2044,7 +2044,11 @@ export function SendPanel({
     const measure = () => {
       const dash = el.closest(".dashboard");
       const bottom = dash ? parseFloat(getComputedStyle(dash).paddingBottom) || 0 : 0;
-      el.style.setProperty("--snd-top", `${Math.ceil(el.getBoundingClientRect().top + window.scrollY + bottom + 8)}px`);
+      // Relative to the body, not plus scrollY: an open sheet pins the body (position: fixed,
+      // top: -scroll) and scrollY reads 0 then, so a resize while it is open (the keyboard
+      // closing) would measure the page that much too high and leave it taller than the screen.
+      const top = el.getBoundingClientRect().top - document.body.getBoundingClientRect().top;
+      el.style.setProperty("--snd-top", `${Math.ceil(top + bottom + 8)}px`);
     };
     measure();
     window.addEventListener("resize", measure);
