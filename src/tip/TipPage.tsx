@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import Avatar from "../components/Avatar";
 import { useCopyLink } from "../components/sheet/ShareLink";
 import type { FiatCurrency } from "../lib/currency";
-import { tf, useLang, useT } from "../lib/i18n";
+import { tf, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { payName } from "./path";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
@@ -155,7 +155,6 @@ function Primary({ children, plain = false, ...rest }: ButtonHTMLAttributes<HTML
 
 export default function TipPage({ name }: { name: string }) {
   const t = useT();
-  const lang = useLang();
   // Set by the flow while an invoice is open: the card then offers a way back.
   // A function passed straight to setState would be run as an updater, so it is wrapped.
   const [back, setBack] = useState<(() => void) | null>(null);
@@ -211,11 +210,6 @@ export default function TipPage({ name }: { name: string }) {
               {name || t("Poslat bitcoin")}
               {name && <span className="tn-domain">@{NAME_DOMAIN}</span>}
             </h1>
-            {!isAlias && ready?.photo && (
-              <a className="tn-toplink" href={lang === "en" ? "/learn/en#nahlasit" : "/learn#nahlasit"} target="_blank" rel="noopener">
-                {t("Nahlásit fotku")}
-              </a>
-            )}
           </div>
 
           {ready ? (
