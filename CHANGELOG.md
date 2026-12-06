@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. "(beta)" marks what is behind the beta switch in Settings.
 
+## 2026-12-06: Limits and quick pay
+
+Codename: Gentle Gecko
+
+- Payment limits and quick pay are now in Settings.
+- Sheets open with a spring and you can drag them down to close.
+
 ## 2026-11-29: New bottom bar
 
 Codename: Frugal Ferret

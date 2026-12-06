@@ -77,6 +77,15 @@ export function isBetaChangelogItem(item: ChangelogItem): boolean {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "6. 12. 2026",
+    title: "Limity a rychlá platba",
+    codename: "Gentle Gecko",
+    items: [
+      "Limity plateb a rychlou platbu teď máš v Nastavení.",
+      "Okna se otevírají pružně a stáhneš je prstem dolů.",
+    ],
+  },
+  {
     date: "29. 11. 2026",
     title: "Nová spodní lišta",
     codename: "Frugal Ferret",
