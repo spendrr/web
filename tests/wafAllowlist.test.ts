@@ -3,10 +3,13 @@
 // worker/index.ts but not to the rule is dead in production while every test
 // and preview passes. This reads the routes from the router's `if` lines and
 // checks each against the rule's allowlist, and the other way round.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const RULE = readFileSync("docs/waf/unknown-worker-paths.txt", "utf8").trim();
+// docs/ is not part of the public snapshot, whose test run skips this file's checks.
+const RULE_FILE = "docs/waf/unknown-worker-paths.txt";
+const HAS_RULE = existsSync(RULE_FILE);
+const RULE = HAS_RULE ? readFileSync(RULE_FILE, "utf8").trim() : "";
 const ROUTER = readFileSync("worker/index.ts", "utf8");
 
 // Blocked at the edge on purpose: the tap-to-pay lab is not for production.
@@ -46,8 +49,8 @@ function allowBlock(marker: string): Allow {
   return { exact, prefixes };
 }
 
-const GET = allowBlock('http.request.method in {"GET" "HEAD"}');
-const POST = allowBlock('http.request.method eq "POST"');
+const GET = HAS_RULE ? allowBlock('http.request.method in {"GET" "HEAD"}') : { exact: new Set<string>(), prefixes: [] };
+const POST = HAS_RULE ? allowBlock('http.request.method eq "POST"') : { exact: new Set<string>(), prefixes: [] };
 
 function allowed(allow: Allow, route: Route): boolean {
   // A prefix route is reachable for any path under it, so it needs a prefix at or above it.
@@ -55,7 +58,7 @@ function allowed(allow: Allow, route: Route): boolean {
   return !route.prefix && allow.exact.has(route.path);
 }
 
-describe("WAF unknown-worker-paths", () => {
+describe.skipIf(!HAS_RULE)("WAF unknown-worker-paths", () => {
   const routes = routerRoutes().filter((r) => !BLOCKED_ON_PURPOSE.some((p) => r.path.startsWith(p)));
 
   it("finds the router", () => {
