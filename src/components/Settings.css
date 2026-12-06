@@ -1063,10 +1063,40 @@
   padding: 96px 0;
 }
 
-.settings-back {
+/* Subpage header: a round back button (the same shape as the chat header's)
+   next to the page's own title. */
+.settings-header--sub {
+  align-items: center;
+  gap: 12px;
+}
+
+button.settings-back {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-ring);
+  background: transparent;
+  color: var(--text-h);
+  box-shadow: none;
+}
+
+button.settings-back:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.settings-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--text-h);
 }
 
 /* "Podpora vývoje": a small accent heart after the label. */

@@ -106,7 +106,7 @@ button.cht-icon-btn {
   height: 42px;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--border-soft);
+  border: 1.5px solid var(--border-ring);
   background: transparent;
   color: var(--text-h);
   box-shadow: none;

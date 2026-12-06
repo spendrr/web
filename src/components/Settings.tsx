@@ -173,6 +173,24 @@ const SECTION_TITLE: Record<SectionPage, string> = {
   danger: "Nebezpečná zóna",
 };
 
+// A leaf's title is the label of the row that opened it.
+const LEAF_TITLE: Record<Exclude<Section, SectionPage>, string> = {
+  password: "Změnit heslo",
+  biometric: "Odemykání otiskem",
+  limits: "Limity výdajů (beta)",
+  seed: "Zobrazit seed phrase",
+  nsec: "Nostr klíč (nsec)",
+  vtxos: "VTXO mince",
+  "onchain-txs": "Onchain transakce",
+  gifts: "Odeslané dárky",
+  "call-log": "Log peněženky",
+  "chat-settings": "Nastavení zpráv",
+};
+
+function sectionTitle(s: Section): string {
+  return s in SECTION_TITLE ? SECTION_TITLE[s as SectionPage] : LEAF_TITLE[s as Exclude<Section, SectionPage>];
+}
+
 // isPlatformAuthenticatorAvailable() is async, and SecuritySection mounts
 // fresh every time the Zabezpečení page is opened — so the "Odemykání
 // otiskem" row was absent on the first paint and inserted a frame later,
@@ -250,22 +268,18 @@ export default function Settings({
 
   return (
     <div className="settings">
-      <header className="settings-header">
-        {section === "menu" ? (
-          <button className="secondary small" onClick={onClose}>
-            {t("Zpět do peněženky")}
-          </button>
-        ) : (
-          <button className="secondary small settings-back" onClick={() => setSection(parentOf(section))}>
-            {/* Drawn, not the "←" character: Space Grotesk's latin subset has
-                ↑ and ↓ but no ←, so it came from each system's own font, thin
-                and light on Android. */}
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M13 8H3.5M7.5 3.5 3 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            {t(SECTION_TITLE[parentOf(section)])}
-          </button>
-        )}
+      <header className="settings-header settings-header--sub">
+        <button
+          type="button"
+          className="settings-back"
+          onClick={section === "menu" ? onClose : () => setSection(parentOf(section))}
+          aria-label={t(section === "menu" ? "Zpět do peněženky" : "Zpět")}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <h1 className="settings-title">{t(section === "menu" ? "Nastavení" : sectionTitle(section))}</h1>
       </header>
 
       {section === "menu" && <SettingsMenu onNavigate={setSection} />}

@@ -19,6 +19,8 @@
   --border: #16130d;
   --border-strong: #16130d;
   --border-soft: #d8d0bf;
+  /* Round icon buttons (back, close): visible ring, one step quieter than a card outline. */
+  --border-ring: color-mix(in srgb, #16130d 35%, var(--bg));
   --text: #55503f;
   --text-h: #0f0d09;
   /* A third, dimmer text tone below --text (body) / --text-h (headline) —
@@ -118,6 +120,7 @@
     --border: color-mix(in srgb, var(--border-strong) 30%, var(--bg));
     --border-strong: #f2ede4;
     --border-soft: #3a3226;
+    --border-ring: color-mix(in srgb, #f2ede4 30%, var(--bg));
     --text: #b3aa96;
     --text-h: #f9f5ec;
     --accent: #e89540;
@@ -153,6 +156,7 @@
   --border: color-mix(in srgb, var(--border-strong) 30%, var(--bg));
   --border-strong: #f2ede4;
   --border-soft: #3a3226;
+  --border-ring: color-mix(in srgb, #f2ede4 30%, var(--bg));
   --text: #b3aa96;
   --text-h: #f9f5ec;
   --accent: #e89540;
@@ -185,6 +189,7 @@
   --border: #16130d;
   --border-strong: #16130d;
   --border-soft: #d8d0bf;
+  --border-ring: color-mix(in srgb, #16130d 35%, var(--bg));
   --text: #55503f;
   --text-h: #0f0d09;
   --accent: #e89540;
