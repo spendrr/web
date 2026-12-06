@@ -125,6 +125,16 @@
   inherits: true;
   initial-value: #16130d;
 }
+@property --app-line {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #16130d;
+}
+@property --app-btn {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
 @property --band-ink {
   syntax: "<color>";
   inherits: true;
@@ -778,6 +788,7 @@ section h2 {
 
 /* The 3D mark and the profile avatar (Dashboard.css .header-mark, .header-me), scaled by 0.78. */
 .app-mark {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: 33px;
@@ -793,33 +804,44 @@ section h2 {
   height: 28.5px;
 }
 
+/* Both marks stay in place and trade opacity, so the switch fades with the colours. */
 .app-mark .mark-cream {
-  display: none;
+  position: absolute;
+  left: 0;
+  top: 50%;
   height: 27.7px;
+  opacity: 0;
+  transform: translateY(-50%);
 }
 
 /* Ink mark on light, cream on dark: the same conditions as the tokens above. */
 @media (prefers-color-scheme: dark) {
   .app-mark .mark-ink {
-    display: none;
+    opacity: 0;
   }
   .app-mark .mark-cream {
-    display: block;
+    opacity: 1;
   }
   :root:has(#theme:checked) .app-mark .mark-ink {
-    display: block;
+    opacity: 1;
   }
   :root:has(#theme:checked) .app-mark .mark-cream {
-    display: none;
+    opacity: 0;
   }
 }
 
 @media (prefers-color-scheme: light) {
   :root:has(#theme:checked) .app-mark .mark-ink {
-    display: none;
+    opacity: 0;
   }
   :root:has(#theme:checked) .app-mark .mark-cream {
-    display: block;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-mark img {
+    transition: opacity 0.45s ease;
   }
 }
 
@@ -1955,7 +1977,7 @@ section h2 {
 @media (prefers-reduced-motion: no-preference) {
   /* --- theme switch: colours fade, the icon turns over --- */
   :root {
-    transition: --bg 0.45s ease, --surface 0.45s ease, --surface-2 0.45s ease, --border 0.45s ease, --border-soft 0.45s ease, --text 0.45s ease, --text-h 0.45s ease, --accent 0.45s ease, --accent-ink 0.45s ease, --accent-2 0.45s ease, --plus 0.45s ease, --in-bg 0.45s ease, --in-ring 0.45s ease, --in-ink 0.45s ease, --out-bg 0.45s ease, --out-ring 0.45s ease, --out-ink 0.45s ease, --h-plus 0.45s ease, --card-line 0.45s ease, --band 0.45s ease, --band-ink 0.45s ease;
+    transition: --bg 0.45s ease, --surface 0.45s ease, --surface-2 0.45s ease, --border 0.45s ease, --border-soft 0.45s ease, --text 0.45s ease, --text-h 0.45s ease, --accent 0.45s ease, --accent-ink 0.45s ease, --accent-2 0.45s ease, --plus 0.45s ease, --in-bg 0.45s ease, --in-ring 0.45s ease, --in-ink 0.45s ease, --out-bg 0.45s ease, --out-ring 0.45s ease, --out-ink 0.45s ease, --h-plus 0.45s ease, --card-line 0.45s ease, --band 0.45s ease, --band-ink 0.45s ease, --app-line 0.45s ease, --app-btn 0.45s ease;
   }
   .theme-btn svg {
     transition:
