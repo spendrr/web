@@ -386,19 +386,22 @@ button.prf-close:disabled {
   min-height: 0;
   margin: 0;
   padding: 0;
-  border: 2px solid var(--surface);
+  border: var(--border-w, 1.5px) solid var(--border-soft);
   border-radius: 50%;
   background: var(--accent-bg);
   color: var(--text-h);
+  /* A ring in the sheet's own colour keeps the outline apart from the picture. */
+  box-shadow: 0 0 0 2px var(--surface);
 }
 
 /* The generic button's offset shadow reads as a lopsided outline on this round
-   badge, in every state, and its disabled fade would show the avatar through. */
+   badge, in every state (only the ring stays), and its disabled fade would show
+   the avatar through. */
 .prf-avatar button.prf-avatar-edit,
 .prf-avatar button.prf-avatar-edit:hover:not(:disabled),
 .prf-avatar button.prf-avatar-edit:active:not(:disabled),
 .prf-avatar button.prf-avatar-edit:disabled {
-  box-shadow: none;
+  box-shadow: 0 0 0 2px var(--surface);
   transform: none;
   opacity: 1;
 }
