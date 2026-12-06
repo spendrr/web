@@ -1819,6 +1819,25 @@ function DeviceLockScreen({
   );
 }
 
+// Typing, paste, drop and composition all arrive as an InputEvent with one of
+// these inputTypes; autofill arrives as a plain Event or "insertReplacementText".
+function isAutofillInput(ev: Event): boolean {
+  if (!(ev instanceof InputEvent)) return true;
+  return ev.inputType === "insertReplacementText" || ev.inputType === "";
+}
+
+// Same three dots as the sheets' WaitingDots (sheet/PaySheet.css), restyled in
+// App.css so the unlock screen does not load the sheet module.
+function UnlockDots() {
+  return (
+    <span className="unlock-dots" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
 function UnlockForm({
   onSubmit,
   onReset,
@@ -1876,7 +1895,14 @@ function UnlockForm({
                 value={password}
                 autoFocus
                 autoComplete="current-password"
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setPassword(next);
+                  // A password manager fills the whole field in one non-typing
+                  // event into an empty field: submit it right away. Typing,
+                  // paste and edits never match, so nothing is sent unseen.
+                  if (!busy && password === "" && next !== "" && isAutofillInput(e.nativeEvent)) onSubmit(next);
+                }}
                 onKeyDown={readCapsLock}
                 onKeyUp={readCapsLock}
                 onBlur={() => setCapsLock(false)}
@@ -1915,8 +1941,15 @@ function UnlockForm({
         <div className="stack">
           {usePassword ? (
             <>
-              <button type="submit" disabled={busy || !password}>
-                {busy ? t("Odemykám…") : t("Odemknout")}
+              <button type="submit" disabled={busy || !password} aria-busy={busy}>
+                {busy ? (
+                  <span className="unlock-waiting">
+                    {t("Odemykám")}
+                    <UnlockDots />
+                  </span>
+                ) : (
+                  t("Odemknout")
+                )}
               </button>
               {onBiometric && (
                 <button type="button" className="secondary" disabled={busy} onClick={onBiometric}>
@@ -1929,10 +1962,17 @@ function UnlockForm({
             </>
           ) : (
             <>
-              <button type="button" disabled={busy} onClick={onBiometric}>
+              <button type="button" disabled={busy} aria-busy={busy} onClick={onBiometric}>
                 <span className="btn-icon-row">
                   <FingerprintIcon />
-                  {busy ? t("Odemykám…") : t("Odemknout otiskem")}
+                  {busy ? (
+                    <span className="unlock-waiting">
+                      {t("Odemykám")}
+                      <UnlockDots />
+                    </span>
+                  ) : (
+                    t("Odemknout otiskem")
+                  )}
                 </span>
               </button>
               <button type="button" className="unlock-text-link" disabled={busy} onClick={() => setUsePassword(true)}>

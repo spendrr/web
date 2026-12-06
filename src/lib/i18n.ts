@@ -210,6 +210,7 @@ const DICT: Record<string, string> = {
   "Dobré ráno": "Good morning",
   "Dobrý večer": "Good evening",
   "Odemykám…": "Unlocking…",
+  "Odemykám": "Unlocking",
   "Odemknout": "Unlock",
   "Nastavit heslo": "Set password",
   "Odemknout otiskem": "Unlock with fingerprint",
