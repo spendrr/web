@@ -21,27 +21,12 @@
 // used to apply here, which meant a compromised release could exfiltrate to
 // its own hardcoded server during any Lightning-address/LNURL send. Fixed
 // 2026-09-17 — see the audit note this closes.
-import { IS_REGTEST, IS_SIGNET } from "../network";
+import { ARK_CONFIG, IS_REGTEST, IS_SIGNET } from "../network";
 
-// Single source of truth for the Ark/esplora endpoints — imported by
-// walletWorkerImpl.ts too, so the allowlist can never drift from the config
-// actually handed to the SDK.
-export const CONFIG = IS_REGTEST
-  ? {
-      // E2E regtest mode only (src/lib/network.ts); dead code in deployed builds.
-      serverAddress: __REGTEST_ARK_URL__,
-      esploraAddress: __REGTEST_ESPLORA_URL__,
-    }
-  : IS_SIGNET
-  ? {
-      // Signet dev mode only (src/lib/network.ts); dead code in deployed builds.
-      serverAddress: "https://ark.signet.2nd.dev",
-      esploraAddress: "https://esplora.signet.2nd.dev",
-    }
-  : {
-      serverAddress: "https://ark.second.tech",
-      esploraAddress: "https://mempool.second.tech/api",
-    };
+// The endpoints live in network.ts (no SDK, no guard code), so the main thread can show
+// them; walletWorkerImpl.ts imports the same object from here, so the allowlist can never
+// drift from the config actually handed to the SDK.
+export const CONFIG = ARK_CONFIG;
 
 // second.tech operates both ark.second.tech (round coordinator) AND
 // mempool.second.tech (the esplora chain source above) — a unilateral exit

@@ -43,7 +43,7 @@ import { getThemePreference, setThemePreference, type ThemePreference } from "..
 import { getBgGlowEnabled, setBgGlowEnabled } from "../lib/ui/bgGlow";
 import { getColorTheme, setColorTheme, type ColorTheme } from "../lib/ui/colorTheme";
 import { getDesignVersion, setDesignVersion, useDesignVersion, type DesignVersion } from "../lib/ui/designVersion";
-import { APP_NETWORK } from "../lib/network";
+import { APP_NETWORK, ARK_CONFIG, NETWORK_LABEL } from "../lib/network";
 import { formatCallLogHeader } from "../lib/wallet/callLogHeader";
 import {
   clearPendingVtxoRefresh,
@@ -919,11 +919,11 @@ function WalletSection({ wallet, onNavigate }: { wallet: WalletClient; onNavigat
         <div className="settings-label settings-label--section">{t("Peněženka")}</div>
         <div className="info-row">
           <span>Ark server</span>
-          <code>ark.second.tech</code>
+          <code>{new URL(ARK_CONFIG.serverAddress).host}</code>
         </div>
         <div className="info-row">
           <span>{t("Síť")}</span>
-          <code>mainnet</code>
+          <code>{NETWORK_LABEL}</code>
         </div>
         <div className="info-row">
           <span>Fingerprint</span>
