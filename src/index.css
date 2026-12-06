@@ -99,6 +99,10 @@
   color-scheme: light dark;
   color: var(--text);
   background: var(--bg);
+  /* A sheet locks the body (useBodyScrollLock: position fixed), which removes
+     a classic desktop scrollbar and widens the layout, so the whole page
+     jumped sideways on every sheet open. Always reserve the gutter. */
+  scrollbar-gutter: stable;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
