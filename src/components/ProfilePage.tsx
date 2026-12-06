@@ -25,7 +25,7 @@ function ReportPhotoLink() {
   const t = useT();
   const lang = useLang();
   return (
-    <a className="sht-link" href={lang === "en" ? "/learn/en#nahlasit" : "/learn#nahlasit"} target="_blank" rel="noopener">
+    <a className="sht-link" href={lang === "en" ? "/terms/en#fotky" : "/terms#fotky"} target="_blank" rel="noopener">
       {t("Nahlásit fotku")}
     </a>
   );
