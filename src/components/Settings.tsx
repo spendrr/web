@@ -67,7 +67,6 @@ import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { getBackupEngineNote, getLastBackupStatus } from "../lib/backup/backup";
 import { isHapticsEnabled, isHapticsSupported, setHapticsEnabled } from "../lib/ui/haptics";
 import { useMotionOn, withViewTransition } from "../lib/ui/motion";
-import { flushSync } from "react-dom";
 import {
   setChatEnabled,
   setChatPushSettings,
