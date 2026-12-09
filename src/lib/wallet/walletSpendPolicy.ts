@@ -120,9 +120,7 @@ export const WALLET_SEND_METHODS: ReadonlySet<string> = new Set([
   "sendArkoorPayment",
   "sendOnchain",
   "payLightningInvoice",
-  "payLightningAddress",
   "payLightningOffer",
-  "payLnurl",
 ]);
 
 // Always require a SpendAuth, whatever the arguments say:
@@ -212,8 +210,6 @@ export function sendAmountSats(method: string, args: unknown[]): number | null {
     case "sendOnchain":
     case "sendArkoorPayment":
       return positiveNumber(args[1]);
-    case "payLightningAddress":
-    case "payLnurl":
     case "payLightningOffer":
       return positiveNumber(first?.amountSats);
     case "payLightningInvoice": {

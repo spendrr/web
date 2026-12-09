@@ -14,7 +14,6 @@ import {
   fetchViaIndependentEsplora,
   rememberExitAnswer,
   independentEsploraFailed,
-  arbitraryDomain,
   isAllowedHost,
   isAllowedSameOriginRequest,
   redirectEsploraUrl,
@@ -289,25 +288,9 @@ describe("withoutEsploraRetry (bark's esplora retry panics on wasm)", () => {
   });
 });
 
-describe("arbitraryDomain exceptions", () => {
-  it("the recipient's domain covers its subdomains", () => {
-    const release = arbitraryDomain.allow(["walletofsatoshi.com"]);
-    expect(isAllowedHost("api.walletofsatoshi.com")).toBe(true);
-    release();
-    expect(isAllowedHost("api.walletofsatoshi.com")).toBe(false);
-  });
-
-  it("a callback host is allowed exactly, not its subdomains or siblings", () => {
-    const release = arbitraryDomain.allowExact(["livingroomofsatoshi.com"]);
-    expect(isAllowedHost("livingroomofsatoshi.com")).toBe(true);
-    expect(isAllowedHost("evil.livingroomofsatoshi.com")).toBe(false);
-    release();
-    expect(isAllowedHost("livingroomofsatoshi.com")).toBe(false);
-  });
-
-  it("a callback on a shared suffix does not open its siblings", () => {
-    const release = arbitraryDomain.allowExact(["workers.dev"]);
-    expect(isAllowedHost("attacker.workers.dev")).toBe(false);
-    release();
+describe("hosts outside the wallet's own", () => {
+  it("are refused, there is no way to open one", () => {
+    expect(isAllowedHost("ark.second.tech")).toBe(true);
+    for (const host of ["walletofsatoshi.com", "api.walletofsatoshi.com", "attacker.workers.dev"]) expect(isAllowedHost(host)).toBe(false);
   });
 });

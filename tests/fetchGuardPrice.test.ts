@@ -147,6 +147,7 @@ describe("fetch-guard: which workers may start", () => {
       "https://spendrr.app/assets/wallet.worker-abc.js",
       "https://spendrr.app/assets/chat.worker-abc.js",
       "https://spendrr.app/assets/backup.worker-abc.js",
+      "https://spendrr.app/assets/lnurl.worker-abc.js",
     ]) {
       expect(() => new Worker(ok, { type: "module" }), ok).not.toThrow();
     }

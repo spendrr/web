@@ -11,16 +11,9 @@
 // this worker's own network APIs. Patch all of them into an allowlist so a
 // compromised @secondts/bark release can't silently exfiltrate the seed to
 // an arbitrary host on every unlock/sync/maintenance call: those only ever
-// need the Ark server and the esplora endpoint below, so those two hosts
-// are always allowed. Sending to a Lightning address or LNURL is the one
-// legitimate case that needs to resolve a recipient-chosen domain — that's
-// allowed only for the duration of the specific call that needs it, and only
-// for the specific host(s) that call's own destination names (see
-// arbitraryDomain.allow() below), not for the whole call and not for every
-// host on the internet: a blanket "any host while this call runs" bypass
-// used to apply here, which meant a compromised release could exfiltrate to
-// its own hardcoded server during any Lightning-address/LNURL send. Fixed
-// 2026-09-17 — see the audit note this closes.
+// need the Ark server and the esplora endpoints below. Lightning addresses and
+// LNURL name hosts of their own; those requests are made by the seedless lnurl
+// worker, never here.
 import { ARK_CONFIG, IS_REGTEST, IS_SIGNET } from "../network";
 
 // The endpoints live in network.ts (no SDK, no guard code), so the main thread can show
@@ -567,70 +560,11 @@ const ALWAYS_ALLOWED_HOSTS = new Set(
   [CONFIG.serverAddress, CONFIG.esploraAddress, ...INDEPENDENT_ESPLORA_ADDRESSES].map((v) => new URL(v).host),
 );
 
-// Stack of host-sets currently exempted from the allowlist — see
-// arbitraryDomain.allow() below. A stack rather than a single set is just a
-// safety margin: walletWorkerImpl.ts's own FIFO queue means at most one
-// wallet.* call ever runs at a time, so in practice this never holds more
-// than one entry, but nothing here depends on that staying true.
-const arbitraryDomainStack: Set<string>[] = [];
-
-// walletWorkerImpl.ts owns which methods qualify (payLightningAddress,
-// payLnurl) and — this is the part that used to be missing — which host(s)
-// each specific call actually needs, derived from the destination it's
-// paying (the lightning address's own domain, or the host a raw LNURL
-// bech32-decodes to). Exposing an allow() scoped to exactly those hosts,
-// rather than a bare counter that disabled the whole allowlist, is what
-// keeps a compromised @secondts/bark release from exfiltrating to an
-// unrelated, hardcoded host during the one window that has to tolerate a
-// recipient-chosen domain at all.
-export const arbitraryDomain = {
-  allow(hosts: Iterable<string>): () => void {
-    return pushEntry(arbitraryDomainStack, hosts);
-  },
-  // For a host the recipient's own document named (LNURL callback): that exact
-  // host only, never its subdomains, so a callback on a shared suffix such as
-  // workers.dev does not open every sibling under it.
-  allowExact(hosts: Iterable<string>): () => void {
-    return pushEntry(arbitraryExactStack, hosts);
-  },
-};
-
-const arbitraryExactStack: Set<string>[] = [];
-
-function pushEntry(stack: Set<string>[], hosts: Iterable<string>): () => void {
-  const entry = new Set(hosts);
-  stack.push(entry);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const idx = stack.lastIndexOf(entry);
-    if (idx !== -1) stack.splice(idx, 1);
-  };
-}
-
-// A host matches an exception entry if it's that exact host, or a subdomain
-// of it (`api.domain.com` for an entry of `domain.com`). LNURL-pay's own spec
-// (LUD-06) lets a provider's callback URL live on a different host than the
-// one the address/LNURL first resolves to — in practice that's routinely a
-// same-provider subdomain (a CDN or API host), not an unrelated domain. This
-// still refuses every host outside the recipient's own domain, which is the
-// actual gap being closed here.
-function matchesArbitraryDomainEntry(host: string, entry: string): boolean {
-  return host === entry || host.endsWith(`.${entry}`);
-}
-
+// Nothing else, ever: recipients' and websites' own hosts are the lnurl
+// worker's business (src/lib/lnurl/), and public/_headers holds the browser to
+// the same list.
 export function isAllowedHost(host: string): boolean {
-  if (ALWAYS_ALLOWED_HOSTS.has(host)) return true;
-  for (const entrySet of arbitraryDomainStack) {
-    for (const entry of entrySet) {
-      if (matchesArbitraryDomainEntry(host, entry)) return true;
-    }
-  }
-  for (const entrySet of arbitraryExactStack) {
-    if (entrySet.has(host)) return true;
-  }
-  return false;
+  return ALWAYS_ALLOWED_HOSTS.has(host);
 }
 
 // Same-origin is NOT a free pass in this realm. This app's own Worker has
