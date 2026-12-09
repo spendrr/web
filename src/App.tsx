@@ -61,7 +61,7 @@ import { restoreIntentForOnboarding, shouldAttemptRestore } from "./lib/backup/r
 
 import MnemonicGrid from "./components/MnemonicGrid";
 import ImportSeedForm from "./components/ImportSeedForm";
-import Dashboard from "./components/Dashboard";
+import Dashboard, { type AppShortcut } from "./components/Dashboard";
 import GiftClaimModal from "./components/GiftClaimModal";
 import GiftPasswordModal from "./components/GiftPasswordModal";
 import { ErrorCircleIcon, EyeIcon, WarningIcon } from "./components/BannerIcons";
@@ -103,7 +103,10 @@ const ONCHAIN_BLOAT_FIX_KEY = "btc-wallet-onchain-bloat-fixed-v1";
 // dashboard replaces it (V2 unlock screen only). Only ever spent *after* the
 // wallet is already open, never before the password is verified, so the
 // animation can't claim a success that hasn't happened.
-const UNLOCK_CELEBRATION_MS = 700;
+const UNLOCK_CELEBRATION_MS = 500;
+
+// The query keys of the manifest's app shortcuts (public/manifest*.json).
+const APP_SHORTCUTS: readonly AppShortcut[] = ["pay", "scan", "receive"];
 
 // A lock by hand (the double tap): the unlock screen comes in with the padlock
 // still open, this long, and then it closes (the unlock played backwards).
@@ -195,6 +198,14 @@ function App() {
   // Set by the V2 unlock paths only: play the padlock-opening celebration
   // before swapping to the dashboard.
   const celebrateUnlockRef = useRef(false);
+  // Opened from an app shortcut (manifest `shortcuts`): its screen opens once the wallet is.
+  const [shortcut, setShortcut] = useState<AppShortcut | null>(null);
+  // Whether the next unlock screen may ask for the fingerprint by itself, once: true on app open and after an
+  // inactivity lock. A hand lock, a lost worker and any unlock attempt turn it off, so a cancel never loops.
+  const autoBiometricRef = useRef(true);
+  // The fingerprint dialog is open: busy (nothing else may start), but not yet unlocking.
+  const [awaitingFinger, setAwaitingFinger] = useState(false);
+  const biometricPendingRef = useRef(false);
   const lockCloseTimerRef = useRef<number | null>(null);
   // The "skip the backup?" sheet on the backup intro.
   const [skipBackupSheet, setSkipBackupSheet] = useState(false);
@@ -279,6 +290,17 @@ function App() {
     // screen, instead of staring at the loading spinner for the entire
     // download+instantiation first.
     ensureWasm();
+    const query = new URLSearchParams(window.location.search);
+    const fromShortcut = window.location.pathname === "/" ? APP_SHORTCUTS.find((s) => query.has(s)) : undefined;
+    if (fromShortcut) {
+      // Scrubbed so a later reload is an ordinary open.
+      try {
+        window.history.replaceState(null, "", "/");
+      } catch {
+        /* ignore */
+      }
+      setShortcut(fromShortcut);
+    }
     if (isGiftPath(window.location.pathname)) {
       const decoded = decodeGiftFragment(window.location.hash);
       // Scrub the fragment immediately, before the claim flow even starts —
@@ -335,6 +357,8 @@ function App() {
         localStorage.setItem(ONCHAIN_BLOAT_FIX_KEY, "1");
       }
       // A passwordless gift wallet (deviceVault.ts) counts as a wallet: the unlock screen opens it by itself.
+      // Without a wallet there is nothing to pay from, also not after creating one.
+      if (!hasAnyVault) setShortcut(null);
       setScreen(hasAnyVault ? { kind: "unlock" } : { kind: "onboarding" });
     })();
   }, []);
@@ -396,6 +420,7 @@ function App() {
       // worker, and when that one fails too (offline, its script can't load)
       // its reason used to overwrite the one that actually explains the lock.
       setWorkerLostReason((current) => current ?? reason);
+      autoBiometricRef.current = false;
       setScreen({ kind: "unlock" });
     });
     return () => setWorkerLostHandler(null);
@@ -436,6 +461,7 @@ function App() {
         timer = window.setTimeout(lock, 2000);
         return;
       }
+      autoBiometricRef.current = true;
       setScreen({ kind: "unlock" });
     };
     const scheduleLock = () => {
@@ -991,6 +1017,7 @@ function App() {
   // motion.
   const lockByHand = useCallback(() => {
     if (loadVault() === null && hasDeviceVault()) setDeviceLocked(true);
+    autoBiometricRef.current = false;
     const plain = () => setScreen({ kind: "unlock" });
     if (prefersReducedMotion() || document.hidden) {
       plain();
@@ -1015,7 +1042,13 @@ function App() {
     }
   }, []);
 
-  const unlockBiometric = useCallback(async () => {
+  // `auto`: asked without a tap, so a cancelled or refused dialog just leaves the button, with no error.
+  const unlockBiometric = useCallback(async (auto: boolean) => {
+    // The button stays enabled under the dialog, so a second tap is dropped here.
+    if (biometricPendingRef.current) return;
+    biometricPendingRef.current = true;
+    autoBiometricRef.current = false;
+    setAwaitingFinger(true);
     setJustOnboarded(false);
     setBusy(true);
     setError(null);
@@ -1032,16 +1065,29 @@ function App() {
         setOpenElsewhere(true);
         return;
       }
-      const unwrap = await unlockWithBiometric();
+      let unwrap: Awaited<ReturnType<typeof unlockWithBiometric>>;
+      try {
+        unwrap = await unlockWithBiometric();
+      } catch (e) {
+        if (auto) return;
+        throw e;
+      }
+      setAwaitingFinger(false);
       await openSession({ kind: "bioVault", ...unwrap }, false);
     } catch (e) {
       setError(describeOpenError(e));
     } finally {
+      biometricPendingRef.current = false;
+      setAwaitingFinger(false);
       celebrateUnlockRef.current = false;
       setUnlockOpened(false);
       setBusy(false);
     }
   }, [openSession, describeOpenError]);
+
+  const autoUnlockBiometric = useCallback(() => {
+    if (autoBiometricRef.current) void unlockBiometric(true);
+  }, [unlockBiometric]);
 
   // The wallet of a gift link made without a password (deviceVault.ts). Same open path as the fingerprint ("bioVault"):
   // the worker gets the device key and unwraps the seed, this thread never holds it. Opening it on a later start also
@@ -1565,9 +1611,15 @@ function App() {
           error={error}
           workerLostReason={workerLostReason}
           busy={busy}
+          awaitingFinger={awaitingFinger}
           onSubmit={unlock}
           onReset={requestReset}
-          onBiometric={hasBiometricUnlock() ? unlockBiometric : undefined}
+          onBiometric={hasBiometricUnlock() ? () => void unlockBiometric(false) : undefined}
+          onAutoBiometric={
+            hasBiometricUnlock() && !giftClaim && !strandedPw && !showResetConfirm && !openElsewhere
+              ? autoUnlockBiometric
+              : undefined
+          }
           opened={unlockOpened}
         />
         {strandedPw && <GiftPasswordModal password={strandedPw} onDone={() => setStrandedPwDismissed(true)} />}
@@ -1592,6 +1644,8 @@ function App() {
         }}
         giftEncryptionKey={giftEncryptionKeyRef.current}
         giftClaimActive={giftClaim !== null}
+        shortcut={shortcut}
+        onShortcutConsumed={() => setShortcut(null)}
         payRequest={payRequestHandoff}
         onPayRequestConsumed={() => setPayRequestHandoff(null)}
         onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
@@ -1736,9 +1790,11 @@ type UnlockFormProps = {
   onSubmit: (password: string) => void;
   onReset: () => void;
   onBiometric?: () => void;
+  onAutoBiometric?: () => void;
   error: string | null;
   workerLostReason: string | null;
   busy: boolean;
+  awaitingFinger: boolean;
   opened: boolean;
 };
 
@@ -1826,25 +1882,15 @@ function isAutofillInput(ev: Event): boolean {
   return ev.inputType === "insertReplacementText" || ev.inputType === "";
 }
 
-// Same three dots as the sheets' WaitingDots (sheet/PaySheet.css), restyled in
-// App.css so the unlock screen does not load the sheet module.
-function UnlockDots() {
-  return (
-    <span className="unlock-dots" aria-hidden="true">
-      <span />
-      <span />
-      <span />
-    </span>
-  );
-}
-
 function UnlockForm({
   onSubmit,
   onReset,
   onBiometric,
+  onAutoBiometric,
   error,
   workerLostReason,
   busy,
+  awaitingFinger,
   opened,
 }: UnlockFormProps) {
   const t = useT();
@@ -1852,9 +1898,31 @@ function UnlockForm({
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   // With a biometric credential enrolled, the fingerprint is the one-tap
-  // path and the password field waits behind "Použít heslo". Never
-  // auto-prompted: Safari requires a user gesture for WebAuthn.
+  // path and the password field waits behind "Použít heslo". Asked for by
+  // itself where App allows it (onAutoBiometric); the button stays for a
+  // browser that refuses a prompt without a tap.
   const [usePassword, setUsePassword] = useState(!onBiometric);
+
+  // Only for a page the user is looking at: a hidden or unfocused one waits.
+  useEffect(() => {
+    if (!onAutoBiometric || usePassword) return;
+    let timer: number | undefined;
+    // A zero timeout, not a direct call: a cleanup that runs right away (StrictMode) must be able to cancel it.
+    const attempt = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible" && document.hasFocus()) onAutoBiometric();
+      }, 0);
+    };
+    attempt();
+    window.addEventListener("focus", attempt);
+    document.addEventListener("visibilitychange", attempt);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", attempt);
+      document.removeEventListener("visibilitychange", attempt);
+    };
+  }, [onAutoBiometric, usePassword]);
   const shakeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1865,7 +1933,8 @@ function UnlockForm({
     }
   }, [error]);
 
-  const lockState = opened ? "open" : busy ? "busy" : "idle";
+  const unlocking = busy && !awaitingFinger;
+  const lockState = opened ? "open" : unlocking ? "busy" : "idle";
   // Picked once per mount so the heading does not change while typing.
   const [heading] = useState<UnlockHeading>(() => unlockHeading());
 
@@ -1941,18 +2010,11 @@ function UnlockForm({
         <div className="stack">
           {usePassword ? (
             <>
-              <button type="submit" disabled={busy || !password} aria-busy={busy}>
-                {busy ? (
-                  <span className="unlock-waiting">
-                    {t("Odemykám")}
-                    <UnlockDots />
-                  </span>
-                ) : (
-                  t("Odemknout")
-                )}
+              <button type="submit" disabled={busy || !password} aria-busy={unlocking}>
+                {unlocking ? t("Odemykám") : t("Odemknout")}
               </button>
               {onBiometric && (
-                <button type="button" className="secondary" disabled={busy} onClick={onBiometric}>
+                <button type="button" className="secondary" disabled={unlocking} onClick={onBiometric}>
                   <span className="btn-icon-row">
                     <FingerprintIcon />
                     {t("Odemknout otiskem")}
@@ -1962,17 +2024,10 @@ function UnlockForm({
             </>
           ) : (
             <>
-              <button type="button" disabled={busy} aria-busy={busy} onClick={onBiometric}>
+              <button type="button" disabled={unlocking} aria-busy={unlocking} onClick={onBiometric}>
                 <span className="btn-icon-row">
                   <FingerprintIcon />
-                  {busy ? (
-                    <span className="unlock-waiting">
-                      {t("Odemykám")}
-                      <UnlockDots />
-                    </span>
-                  ) : (
-                    t("Odemknout otiskem")
-                  )}
+                  {unlocking ? t("Odemykám") : t("Odemknout otiskem")}
                 </span>
               </button>
               <button type="button" className="unlock-text-link" disabled={busy} onClick={() => setUsePassword(true)}>

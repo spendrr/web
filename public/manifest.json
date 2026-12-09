@@ -4,6 +4,32 @@
   "description": "Non-custodial Bitcoin peněženka nad Ark protokolem (mainnet)",
   "start_url": "/",
   "display": "standalone",
+  "shortcuts": [
+    {
+      "name": "Pay",
+      "url": "/?pay",
+      "icons": [
+        { "src": "/shortcut-pay-round.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/shortcut-pay.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    },
+    {
+      "name": "Scan QR",
+      "url": "/?scan",
+      "icons": [
+        { "src": "/shortcut-scan-round.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/shortcut-scan.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    },
+    {
+      "name": "Receive",
+      "url": "/?receive",
+      "icons": [
+        { "src": "/shortcut-receive-round.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/shortcut-receive.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" }
+      ]
+    }
+  ],
   "background_color": "#f2ede4",
   "theme_color": "#f2ede4",
   "icons": [
