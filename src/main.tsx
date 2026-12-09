@@ -11,6 +11,7 @@ import { applyColorTheme, getColorTheme } from './lib/ui/colorTheme.ts'
 import { applyBgGlow, getBgGlowEnabled } from './lib/ui/bgGlow.ts'
 import { hapticTap } from './lib/ui/haptics.ts'
 import { applyDesignVersion, getDesignVersion } from './lib/ui/designVersion.ts'
+import { initOfflineCacheSync } from './lib/offlineCache.ts'
 import { initMotionDesign } from './lib/ui/motion.ts'
 import { IS_SIGNET } from './lib/network.ts'
 import { warmOwnPhoto } from './lib/names/photo.ts'
@@ -21,6 +22,7 @@ applyTheme(getThemePreference())
 applyColorTheme(getColorTheme())
 applyBgGlow(getBgGlowEnabled())
 applyDesignVersion(getDesignVersion())
+initOfflineCacheSync()
 initMotionDesign()
 warmOwnPhoto()
 

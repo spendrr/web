@@ -85,6 +85,14 @@ The build must stay reproducible (no timestamps or machine values).
   submitted coin. A name proof (31 d) must outlive any push authorization a shard accepts (30 d), or a push
   one would pass as a fresh name proof (`worker/names.ts`, `PUSH_AUTH_MAX_LIFETIME_SECONDS`).
 
+**Offline start (`public/sw.js`, `swBuild.ts`, `src/lib/offlineCache.ts`)**
+- An older build never runs after a newer one touched the wallet: the worker drops its build when a navigation
+  returns other HTML, and retires it when a page reports files it does not have (reported as the page starts, only
+  to the controlling worker). Only a navigation answered with the build's own shell lifts a retirement, never a report.
+- Cache Storage is untrusted: every file is checked against the SHA-256 in `sw.js` on download and on read, and
+  answered with the headers baked from `_headers` (headers set only in the dashboard do not reach it). A new file
+  type in `dist/assets` needs `CONTENT_TYPES`. Turn it off with `OFFLINE_CACHE_ALLOWED = false`, never an older `sw.js`.
+
 **Refresh engine, exit, backup**
 - Refresh engine thresholds were agreed with the maintainers: do not change one without asking
   (`src/lib/refreshEngine/`). Locks, submit and completion semantics are in the full notes.

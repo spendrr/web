@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import react from '@vitejs/plugin-react'
 import mkcert from 'vite-plugin-mkcert'
 import { defineConfig, loadEnv, type Connect, type PluginOption } from 'vite'
+import { writeSwBuild } from './swBuild.ts'
 
 // Surfaced in Settings ("O peněžence") so a deployed build can be matched
 // back to the commit it came from — there's no other versioning in this repo
@@ -101,6 +102,17 @@ function donatePagePlugin(): PluginOption {
     writeBundle(options) {
       const dir = options.dir ?? 'dist'
       copyFileSync(join(dir, 'tip.html'), join(dir, 'donate.html'))
+    },
+  }
+}
+
+// Bakes this build's file hashes and headers into dist/sw.js (swBuild.ts).
+function swBuildPlugin(): PluginOption {
+  return {
+    name: 'sw-build',
+    apply: 'build',
+    writeBundle(options) {
+      writeSwBuild(options.dir ?? 'dist')
     },
   }
 }
@@ -346,6 +358,7 @@ export default defineConfig(({ mode }) => {
       buildInfoPlugin(),
       thirdPartyLicensesPlugin(),
       donatePagePlugin(),
+      swBuildPlugin(),
     ],
     build: {
       // tip.html is the standalone tip/donate page (src/tip/), served at /tip by
