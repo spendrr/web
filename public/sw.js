@@ -193,3 +193,387 @@ self.addEventListener("notificationclick", (event) => {
     })(),
   );
 });
+
+// ---- Offline start ----------------------------------------------------------
+// This worker serves exactly ONE build, the one it was shipped with:
+//  - every file is checked against BUILD's SHA-256 when downloaded AND when read back (the page
+//    can write to Cache Storage), and answered with BUILD's headers, so each realm keeps its CSP;
+//  - the cached build is used only when the network fails or does not answer the navigation
+//    in time, and is deleted as soon as another build is seen (a late answer never runs), so an older wallet never runs after a newer one touched the same data.
+// Kill switch: flip to false and deploy; caches are wiped, the registration (and with it the
+// payment and chat push) stays. Turn it off this way, not by reverting to an older sw.js.
+const OFFLINE_CACHE_ALLOWED = true;
+// Filled in by the build (swBuild.ts). Null on the dev server: no offline start there.
+const BUILD = null;
+const BUILD_CACHE_PREFIX = "spendrr-build-";
+const COMPLETE_KEY = "/__sw-complete";
+// A network that looks connected may never answer (weak signal, a VPN with no way out).
+const NAV_TIMEOUT_MS = 5_000;
+const SYNC_FETCH_TIMEOUT_MS = 45_000;
+const SYNC_CONCURRENCY = 4;
+const PINNED_CLIENT_TTL_MS = 60_000;
+
+const offlineBuild = OFFLINE_CACHE_ALLOWED ? BUILD : null;
+const buildCacheName = offlineBuild ? BUILD_CACHE_PREFIX + offlineBuild.version : null;
+// Exists while another build is the last one a page ran: this one must not be opened offline then.
+const RETIRED_CACHE_PREFIX = "spendrr-retired-";
+const retiredCacheName = offlineBuild ? RETIRED_CACHE_PREFIX + offlineBuild.version : null;
+
+let syncInFlight = null;
+let syncAbort = null;
+let generation = 0; // bumped to stop a running sync from completing
+// Documents known to run this build (answered from the cache, or by the network with this
+// build's shell): their /fetch-guard.js comes from the cache without waiting on the network.
+const pinnedClients = new Map();
+
+function inBuild(path) {
+  return offlineBuild !== null && Object.prototype.hasOwnProperty.call(offlineBuild.files, path);
+}
+
+function pin(clientId) {
+  if (!clientId) return;
+  const now = Date.now();
+  for (const [id, at] of pinnedClients) if (now - at > PINNED_CLIENT_TTL_MS) pinnedClients.delete(id);
+  pinnedClients.set(clientId, now);
+}
+
+// A page names the /assets/ files it runs from: one that is not ours means another build ran.
+function runsOtherBuild(running) {
+  return (
+    offlineBuild !== null &&
+    Array.isArray(running) &&
+    running.some((p) => typeof p === "string" && p.startsWith("/assets/") && !inBuild(p))
+  );
+}
+
+// Pinning needs FetchEvent.resultingClientId; this covers a browser without it.
+async function isRootDocument(clientId) {
+  if (pinnedClients.has(clientId)) return true;
+  try {
+    const client = clientId ? await self.clients.get(clientId) : null;
+    if (!client) return false;
+    const path = new URL(client.url).pathname;
+    return path === "/" || path === "/index.html";
+  } catch {
+    return false;
+  }
+}
+
+async function readAll(reader) {
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    size += value.byteLength;
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out.buffer;
+}
+
+function headersOf(path) {
+  return offlineBuild.headers[offlineBuild.files[path][1]];
+}
+
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function stopSync() {
+  generation++;
+  if (syncAbort) syncAbort.abort();
+  syncAbort = null;
+  syncInFlight = null;
+}
+
+async function invalidate() {
+  stopSync();
+  try {
+    if (buildCacheName) await caches.delete(buildCacheName);
+  } catch {
+    // Best-effort.
+  }
+}
+
+async function retire() {
+  stopSync();
+  try {
+    await caches.open(retiredCacheName); // first, so nothing reads the build while it is deleted
+  } catch {
+    // Best-effort.
+  }
+  await invalidate();
+}
+
+// Build caches other than this worker's own. The last two names are from the first beta.
+async function dropCaches(alsoOwn) {
+  try {
+    const names = await caches.keys();
+    await Promise.all(
+      names
+        .filter(
+          (n) =>
+            n === "spendrr-fonts" ||
+            n === "spendrr-sw-state" ||
+            (n.startsWith(BUILD_CACHE_PREFIX) && (alsoOwn || n !== buildCacheName)) ||
+            (n.startsWith(RETIRED_CACHE_PREFIX) && (alsoOwn || n !== retiredCacheName)),
+        )
+        .map((n) => caches.delete(n)),
+    );
+  } catch {
+    // Best-effort.
+  }
+}
+
+async function purge() {
+  stopSync();
+  pinnedClients.clear();
+  await dropCaches(true);
+}
+
+async function isComplete() {
+  if (!buildCacheName || (await caches.has(retiredCacheName))) return false;
+  if (!(await caches.has(buildCacheName))) return false;
+  return !!(await (await caches.open(buildCacheName)).match(COMPLETE_KEY));
+}
+
+// A verified response for a file of this build, or null.
+async function cachedFile(path) {
+  const gen = generation; // changes when the cache is dropped while this read is under way
+  try {
+    if (!(await isComplete())) return null;
+    const hit = await (await caches.open(buildCacheName)).match(path);
+    const body = hit ? await hit.arrayBuffer() : null;
+    const intact = body !== null && (await sha256Hex(body)) === offlineBuild.files[path][0];
+    if (gen !== generation) return null;
+    if (!intact) {
+      await invalidate(); // missing or altered: drop it all, the next sync downloads again
+      return null;
+    }
+    return new Response(body, { status: 200, headers: headersOf(path) });
+  } catch {
+    return null;
+  }
+}
+
+async function download(path, signal) {
+  // Hashed /assets/ names may come from the HTTP cache (no second WASM download). A copy that
+  // does not match, or a request that fails (one racing the page's own load of the same file
+  // can), is tried once more past that cache.
+  const first = path.startsWith("/assets/") ? "default" : "no-store";
+  for (const cacheMode of [first, "reload"]) {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(onAbort, SYNC_FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(path, { cache: cacheMode, redirect: "error", signal: controller.signal });
+      if (res.status !== 200) break;
+      const body = await res.arrayBuffer();
+      if ((await sha256Hex(body)) === offlineBuild.files[path][0]) return body;
+    } catch (e) {
+      if (signal.aborted || cacheMode === "reload") throw e;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+  throw new Error("not this build: " + path);
+}
+
+async function cacheStatus() {
+  return { activeVersion: (await isComplete()) ? offlineBuild.version : null };
+}
+
+async function syncBuildCache() {
+  if (!offlineBuild) return { activeVersion: null };
+  if (syncInFlight) return syncInFlight;
+  const gen = generation;
+  const abort = new AbortController();
+  syncAbort = abort;
+
+  const run = (async () => {
+    try {
+      if ((await caches.has(retiredCacheName)) || (await isComplete())) return await cacheStatus();
+      const cache = await caches.open(buildCacheName);
+      const store = async (path) => {
+        const body = await download(path, abort.signal);
+        if (gen !== generation) throw new Error("sync cancelled");
+        await cache.put(path, new Response(body, { status: 200, headers: headersOf(path) }));
+      };
+      // The unhashed shell first: a server on another build fails here, before the large files.
+      await store("/");
+      await store("/fetch-guard.js");
+      const rest = Object.keys(offlineBuild.files).filter((p) => p !== "/" && p !== "/fetch-guard.js");
+      let next = 0;
+      const worker = async () => {
+        while (next < rest.length) await store(rest[next++]);
+      };
+      await Promise.all(Array.from({ length: SYNC_CONCURRENCY }, worker));
+      if (gen !== generation) throw new Error("sync cancelled");
+      await cache.put(COMPLETE_KEY, new Response("1"));
+      await dropCaches(false);
+    } catch {
+      abort.abort();
+      // A cancelled sync leaves the cache to whoever cancelled it.
+      if (gen === generation) await caches.delete(buildCacheName);
+    } finally {
+      if (syncInFlight === run) syncInFlight = null;
+      if (syncAbort === abort) syncAbort = null;
+    }
+    return cacheStatus();
+  })();
+
+  syncInFlight = run;
+  return run;
+}
+
+self.addEventListener("install", () => {
+  self.skipWaiting?.();
+});
+
+// A new worker is a new build: the older build's cache goes now, also when downloading the
+// new one later fails. Never download here: every request waits for activation to finish.
+self.addEventListener("activate", (event) => {
+  if (!OFFLINE_CACHE_ALLOWED) event.waitUntil(purge());
+  else if (offlineBuild) event.waitUntil(dropCaches(false));
+});
+
+// "spendrr-offline-running" comes as the page starts, before a wallet can be opened, and only
+// to the worker that controls the page. A report never takes a retirement back: a late one
+// from an older tab would. Only a navigation answered with this build's shell does (below).
+// "spendrr-offline-sync" downloads the build; the first beta's pages still send their files in it.
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type !== "spendrr-offline-running" && data.type !== "spendrr-offline-sync") return;
+  const replyPort = event.ports && event.ports[0];
+  event.waitUntil(
+    (async () => {
+      if (runsOtherBuild(data.running)) await retire();
+      const result = data.type === "spendrr-offline-sync" ? await syncBuildCache() : await cacheStatus();
+      if (replyPort) replyPort.postMessage(result);
+    })(),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  if (!offlineBuild) return;
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (req.mode === "navigate") {
+    if (url.pathname !== "/" && url.pathname !== "/index.html") return;
+    event.respondWith(
+      (async () => {
+        // An answer is the status and its whole body (any status but 5xx, which goes to the
+        // cache at once): a stalled body is none.
+        let lost = false; // the cache won: the network answer is cancelled
+        let netRes = null;
+        let reader = null;
+        const cancelNetwork = () => {
+          lost = true;
+          if (reader) reader.cancel().catch(() => {});
+          if (netRes && netRes.body && !netRes.bodyUsed) netRes.body.cancel().catch(() => {});
+        };
+        const network = (async () => {
+          const res = await fetch(req);
+          netRes = res;
+          if (lost) {
+            cancelNetwork();
+            return null;
+          }
+          if (res.status >= 500) return { res, hash: null };
+          const copy = res.clone();
+          reader = copy.body ? copy.body.getReader() : null;
+          const body = reader ? await readAll(reader) : new ArrayBuffer(0);
+          return { res, hash: res.status === 200 ? await sha256Hex(body) : null };
+        })().catch(() => null); // null: offline, or the body broke off
+        let timer;
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(resolve, NAV_TIMEOUT_MS, "timeout");
+        });
+        let answer = await Promise.race([network, timeout]);
+        clearTimeout(timer);
+        let cached = null;
+        if (answer === "timeout") {
+          cached = await cachedFile("/");
+          if (cached) {
+            cancelNetwork();
+            answer = null;
+          } else {
+            answer = await network; // nothing to fall back to: keep waiting
+          }
+        }
+        const res = answer && answer.res;
+        if (res && res.status < 500) {
+          if (res.status === 200) {
+            // Before the page runs: it may be newer than the cache.
+            if (answer.hash === offlineBuild.files["/"][0]) {
+              // This build starts again (a rollback, say): it may be cached once more.
+              try {
+                await caches.delete(retiredCacheName);
+              } catch {
+                // Best-effort.
+              }
+              pin(event.resultingClientId);
+            } else {
+              await invalidate();
+            }
+            event.waitUntil(syncBuildCache());
+          }
+          return res;
+        }
+        cached = cached || (await cachedFile("/"));
+        if (!cached) return res || Response.error();
+        pin(event.resultingClientId);
+        return cached;
+      })(),
+    );
+    return;
+  }
+
+  if (url.pathname === "/fetch-guard.js") {
+    event.respondWith(
+      (async () => {
+        // A page of this build: its own guard, verified, without waiting on the network.
+        if (pinnedClients.has(event.clientId)) {
+          const pinned = await cachedFile("/fetch-guard.js");
+          if (pinned) return pinned;
+        }
+        let res = null;
+        try {
+          res = await fetch(req);
+        } catch {
+          // Offline.
+        }
+        if (res && res.status < 500) return res;
+        // The cached guard only for a page at "/": that navigation went through this worker, so
+        // a cache still here is its build. A page elsewhere (/@name, /g) may be newer.
+        if (await isRootDocument(event.clientId)) {
+          const cached = await cachedFile("/fetch-guard.js");
+          if (cached) return cached;
+        }
+        return res || Response.error();
+      })(),
+    );
+    return;
+  }
+
+  // Hashed assets and fonts: this build's own files from the cache, the rest from the network.
+  if (url.pathname === "/" || !inBuild(url.pathname)) return;
+  event.respondWith(
+    (async () => {
+      return (await cachedFile(url.pathname)) || fetch(req);
+    })(),
+  );
+});
