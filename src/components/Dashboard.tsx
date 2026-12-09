@@ -171,6 +171,7 @@ import "./Dashboard.css";
 import "../motion.css";
 
 type View = "home" | "receive" | "send" | "history";
+export type AppShortcut = "pay" | "scan" | "receive";
 
 // The toast island lives in <body>, outside #root, so it stays above sheets.
 function BodyPortal({ children }: { children: ReactNode }) {
@@ -362,6 +363,8 @@ export default function Dashboard({
   giftClaimActive,
   payRequest,
   onPayRequestConsumed,
+  shortcut,
+  onShortcutConsumed,
 }: {
   wallet: WalletClient;
   onLock: () => void;
@@ -383,6 +386,9 @@ export default function Dashboard({
   // fires once it has been taken, so re-renders can't reopen it.
   payRequest?: { destination: string; amountSats?: number } | null;
   onPayRequestConsumed?: () => void;
+  // An app shortcut: open Send, the camera scanner or Receive, once.
+  shortcut?: AppShortcut | null;
+  onShortcutConsumed?: () => void;
   // True when App.tsx's openWithMnemonic had to fall back to mempool.space
   // because the primary open (against second.tech's own esplora mirror)
   // failed — see walletWorkerGuard.ts's FALLBACK_ESPLORA_ADDRESS. Surfaced
@@ -921,6 +927,12 @@ export default function Dashboard({
     setView("send");
     onPayRequestConsumed?.();
   }, [payRequest, onPayRequestConsumed]);
+  useEffect(() => {
+    if (!shortcut) return;
+    if (shortcut === "scan") setScanner("camera");
+    else setView(shortcut === "pay" ? "send" : "receive");
+    onShortcutConsumed?.();
+  }, [shortcut, onShortcutConsumed]);
   // Leaving Send drops the prefill, so returning to it later is a blank
   // form rather than one still holding somebody else's request.
   useEffect(() => {
