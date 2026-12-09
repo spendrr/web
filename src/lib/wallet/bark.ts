@@ -11,6 +11,7 @@
 // on this side of the boundary at all on the unlock path: the *password*
 // goes into the worker and the seed never comes back out.
 import { isStaleBuild, reloadOnceForNewBuild } from "../connectivity/staleBuild";
+import { pruneCallLogStore } from "./callLogPrune";
 import type {
   ArkInfo,
   Balance,
@@ -693,14 +694,16 @@ function openCallLogDb(): Promise<IDBDatabase | null> {
 // CALL_LOG_FLUSH_DELAY_MS cuts that from ~2 transactions/call to a handful
 // per second regardless of call volume.
 const CALL_LOG_FLUSH_DELAY_MS = 1_000;
-let pendingDbWrites: CallLogEntry[] = [];
+// Keyed by entry id so a call that starts and settles within one flush window
+// collapses into a single store.put() instead of two.
+const pendingDbWrites = new Map<number, CallLogEntry>();
 let dbFlushTimer: number | null = null;
 
 async function flushCallLogDbWrites(): Promise<void> {
   dbFlushTimer = null;
-  if (pendingDbWrites.length === 0) return;
-  const batch = pendingDbWrites;
-  pendingDbWrites = [];
+  if (pendingDbWrites.size === 0) return;
+  const batch = Array.from(pendingDbWrites.values());
+  pendingDbWrites.clear();
   const db = await openCallLogDb();
   if (!db) return;
   try {
@@ -720,12 +723,8 @@ async function flushCallLogDbWrites(): Promise<void> {
 
 function scheduleCallLogDbWrite(entry: CallLogEntry): void {
   // Snapshot, not a live reference: `entry` is mutated in place by settle()
-  // (status/durationMs/error), and a pending write already queued for the
-  // same id would otherwise pick up the later mutation and write the
-  // "settled" version under the earlier "pending" flush — harmless since
-  // they share an id and the store is keyed on it, but the copy keeps this
-  // function's contract (write what was true when called) honest.
-  pendingDbWrites.push({ ...entry });
+  // (status/durationMs/error), so copying keeps each queued write self-contained.
+  pendingDbWrites.set(entry.id, { ...entry });
   if (dbFlushTimer === null) dbFlushTimer = window.setTimeout(() => void flushCallLogDbWrites(), CALL_LOG_FLUSH_DELAY_MS);
 }
 
@@ -738,19 +737,21 @@ if (typeof document !== "undefined") {
   });
 }
 
-async function callLogDbDelete(id: number): Promise<void> {
+async function callLogDbDeleteMany(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
   const db = await openCallLogDb();
   if (!db) return;
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(CALL_LOG_STORE, "readwrite");
-      tx.objectStore(CALL_LOG_STORE).delete(id);
+      const store = tx.objectStore(CALL_LOG_STORE);
+      for (const id of ids) store.delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error("call log transaction aborted"));
     });
   } catch {
-    // Same as callLogDbPut above — best-effort.
+    // Same as flushCallLogDbWrites above — best-effort.
   }
 }
 
@@ -766,32 +767,45 @@ async function callLogDbClear(): Promise<void> {
       tx.onabort = () => reject(tx.error ?? new Error("call log transaction aborted"));
     });
   } catch {
-    // Same as callLogDbPut above — best-effort.
+    // Same as flushCallLogDbWrites above — best-effort.
   }
 }
 
 const callLog: CallLogEntry[] = [];
-let callLogNextId = 1;
+// Entries created in this session; used so lazy loading persisted history
+// neither duplicates them nor rewrites a live "pending" call as interrupted.
+const sessionEntryIds = new Set<number>();
+let callLogLastId = 0;
+let callLogLoadStarted = false;
+let callLogClearEpoch = 0;
 const callLogListeners = new Set<() => void>();
 
-function enforceCallLogCap(): void {
-  while (callLog.length > CALL_LOG_MAX_ENTRIES) {
-    const removed = callLog.shift();
-    if (removed) void callLogDbDelete(removed.id);
-  }
+// Strictly monotonic, timestamp-scaled IDs so new entries never collide with
+// persisted IDs (legacy 1..N or prior sessions) before IndexedDB is loaded.
+function nextCallLogId(): number {
+  const candidate = Date.now() * 1000;
+  callLogLastId = candidate > callLogLastId ? candidate : callLogLastId + 1;
+  return callLogLastId;
 }
 
-// Loads the persisted log at startup: prunes anything past the age cutoff,
-// repairs any entry still "pending" (the tab/worker closed mid-request, so
-// it will never resolve now — left as "pending" it would misleadingly read
-// as still hanging right now instead of just history), and seeds the
-// in-memory array + next id from what's left. Fire-and-forget from module
-// load — getCallLog() reads whatever's in `callLog` at the time, same as
-// any other async-loaded state in this app; the UI updates via
-// notifyCallLog() once this resolves.
+function enforceCallLogCap(): void {
+  const excess = callLog.length - CALL_LOG_MAX_ENTRIES;
+  if (excess <= 0) return;
+  const removed = callLog.splice(0, excess);
+  for (const e of removed) sessionEntryIds.delete(e.id);
+  void callLogDbDeleteMany(removed.map((e) => e.id));
+}
+
+// Loads persisted history on demand (when the diagnostic log is opened): prunes
+// entries past the age cutoff, marks stale "pending" entries from prior
+// sessions as interrupted, and prepends the history ahead of this session's
+// entries. Not run at module load — walking thousands of IndexedDB records on
+// the main thread (~360 ms on desktop, 1-2 s on mobile) otherwise stalls
+// startup for a diagnostic screen almost no session opens.
 async function initCallLog(): Promise<void> {
+  const epoch = callLogClearEpoch;
   const db = await openCallLogDb();
-  if (!db) return;
+  if (!db || epoch !== callLogClearEpoch) return;
   const cutoff = Date.now() - CALL_LOG_MAX_AGE_MS;
   try {
     const loaded = await new Promise<CallLogEntry[]>((resolve, reject) => {
@@ -805,6 +819,8 @@ async function initCallLog(): Promise<void> {
         const e = cursor.value as CallLogEntry;
         if (e.time < cutoff) {
           cursor.delete();
+        } else if (sessionEntryIds.has(e.id)) {
+          // Already live in `callLog` for this session.
         } else if (e.status === "pending") {
           const fixed: CallLogEntry = { ...e, status: "error", error: "Přerušeno (appka byla zavřena)" };
           cursor.update(fixed);
@@ -818,34 +834,49 @@ async function initCallLog(): Promise<void> {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error("call log transaction aborted"));
     });
-    callLog.push(...loaded);
+    if (epoch !== callLogClearEpoch || loaded.length === 0) return;
+    // Merge without spreading 20k arguments into unshift().
+    const current = callLog.slice();
+    callLog.length = 0;
+    for (const e of loaded) callLog.push(e);
+    for (const e of current) callLog.push(e);
     enforceCallLogCap();
-    callLogNextId = callLog.reduce((max, e) => Math.max(max, e.id), 0) + 1;
     notifyCallLog();
   } catch {
     // Best-effort — an empty in-memory log for this session is a fine
     // fallback for a diagnostic feature.
   }
 }
-// Deferred to idle time, not fired immediately at module load: this is a
-// diagnostic-only feature, but its cursor walk runs on the main thread (this
-// module lives there, unlike the actual wallet.* calls) and after even a few
-// days of continuous background polling (~2 calls/8s) the log routinely
-// holds thousands of entries — measured at ~360ms to walk 15k records on a
-// fast desktop, worse on a phone. Running that eagerly landed it squarely on
-// top of the app's own startup render (fetchBalanceAndHistory's result
-// arriving and React committing it), which is what actually made the
-// balance/history look like they'd gotten slower to appear after this
-// feature shipped — the wallet.* calls themselves were never affected (they
-// run in the worker thread), only the main thread's ability to promptly
-// process their results while busy with this cursor walk. requestIdleCallback
-// waits for a genuine gap after the critical rendering work; the setTimeout
-// fallback (Safari has no requestIdleCallback) at least yields past the
-// current task instead of running synchronously inline with it.
+
+function ensureCallLogLoaded(): void {
+  if (callLogLoadStarted) return;
+  callLogLoadStarted = true;
+  void initCallLog();
+}
+
+// Keeps the persisted store bounded by age and count even when the user never
+// opens Settings → call log. Runs key-only operations (zero value reads) so it
+// never stalls startup like the full cursor walk used to.
+async function pruneCallLogDb(): Promise<void> {
+  if (callLogLoadStarted) return;
+  const db = await openCallLogDb();
+  if (!db || callLogLoadStarted) return;
+  try {
+    await pruneCallLogStore(db, {
+      storeName: CALL_LOG_STORE,
+      timeIndex: "time",
+      cutoff: Date.now() - CALL_LOG_MAX_AGE_MS,
+      maxEntries: CALL_LOG_MAX_ENTRIES,
+    });
+  } catch {
+    // Best-effort diagnostic maintenance.
+  }
+}
+
 if (typeof requestIdleCallback === "function") {
-  requestIdleCallback(() => void initCallLog());
-} else {
-  setTimeout(() => void initCallLog(), 0);
+  requestIdleCallback(() => void pruneCallLogDb());
+} else if (typeof setTimeout === "function") {
+  setTimeout(() => void pruneCallLogDb(), 5_000);
 }
 
 function notifyCallLog(): void {
@@ -858,11 +889,19 @@ export function getCallLog(): readonly CallLogEntry[] {
 
 export function subscribeCallLog(cb: () => void): () => void {
   callLogListeners.add(cb);
+  ensureCallLogLoaded();
   return () => callLogListeners.delete(cb);
 }
 
 export function clearCallLog(): void {
+  callLogClearEpoch++;
   callLog.length = 0;
+  sessionEntryIds.clear();
+  pendingDbWrites.clear();
+  if (dbFlushTimer !== null) {
+    window.clearTimeout(dbFlushTimer);
+    dbFlushTimer = null;
+  }
   notifyCallLog();
   void callLogDbClear();
 }
@@ -894,19 +933,22 @@ function sanitizeArgs(args: unknown): unknown[] | undefined {
 function request(payload: Record<string, unknown>, timeoutMs?: number, transfer: Transferable[] = []): Promise<unknown> {
   const effectiveTimeoutMs = timeoutMs ?? watchdogOverrideMs ?? WORKER_REQUEST_TIMEOUT_MS;
   const id = nextRequestId++;
+  const entryEpoch = callLogClearEpoch;
   const logEntry: CallLogEntry = {
-    id: callLogNextId++,
+    id: nextCallLogId(),
     time: Date.now(),
     label: describePayload(payload),
     args: payload.type === "call" ? sanitizeArgs(payload.args) : undefined,
     status: "pending",
   };
+  sessionEntryIds.add(logEntry.id);
   callLog.push(logEntry);
   enforceCallLogCap();
   notifyCallLog();
   scheduleCallLogDbWrite(logEntry);
   const startedAt = performance.now();
   const settle = (status: "ok" | "error", error?: string): void => {
+    if (entryEpoch !== callLogClearEpoch) return;
     logEntry.status = status;
     logEntry.durationMs = Math.round(performance.now() - startedAt);
     if (error !== undefined) logEntry.error = error;
