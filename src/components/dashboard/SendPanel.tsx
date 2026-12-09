@@ -41,12 +41,14 @@ import {
   TIMEOUT_MESSAGE,
 } from "../../lib/wallet/walletCall";
 import { useDesignVersion } from "../../lib/ui/designVersion";
+import { lnurlFailureText, requestLnurlInvoice } from "../../lib/lnurl/lnurlClient";
 import { sendPageOn, useSendPage } from "../../lib/send/sendPage";
 import { useQuickPay } from "../../lib/send/quickPayGate";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { chargeQuick, refundQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
 import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLimitsStatus } from "../../lib/wallet/spendLimitsClient";
 import { surfaceError } from "../../lib/appErrors";
+import { parseLnurlAuth, type LnurlAuthRequest } from "../../lib/auth/lnurlAuthRequest";
 import { isOffline } from "../../lib/connectivity/connectivity";
 import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
 import Avatar from "../Avatar";
@@ -464,6 +466,7 @@ export function SendPanel({
   initialDestination,
   initialAmountSats,
   onSendComplete,
+  onLnurlAuth,
   onExit,
 }: {
   wallet: WalletClient;
@@ -509,6 +512,8 @@ export function SendPanel({
   // Motion design: called after a send that definitely went through, so the
   // parent can take the user home (the island toast confirms it there).
   onSendComplete?: () => void;
+  // LNURL-auth: a login link typed or pasted here is not a payment; it goes to the login sheet.
+  onLnurlAuth?: (req: LnurlAuthRequest) => void;
   // The page: its own back link (the amount step goes back to the recipient
   // step first), so the Dashboard's is not shown. Takes the user home.
   onExit?: () => void;
@@ -650,6 +655,14 @@ export function SendPanel({
   // A ₿ name the BIP 353 path does not take must not fall through as a Lightning
   // address (the ₿ is dropped by normalizeDestination): invalid, never unchecked.
   const bipMalformed = bip353On && nameQuery === null && bipTarget === null && isExplicitBip353(destination);
+  // LNURL-auth: a login link, not a payment. Handed to the login sheet and the field is cleared.
+  const authReq = useMemo(() => (onLnurlAuth ? parseLnurlAuth(destination) : null), [onLnurlAuth, destination]);
+  useEffect(() => {
+    if (!authReq || !onLnurlAuth) return;
+    onLnurlAuth(authReq);
+    setDestination("");
+    setResolvedKind(null);
+  }, [authReq, onLnurlAuth]);
   const staticKind = useMemo(() => {
     if (nameQuery !== null || bipActive) return null;
     const trimmed = normalizeDestination(destination);
@@ -904,7 +917,8 @@ export function SendPanel({
   // "invalid" when that call timed out.
   useEffect(() => {
     const trimmed = normalizeDestination(destination);
-    if (!trimmed || staticKind || nameQuery !== null || bipActive || localKind === "ark") return;
+    // A login link is handed to its sheet and cleared; a late "invalid" for it would land on the empty field.
+    if (!trimmed || staticKind || nameQuery !== null || bipActive || localKind === "ark" || authReq) return;
     let cancelled = false;
     void isValidMainnetBitcoinAddress(trimmed).then((looksOnchain) => {
       if (!cancelled) setResolvedKind(looksOnchain ? "onchain" : "invalid");
@@ -912,7 +926,7 @@ export function SendPanel({
     return () => {
       cancelled = true;
     };
-  }, [destination, staticKind, nameQuery, bipActive, localKind]);
+  }, [destination, staticKind, nameQuery, bipActive, localKind, authReq]);
 
   // The SDK's opinion on a well-formed Ark address, debounced. Only "no" is
   // acted on. Bounded by withTimeout for the reason it always was: the worker
@@ -1116,9 +1130,13 @@ export function SendPanel({
         const outcome = describeSendStatus(status, t, lang);
         if (outcome.indeterminate) indeterminateText = outcome.text;
         else if (!outcome.ok) throw new Error(outcome.text);
-      } else if (planKind === "lightning-address") {
+      } else if (planKind === "lightning-address" || planKind === "lnurl") {
+        // The lnurl worker fetches the invoice and the wallet only pays it. Until
+        // that call nothing has moved, so a failure here is a plain failure.
+        const fetched = await requestLnurlInvoice(trimmed, amountSats as number);
+        if (!fetched.ok) throw new Error(lnurlFailureText(fetched.failure, t));
         const status = await withTimeout(
-          spender.payLightningAddress({ lightningAddress: trimmed, amountSats: amountSats as number, wait: true }),
+          spender.payLightningInvoice({ invoice: fetched.invoice, wait: true }),
           SEND_WATCHDOG_MS,
           t(TIMEOUT_MESSAGE),
         );
@@ -1141,18 +1159,6 @@ export function SendPanel({
         else {
           // A reusable offer goes to Recent (a ₿name is kept as the name instead, below).
           if (!plan.bip353) logLnAddress(trimmed);
-        }
-      } else if (planKind === "lnurl") {
-        const status = await withTimeout(
-          spender.payLnurl({ lnurl: trimmed, amountSats: amountSats as number, wait: true }),
-          SEND_WATCHDOG_MS,
-          t(TIMEOUT_MESSAGE),
-        );
-        const outcome = describeSendStatus(status, t, lang);
-        if (outcome.indeterminate) indeterminateText = outcome.text;
-        else if (!outcome.ok) throw new Error(outcome.text);
-        else {
-          logLnAddress(trimmed);
         }
       } else if (planKind === "ark") {
         await withTimeout(spender.sendArkoorPayment(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));

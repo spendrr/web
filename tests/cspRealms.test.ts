@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { ALL_CHAT_RELAYS } from "../src/lib/chat/relays";
 import { PUBLIC_PRICE_URL } from "../src/lib/price";
 import { allPublicDataUrls } from "../src/lib/publicData";
+import { CONFIG, INDEPENDENT_ESPLORA_ADDRESSES } from "../src/lib/wallet/walletWorkerGuard";
 
 interface Line {
   detach: boolean;
@@ -90,16 +91,19 @@ describe("per-realm CSP in public/_headers", () => {
     }
   });
 
-  it("the wallet worker is the only realm with open https and wasm", () => {
-    const csp = cspOf(ruleFor("/assets/wallet.worker-*"));
-    expect(directive(csp, "connect-src")).toContain("https:");
-    expect(directive(csp, "script-src")).toContain("'wasm-unsafe-eval'");
+  it("the wallet worker reaches the Ark and esplora hosts and nothing else", () => {
+    const connect = directive(cspOf(ruleFor("/assets/wallet.worker-*")), "connect-src");
+    const hosts = [CONFIG.serverAddress, CONFIG.esploraAddress, ...INDEPENDENT_ESPLORA_ADDRESSES].map((u) => `https://${new URL(u).host}`);
+    expect(connect).toEqual(["'self'", ...hosts]);
+  });
+
+  it("only the lnurl worker has open https, only the wallet worker wasm", () => {
+    expect(directive(cspOf(ruleFor("/assets/lnurl.worker-*")), "connect-src")).toContain("https:");
     for (const rule of rules) {
-      if (rule.path === "/assets/wallet.worker-*") continue;
       if (!rule.lines.some((l) => !l.detach && l.name === "Content-Security-Policy")) continue;
-      const other = cspOf(rule);
-      expect(directive(other, "connect-src"), rule.path).not.toContain("https:");
-      expect(directive(other, "script-src"), rule.path).not.toContain("'wasm-unsafe-eval'");
+      const csp = cspOf(rule);
+      if (rule.path !== "/assets/lnurl.worker-*") expect(directive(csp, "connect-src"), rule.path).not.toContain("https:");
+      if (rule.path !== "/assets/wallet.worker-*") expect(directive(csp, "script-src"), rule.path).not.toContain("'wasm-unsafe-eval'");
     }
   });
 

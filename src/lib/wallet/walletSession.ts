@@ -156,6 +156,10 @@ export const REFRESH_INPUTS_UNAVAILABLE = "REFRESH_INPUTS_UNAVAILABLE";
 // engine drops such a tick without a log entry and never counts a submit
 // that died this way as sent.
 export const WALLET_NOT_OPEN = "Wallet not open";
+// LNURL-auth outcomes (walletWorkerImpl.ts lnurlLogin). REFUSED may be followed by ": <the site's reason>".
+export const LNURL_AUTH_BAD_REQUEST = "LNURL_AUTH_BAD_REQUEST";
+export const LNURL_AUTH_UNREACHABLE = "LNURL_AUTH_UNREACHABLE";
+export const LNURL_AUTH_REFUSED = "LNURL_AUTH_REFUSED";
 // What a deliberate lock rejects the calls it cut with (bark.ts, dropWorkerForLock):
 // read-only work that never finished. Treated like WALLET_NOT_OPEN.
 export const WALLET_LOCKED_MESSAGE = "Wallet locked.";

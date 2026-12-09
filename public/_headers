@@ -6,9 +6,8 @@
 #     data.spendrr.app that fetch-guard.js allows (tests/cspRealms.test.ts keeps the
 #     two equal). The main thread is where react and the other dependencies run, so
 #     this is the line that stops a compromised one sending data to a third host.
-#   - wallet worker: any https host. Lightning addresses and LNURL name arbitrary
-#     domains (ARBITRARY_DOMAIN_METHODS); the worker's own guard narrows it to
-#     the Ark and esplora hosts outside those calls. Only realm with 'wasm-unsafe-eval'.
+#   - wallet worker: the Ark server and the esplora hosts, nothing else
+#     (walletWorkerGuard.ts, tests/cspRealms.test.ts). Only realm with 'wasm-unsafe-eval'.
 #   - chat worker: the fixed relay list (src/lib/chat/relays.ts, tests/cspRealms.test.ts).
 # Profile photos (src/lib/names/photo.ts) are the one third-host image source.
 # Cloudflare sends BOTH headers when two rules set one (the browser enforces
@@ -26,11 +25,17 @@
 # The wallet worker, also started a second time for gifts (same script).
 /assets/wallet.worker-*
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https:
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://ark.second.tech https://mempool.second.tech https://mempool.space https://blockstream.info
 
 /assets/chat.worker-*
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://purplepag.es wss://nostr.mom wss://nostr.wine wss://offchain.pub wss://relay.snort.social wss://relay.satlantis.io
+
+# The lnurl worker (src/lib/lnurl/lnurl.worker.ts): LNURL pay and login ask
+# whatever host the recipient or website chose. No seed, no wasm, no storage.
+/assets/lnurl.worker-*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https:
 
 # The backup worker (src/lib/backup/backup.worker.ts) holds the whole plaintext bundle and the backup key for one
 # cycle and never touches the network: the main thread makes every request.

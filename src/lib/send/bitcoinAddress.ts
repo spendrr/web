@@ -13,9 +13,7 @@
 // base58check — checksum verification only, not full script decoding.
 
 // Exported (not just used locally) so lnurl.ts can decode a raw LNURL bech32
-// string without a second hand-rolled copy of the same checksum algorithm —
-// see that file for why it needs to (narrowing the wallet worker's network
-// allowlist exception for payLnurl to the host the LNURL actually encodes).
+// string without a second hand-rolled copy of the same checksum algorithm.
 import { IS_REGTEST, IS_SIGNET } from "../network";
 
 // bech32 human-readable part of this build's network.

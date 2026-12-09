@@ -3168,6 +3168,19 @@ button.qr-torch-a11y {
   stroke-width: 2.6;
 }
 
+.lnurl-auth-error {
+  color: var(--danger);
+}
+
+.lnurl-auth-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Send button doubling as Paste (beta): both labels share one grid cell and
    cross-fade, so the button keeps its size and the swap is a fade, not a jump. */
 /* Block-level grid, not inline-grid: an inline box adds a baseline strut under

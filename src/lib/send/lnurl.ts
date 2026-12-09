@@ -1,9 +1,5 @@
-// Decodes a raw LNURL-pay link (`lnurl1…`, per LUD-01/BIP173 bech32) far
-// enough to read the host it points at — nothing else about it. This exists
-// solely to narrow the wallet worker's network-allowlist exception for
-// payLnurl (see walletWorkerGuard.ts's arbitraryDomain) to the one host the
-// call actually needs, instead of the "any host" bypass that used to apply
-// for the whole call.
+// Decodes a raw LNURL-pay link (`lnurl1…`, per LUD-01/BIP173 bech32): the URL
+// it encodes, or just its host for display and for the typo filter.
 //
 // Not a general bech32 decoder: LUD-01 explicitly lifts BIP173's 90-character
 // length cap (a real LNURL routinely exceeds it) and only ever uses plain
@@ -14,10 +10,7 @@ import { BECH32_CHARSET, BECH32_CONST, bech32HrpExpand, bech32Polymod, convertBi
 
 // Returns the host the LNURL decodes to, or null for anything that isn't a
 // well-formed `lnurl1…` string — including a checksum mismatch, a non-UTF8
-// payload, or a payload that isn't a URL. Callers must treat null as "no
-// host known", never as "allow anything": see arbitraryDomain.allow()'s own
-// comment for why an empty exception fails the call closed instead of
-// falling back to a blanket bypass.
+// payload, or a payload that isn't a URL.
 export function decodeLnurlHost(lnurl: string): string | null {
   const url = decodeLnurlUrl(lnurl);
   if (url === null) return null;

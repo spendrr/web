@@ -20,7 +20,7 @@ import init, {
   validateMnemonic as rawValidateMnemonic,
   type Network,
 } from "@secondts/bark/web";
-import { CONFIG, FALLBACK_ESPLORA_ADDRESS, arbitraryDomain, exitChainRedirect } from "./walletWorkerGuard";
+import { CONFIG, FALLBACK_ESPLORA_ADDRESS, exitChainRedirect } from "./walletWorkerGuard";
 import { IS_REGTEST, IS_SIGNET } from "../network";
 import {
   EXIT_COIN_NOT_ELIGIBLE,
@@ -33,7 +33,6 @@ import {
   type ExitLockSync,
   type ExitStartResult,
 } from "../exit/exitLocks";
-import { decodeLnurlHost, decodeLnurlUrl } from "../send/lnurl";
 import {
   decryptMnemonic,
   decryptVaultBytes,
@@ -46,9 +45,12 @@ import {
 import { bip39Seed, deriveBackupKeysFromSeed, type BackupKeys } from "../backup/backupCrypto";
 import { deriveChatKeyFromSeed } from "../chat/chatKey";
 import { encodeNsecBytes } from "../chat/nostrBech32";
+import { deriveAuthRoot, signLogin, type ExtendedKey } from "../auth/lnurlAuthKey";
+import { parseLnurlAuthUrl } from "../auth/lnurlAuthRequest";
 import {
   BIO_DECRYPT_FAILED,
   HARD_LIMIT_EXCEEDED,
+  LNURL_AUTH_BAD_REQUEST,
   METHOD_NOT_ALLOWED,
   NO_HELD_MNEMONIC,
   SPEND_AUTH_FAILED,
@@ -91,65 +93,6 @@ const NETWORK: Network = IS_REGTEST ? "Regtest" : IS_SIGNET ? "Signet" : "Bitcoi
 const DB_NAME = "btc-wallet-mainnet";
 const ONCHAIN_DB_NAME = "btc-wallet-mainnet-onchain";
 
-// wallet.* methods that legitimately need to resolve a recipient-chosen
-// domain — see walletWorkerGuard.ts.
-const ARBITRARY_DOMAIN_METHODS = new Set(["payLightningAddress", "payLnurl"]);
-
-// The host(s) to exempt from the network allowlist for the duration of one
-// ARBITRARY_DOMAIN_METHODS call — derived from the call's own destination,
-// not "any host" (see walletWorkerGuard.ts's arbitraryDomain.allow()). An
-// empty result (a destination that doesn't parse) grants no exception at
-// all: the call then fails closed against the allowlist instead of falling
-// back to a blanket bypass.
-function arbitraryDomainHostsFor(method: string, args: unknown[]): string[] {
-  const first = args[0] as Record<string, unknown> | undefined;
-  if (method === "payLightningAddress" && typeof first?.lightningAddress === "string") {
-    const at = first.lightningAddress.lastIndexOf("@");
-    if (at < 0) return [];
-    const domain = first.lightningAddress.slice(at + 1).trim();
-    if (!domain) return [];
-    try {
-      return [new URL(`https://${domain}`).host];
-    } catch {
-      return [];
-    }
-  }
-  if (method === "payLnurl" && typeof first?.lnurl === "string") {
-    const host = decodeLnurlHost(first.lnurl);
-    return host ? [host] : [];
-  }
-  return [];
-}
-
-// LUD-06 lets the payRequest's `callback` live on another domain than the
-// address (Wallet of Satoshi: walletofsatoshi.com -> livingroomofsatoshi.com).
-// The worker resolves the recipient's own first-hop document itself (already
-// allowed by allow() above) and exempts only the https callback host named
-// there, so the SDK can never pick a host. Any failure grants nothing extra.
-async function lnurlCallbackHostFor(method: string, args: unknown[]): Promise<string | null> {
-  const first = args[0] as Record<string, unknown> | undefined;
-  let url: string | null = null;
-  if (method === "payLightningAddress" && typeof first?.lightningAddress === "string") {
-    const addr = first.lightningAddress.trim();
-    const at = addr.lastIndexOf("@");
-    if (at < 1) return null;
-    url = `https://${addr.slice(at + 1)}/.well-known/lnurlp/${encodeURIComponent(addr.slice(0, at))}`;
-  } else if (method === "payLnurl" && typeof first?.lnurl === "string") {
-    url = decodeLnurlUrl(first.lnurl);
-  }
-  if (!url) return null;
-  try {
-    const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { callback?: unknown };
-    if (typeof body.callback !== "string") return null;
-    const cb = new URL(body.callback);
-    return cb.protocol === "https:" ? cb.host : null;
-  } catch {
-    return null;
-  }
-}
-
 // The per-target method allowlist and the send-amount classification both
 // live in walletSpendPolicy.ts — a pure module with no SDK import, so it can
 // be unit-tested directly (this file cannot). See its header for why the
@@ -176,6 +119,8 @@ export type Request =
   // The chat key as an nsec, for the user to keep or take to another Nostr app. Needs the password (SpendAuth), checked
   // here as for a send; the main thread only ever gets the finished string. Answered outside the queue like chatKey.
   | { id: number; type: "chatNsec"; auth?: SpendAuth }
+  // LNURL-auth login: signs the challenge in `url` with this seed's key for that site.
+  | { id: number; type: "lnurlAuth"; url: string }
   // The user-set spend limits (beta). Answered outside the queue like chatKey: it touches no WASM. A change that
   // loosens a limit carries a SpendAuth, checked here exactly as for a send.
   | { id: number; type: "limits"; op: { kind: "get" } | { kind: "change"; change: LimitChange; auth?: SpendAuth } }
@@ -295,6 +240,21 @@ function dropChatKeys(): void {
   pendingChatKey?.fill(0);
   sessionChatKey = null;
   pendingChatKey = null;
+  dropAuthRoot(sessionAuthRoot);
+  dropAuthRoot(pendingAuthRoot);
+  sessionAuthRoot = null;
+  pendingAuthRoot = null;
+}
+
+// LNURL-auth root (auth/lnurlAuthKey.ts, m/138'), derived in prepareSession and bound to the session like the
+// chat key. Only signatures leave this realm, one per login the user confirmed; the main thread can ask for a
+// login at any site while the wallet is open, the same limit as the chat key. It cannot move money.
+let sessionAuthRoot: ExtendedKey | null = null;
+let pendingAuthRoot: ExtendedKey | null = null;
+
+function dropAuthRoot(root: ExtendedKey | null): void {
+  root?.key.fill(0);
+  root?.chain.fill(0);
 }
 
 // Rolling window of sats spent without a SpendAuth, see
@@ -609,6 +569,14 @@ async function runRequest(msg: Request): Promise<unknown> {
       }
 
       try {
+        dropAuthRoot(pendingAuthRoot);
+        pendingAuthRoot = seed ? deriveAuthRoot(seed) : null;
+      } catch (e) {
+        pendingAuthRoot = null;
+        console.error("[wallet.worker] LNURL-auth key derivation failed", e);
+      }
+
+      try {
         pendingLimitsKey = seed ? await deriveLimitsKey(seed) : null;
       } catch (e) {
         // No key = no readable store = the strict fallback (password for every send), never "no limits".
@@ -743,6 +711,9 @@ async function runRequest(msg: Request): Promise<unknown> {
       sessionChatKey?.fill(0);
       sessionChatKey = pendingChatKey;
       pendingChatKey = null;
+      dropAuthRoot(sessionAuthRoot);
+      sessionAuthRoot = pendingAuthRoot;
+      pendingAuthRoot = null;
       // Same wallet as before keeps its budget; a different one starts at 0.
       if (sessionSeedHash) {
         unauthorizedBudget.bindToSeed(toHex(sessionSeedHash));
@@ -845,21 +816,7 @@ async function runRequest(msg: Request): Promise<unknown> {
       }
       const fn = (target as unknown as Record<string, unknown>)[msg.method];
       if (typeof fn !== "function") throw new Error(`Unknown wallet method: ${msg.method}`);
-      const needsArbitraryDomain = msg.target === "wallet" && ARBITRARY_DOMAIN_METHODS.has(msg.method);
-      const releaseArbitraryDomain = needsArbitraryDomain
-        ? arbitraryDomain.allow(arbitraryDomainHostsFor(msg.method, msg.args))
-        : null;
-      let releaseCallbackHost: (() => void) | null = null;
-      try {
-        if (needsArbitraryDomain) {
-          const cbHost = await lnurlCallbackHostFor(msg.method, msg.args);
-          if (cbHost) releaseCallbackHost = arbitraryDomain.allowExact([cbHost]);
-        }
-        return await (fn as (...a: unknown[]) => unknown).apply(target, msg.args);
-      } finally {
-        releaseCallbackHost?.();
-        releaseArbitraryDomain?.();
-      }
+      return await (fn as (...a: unknown[]) => unknown).apply(target, msg.args);
     }
     case "recordSeal": {
       if (currentWallet === null) throw new Error(WALLET_NOT_OPEN);
@@ -937,6 +894,8 @@ async function runRequest(msg: Request): Promise<unknown> {
     }
     case "chatKey":
       return sendChatKey(msg.port);
+    case "lnurlAuth":
+      return lnurlLoginSignature(msg.url);
     case "close": {
       // Covers the case where prepareSession succeeded but the open that
       // would have consumed it never did (a failed open, then a lock or a
@@ -998,6 +957,15 @@ async function exportChatNsec(auth: SpendAuth | undefined): Promise<string> {
   const nsec = encodeNsecBytes(sessionChatKey);
   if (nsec === null) throw new Error("bad chat key");
   return nsec;
+}
+
+// LUD-04: the worker parses the URL itself (the main thread's reading is not trusted) and signs k1 with the key
+// for that domain. The call to the site is the lnurl worker's: this realm never talks to it.
+async function lnurlLoginSignature(url: unknown): Promise<{ sig: string; key: string }> {
+  if (currentWallet === null || sessionAuthRoot === null) throw new Error(WALLET_NOT_OPEN);
+  const req = typeof url === "string" ? parseLnurlAuthUrl(url) : null;
+  if (req === null) throw new Error(LNURL_AUTH_BAD_REQUEST);
+  return signLogin(sessionAuthRoot, req.domain, req.k1);
 }
 
 // A lock terminates this worker (bark.ts closeWallet). Decided here, where "running" is known exactly: once halted,

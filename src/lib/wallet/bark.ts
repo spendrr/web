@@ -29,10 +29,8 @@ import type {
   OffboardResult,
   OnchainBalance,
   OnchainUtxo,
-  PayLightningAddressArgs,
   PayLightningInvoiceArgs,
   PayLightningOfferArgs,
-  PayLnurlArgs,
   PendingBoard,
   ProgressExitsArgs,
   RoundState,
@@ -42,7 +40,8 @@ import type {
   UnlockVtxosArgs,
 } from "@secondts/bark";
 import type { PrepareResult, PrepareSource, RefreshAndLockResult, SpendAuth } from "./walletSession";
-import { WALLET_LOCKED_MESSAGE } from "./walletSession";
+import { sendLnurlLogin } from "../lnurl/lnurlClient";
+import { LNURL_AUTH_REFUSED, LNURL_AUTH_UNREACHABLE, WALLET_LOCKED_MESSAGE } from "./walletSession";
 import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spendLimits";
 import type { ExitLockSync, ExitStartResult } from "../exit/exitLocks";
 import { createDelegatedMaintenanceScheduler, createSettleMaintenance } from "../maintenance/delegatedMaintenance";
@@ -130,9 +129,7 @@ export interface WalletClient {
   bolt11Invoice(args: Bolt11InvoiceArgs): Promise<LightningInvoice>;
   cancelLightningReceive(paymentHash: string): Promise<void>;
   payLightningInvoice(args: PayLightningInvoiceArgs): Promise<LightningSendStatus>;
-  payLightningAddress(args: PayLightningAddressArgs): Promise<LightningSendStatus>;
   payLightningOffer(args: PayLightningOfferArgs): Promise<LightningSendStatus>;
-  payLnurl(args: PayLnurlArgs): Promise<LightningSendStatus>;
   validateArkoorAddress(address: string): Promise<boolean>;
   // bark 0.8: the movement id; the app does not read either result.
   sendArkoorPayment(arkAddress: string, amountSats: number): Promise<number>;
@@ -1129,6 +1126,15 @@ export async function deliverChatKey(port: MessagePort): Promise<void> {
 // The chat key as an nsec string. The worker checks the password in `auth` itself; the main thread gets only the string.
 export async function exportChatNsec(auth: SpendAuth): Promise<string> {
   return (await request({ type: "chatNsec", auth })) as string;
+}
+
+// LNURL-auth login: the wallet worker signs, the lnurl worker calls the site.
+export async function lnurlAuthLogin(url: string): Promise<void> {
+  const { sig, key } = (await request({ type: "lnurlAuth", url })) as { sig: string; key: string };
+  const reply = await sendLnurlLogin(url, sig, key);
+  if (reply.ok) return;
+  if (reply.failure.code !== "refused") throw new Error(LNURL_AUTH_UNREACHABLE);
+  throw new Error(`${LNURL_AUTH_REFUSED}${reply.failure.reason ? `: ${reply.failure.reason}` : ""}`);
 }
 
 // The user-set spend limits (beta). Both are answered by the worker; the main thread only displays and asks.

@@ -120,6 +120,8 @@ import RefreshInfoSheet from "./RefreshInfoSheet";
 import SeedBackupSheet from "./SeedBackupSheet";
 import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
+import { LnurlAuthSheet } from "./LnurlAuthSheet";
+import { parseLnurlAuth, type LnurlAuthRequest } from "../lib/auth/lnurlAuthRequest";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
 import { createTapCounter, TAP_MAX_GAP_MS } from "../lib/ui/tapCounter";
@@ -828,6 +830,8 @@ export default function Dashboard({
   const [scanner, setScanner] = useState<"source" | "camera" | null>(null);
   // What the scanner read, for the Send form to fill in once it is open.
   const [scanned, setScanned] = useState<{ raw: string; nonce: number } | null>(null);
+  // LNURL-auth: the login link waiting in its sheet.
+  const [lnurlAuth, setLnurlAuth] = useState<LnurlAuthRequest | null>(null);
   const scannedNonceRef = useRef(0);
   const closeScanner = useCallback(() => setScanner(null), []);
   // The two flows behind the Home buttons' hold-menus. They live here, not
@@ -1352,6 +1356,12 @@ export default function Dashboard({
   // payment destination for the Send form, which is opened with it when it is not open yet.
   const handleScanResult = useCallback((raw: string) => {
     setScanner(null);
+    // A login link is not a payment: its own sheet, over whatever is open.
+    const auth = parseLnurlAuth(raw);
+    if (auth) {
+      setLnurlAuth(auth);
+      return;
+    }
     try {
       const gift = giftFromScannedUrl(raw, window.location.origin);
       if (gift) {
@@ -2881,7 +2891,8 @@ export default function Dashboard({
     !showBoardConfirm &&
     !showPriceEasterEgg &&
     !seedBackupSheet &&
-    !setupOpen;
+    !setupOpen &&
+    !lnurlAuth;
   useEffect(() => {
     if (balance === null) return;
     if (balance.pendingInRoundSats === 0) {
@@ -3560,6 +3571,7 @@ export default function Dashboard({
                 onCriticalOpChange={onCriticalOpChange}
                 initialDestination={sendPrefill?.destination}
                 initialAmountSats={sendPrefill?.amountSats}
+                onLnurlAuth={setLnurlAuth}
                 onExit={() => navigate("home")}
               />
             )}
@@ -3576,6 +3588,17 @@ export default function Dashboard({
         </div>
       )}
       <RecordSealSheet />
+      {lnurlAuth && (
+        <LnurlAuthSheet
+          key={lnurlAuth.k1}
+          req={lnurlAuth}
+          onClose={() => setLnurlAuth(null)}
+          onDone={(message) => {
+            setLnurlAuth(null);
+            showToast(message, "success", undefined, { quiet: true });
+          }}
+        />
+      )}
       {showPriceEasterEgg && (
         <Suspense fallback={null}>
           <BtcPriceModal currency={currency} onClose={() => setShowPriceEasterEgg(false)} />
