@@ -17,7 +17,7 @@ BIN="$E2E_HOME/bin"
 PORT_BASE="${E2E_VITE_PORT:-5190}"
 JOBS="${E2E_JOBS:-3}"
 
-for f in captaind electrs regtest-env; do
+for f in captaind watchmand electrs regtest-env; do
   [ -x "$BIN/$f" ] || { echo "missing $BIN/$f (see e2e/README.md)"; exit 2; }
 done
 
@@ -28,6 +28,7 @@ export BITCOIND_EXEC="${BITCOIND_EXEC:-$(command -v bitcoind)}"
 export POSTGRES_BINS="${POSTGRES_BINS:-$(dirname "$(command -v postgres 2>/dev/null || echo /opt/homebrew/opt/postgresql@16/bin/postgres)")}"
 export ESPLORA_ELECTRS_EXEC="$BIN/electrs"
 export CAPTAIND_EXEC="$BIN/captaind"
+export WATCHMAND_EXEC="$BIN/watchmand"
 export CHAIN_SOURCE=esplora
 export RUST_LOG=warn
 

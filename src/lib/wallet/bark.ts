@@ -110,15 +110,6 @@ export interface WalletClient {
   balance(): Promise<Balance>;
   sync(): Promise<void>;
   maintenance(): Promise<void>;
-  // The non-blocking analog of maintenance() — same housekeeping (boards,
-  // arkoors, exits, pending lightning payments) but any needed VTXO refresh
-  // is scheduled (delegated) rather than waited for interactively, so it
-  // can't get stuck in the round-event-stream wait documented on
-  // maintenanceWithDeadline() below. A scheduled refresh is claimed
-  // automatically the next time sync() runs (bark's sync_pending_rounds()),
-  // which refresh() already calls unconditionally every cycle — no separate
-  // "claim" call exists.
-  maintenanceDelegated(): Promise<void>;
   history(): Promise<Movement[]>;
   allVtxos(): Promise<Vtxo[]>;
   // Spendable and locked coins only (bark reads just those two state ranges;
@@ -214,7 +205,7 @@ export interface WalletClient {
   // (limits, fee table) the way the SDK daemon did at start. The worker only
   // lets locks through under the engine's own holder ids
   // (walletSpendPolicy.ts, isEngineLockCall).
-  refreshServer(): Promise<void>;
+  reconnectServer(): Promise<void>;
   // lockVtxos() on the inputs, refreshVtxosDelegated(), unlockVtxos(), as ONE
   // worker queue item. The lock is only a check: a coin a payment already
   // took is never submitted at all (REFRESH_INPUTS_UNAVAILABLE, no key index
@@ -1009,7 +1000,7 @@ export async function maintenanceWithDeadline(): Promise<void> {
 // once observed live.
 export const MAINTENANCE_DELEGATED_TIMEOUT_MS = 30_000;
 export async function maintenanceDelegatedWithDeadline(): Promise<void> {
-  await request({ type: "call", target: "wallet", method: "maintenanceDelegated", args: [] }, MAINTENANCE_DELEGATED_TIMEOUT_MS);
+  await request({ type: "call", target: "wallet", method: "maintenance", args: [] }, MAINTENANCE_DELEGATED_TIMEOUT_MS);
 }
 
 // What callers should use: skips scheduling while a delegated round state is

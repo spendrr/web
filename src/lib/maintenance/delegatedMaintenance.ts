@@ -8,12 +8,14 @@
 // and serialize the check + schedule so two callers (refresh(), the backup
 // settle loop) cannot both pass the check.
 import type { RoundFlowKind } from "@secondts/bark";
+import { isScheduledRound } from "../wallet/roundInputs";
 
 // Only the field this module reads, so the scheduler can be unit-tested
 // without constructing a whole SDK RoundState. The SDK's own RoundState
 // (`state: RoundFlowKind`) is structurally assignable to this.
 export interface PendingRoundState {
   readonly state?: RoundFlowKind;
+  readonly scheduledHeight?: number;
 }
 
 export interface PendingRoundsSource {
@@ -129,6 +131,7 @@ const NON_BLOCKING_KINDS: ReadonlySet<string> = new Set<RoundFlowKind>([
 
 // Exported for the tests: whether one round state should stop us scheduling.
 export function blocksDelegatedSchedule(state: PendingRoundState | null | undefined): boolean {
+  if (state && isScheduledRound(state)) return false;
   const kind = state?.state;
   if (kind === BLOCKING_KIND) return true;
   if (typeof kind === "string" && NON_BLOCKING_KINDS.has(kind)) return false;

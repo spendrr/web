@@ -36,6 +36,7 @@ import {
 } from "../lib/refreshEngine/runner";
 import { hiddenFromHistory, highestMovementId, newestUnseenIncoming } from "../lib/maintenance/refreshHistory";
 import { refreshNoteSafe, type LogKind } from "../lib/refreshEngine/engine";
+import { isScheduledRound } from "../lib/wallet/roundInputs";
 import {
   NO_REFRESHING,
   refreshingSplitsEqual,
@@ -1680,7 +1681,7 @@ export default function Dashboard({
         ? withTimeout(wallet.pendingRoundStates(), WALLET_CALL_TIMEOUT_MS, t(TIMEOUT_MESSAGE))
             .then((rounds) => {
               // Every pending round ours and locked, or no "+" at all.
-              const safe = refreshNoteSafe(engineSnapshot().state, rounds);
+              const safe = refreshNoteSafe(engineSnapshot().state, rounds.filter((r) => !isScheduledRound(r)));
               setRefreshNoteSafe(safe);
               return safe ? { countedInHeadlineSats: bal.pendingInRoundSats, withheldSats: 0 } : NO_REFRESHING;
             })

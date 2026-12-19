@@ -22,7 +22,7 @@ try {
   const a = await newWallet(browser, "A", { v2: true });
   current = a.page;
   await fundAndBoard(a.page, 200_000);
-  await waitForText(a.page, /Spendrr 199 888 sats/);
+  await waitForText(a.page, /^ ?199 888 sats/);
   step("A boarded 199 888 sats");
 
   // 1. Create and cancel.
@@ -35,7 +35,7 @@ try {
   await waitForText(a.page, /Dárek je zpět/, 120_000);
   step("gift 1 cancelled");
   await a.page.getByRole("button", { name: /^Hotovo$/ }).click();
-  await waitForBalance(a.page, /Spendrr 199 888 sats/, 90_000);
+  await waitForBalance(a.page, /^ ?199 888 sats/, 90_000);
   step("A balance is back to 199 888");
 
   // 2. Create, let B claim, then cancel.

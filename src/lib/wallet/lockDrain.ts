@@ -3,7 +3,7 @@
 // running one can be cut halfway, so the worker waits for a running request that is not safe to kill (createLockHalt).
 //
 // Not the spend policy's read sets: those mean "no money leaves to a third party", and several of their methods still
-// write state that a kill mid-call can leave half done. maintenanceDelegated can submit a round participation and die
+// write state that a kill mid-call can leave half done. maintenance can submit a round participation and die
 // before storing its round state (an orphan the wallet cannot claim), progressExits signs and broadcasts CPFPs,
 // syncExitLocks changes locks, newAddress stores a key index.
 //

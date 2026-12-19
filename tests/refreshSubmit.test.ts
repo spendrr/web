@@ -7,9 +7,10 @@ type State = { type: "spendable" } | { type: "spent" } | { type: "locked"; holde
 // bark-ffi's lock/unlock rules: lock only from Spendable (or the same holder),
 // atomic; unlock with an expected holder fails as a whole on a coin locked by
 // anyone else, and is a no-op on a Spendable one.
-function fake(coins: Record<string, State>, submit: (ids: string[]) => Promise<{ id: number } | undefined> = async () => ({ id: 1 })) {
+function fake(coins: Record<string, State>, submit: (ids: string[]) => Promise<{ id: number; scheduledHeight?: number } | undefined> = async () => ({ id: 1 })) {
   const calls: string[] = [];
   const w: RefreshSubmitWallet = {
+    pendingRoundStates: async () => [],
     async lockVtxos({ vtxoIds, holder }) {
       calls.push("lock");
       for (const id of vtxoIds) {
@@ -26,8 +27,10 @@ function fake(coins: Record<string, State>, submit: (ids: string[]) => Promise<{
       }
       for (const id of vtxoIds) coins[id] = { type: "spendable" };
     },
-    async refreshVtxosDelegated(ids) {
+    async refreshVtxosScheduled(ids, height) {
       calls.push("submit");
+      // Height 0 = next round, and none of bark's own riders.
+      expect(height).toBe(0);
       // bark 0.8 refuses a participation over a coin that is not Spendable.
       for (const id of ids) expect(coins[id]).toEqual({ type: "spendable" });
       return submit(ids);
@@ -99,5 +102,19 @@ describe("refreshAndRelease (the worker's refreshVtxosDelegatedAndLock)", () => 
     };
     await expect(refreshAndRelease(w, ["a"], "spendrr-refresh", () => true)).rejects.toThrow("unlock failed");
     expect(f.calls).not.toContain("submit");
+  });
+
+  it("a coin left in a scheduled refresh reads as in flight, not as submitted", async () => {
+    const f = fake({ a: { type: "spendable" } }, async () => ({ id: 1, scheduledHeight: 900_000 }));
+    await expect(refreshAndRelease(f.w, ["a"], "spendrr-refresh", () => true)).rejects.toThrow("in flight in another operation");
+  });
+
+  it("a first coin left in a scheduled refresh does not hide that the others were submitted", async () => {
+    const f = fake({ a: { type: "spendable" }, b: { type: "spendable" } }, async () => ({ id: 1, scheduledHeight: 900_000 }));
+    let reads = 0;
+    f.w.pendingRoundStates = async () =>
+      reads++ === 0 ? [{ id: 1, scheduledHeight: 900_000 }] : [{ id: 1, scheduledHeight: 900_000 }, { id: 2 }];
+    const r = await refreshAndRelease(f.w, ["a", "b"], "spendrr-refresh", () => true);
+    expect(r.round?.id).toBe(2);
   });
 });

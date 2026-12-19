@@ -1,7 +1,7 @@
 // Glue between the pure refresh engine (engine.ts) and the real wallet:
 // the WalletClient adapter, a localStorage store per wallet, a throttle, and a
 // tiny pub/sub so Settings and the Dashboard can show the engine's status.
-import { pendingRoundInputIds } from "../wallet/roundInputs";
+import { isScheduledRound, pendingRoundInputIds } from "../wallet/roundInputs";
 import type { WalletClient } from "../wallet/bark";
 import { WALLET_CALL_TIMEOUT_MS, withTimeout } from "../wallet/walletCall";
 import { netState } from "../connectivity/connectivity";
@@ -93,7 +93,7 @@ function t<T>(p: Promise<T>): Promise<T> {
 export function engineDeps(wallet: WalletClient): EngineDeps {
   return {
     wallet: {
-      refreshServer: () => t(wallet.refreshServer()),
+      reconnectServer: () => t(wallet.reconnectServer()),
       arkLimits: async () => {
         const info = await t(wallet.arkInfo());
         // No ArkInfo = can't know the caps; refuse rather than guess.
@@ -112,7 +112,9 @@ export function engineDeps(wallet: WalletClient): EngineDeps {
         return v as EngineVtxo[];
       },
       allVtxos: async () => (await t(wallet.allVtxos())) as EngineVtxo[],
-      pendingRoundStates: () => t(wallet.pendingRoundStates()),
+      // The SDK's scheduled participations are not rounds to the engine: it would mistake a new one for
+      // its own uncertain submit.
+      pendingRoundStates: async () => (await t(wallet.pendingRoundStates())).filter((r) => !isScheduledRound(r)),
       pendingRoundInputs: async () => [...(await t(pendingRoundInputIds(wallet)))],
       refreshMovements: async () =>
         (await t(wallet.history()))

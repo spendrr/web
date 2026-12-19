@@ -111,6 +111,7 @@ import { rawErrorMessage, reportNotice, surfaceError } from "../lib/appErrors";
 import RefreshEnginePanel from "./RefreshEnginePanel";
 import { approxTime } from "./RefreshEngineOverview";
 import { effectiveEngineMode } from "../lib/refreshEngine/mode";
+import { isScheduledRound } from "../lib/wallet/roundInputs";
 import { dropVtxoSnapshot } from "../lib/wallet/vtxoSnapshot";
 import {
   CoinsIcon,
@@ -1588,7 +1589,9 @@ function PendingRoundsPanel({
         // ongoing: false despite still being an open participation the user
         // may need to see and cancel. Show everything that isn't in a
         // terminal state instead of relying on `ongoing`.
-        setRounds(states.filter((s) => s.state !== "failed" && s.state !== "canceled"));
+        // Scheduled ones are bark's standing safety net, one per group of coins; a cancel would be
+        // resubmitted by the next sync.
+        setRounds(states.filter((s) => s.state !== "failed" && s.state !== "canceled" && !isScheduledRound(s)));
         setError(null);
       })
       .catch((e) => {
@@ -2068,7 +2071,7 @@ function VtxoConsolidate({
       // lock their inputs, so the VTXOs still read as spendable here and a
       // second registration would submit them again.
       const states = await withTimeout(wallet.pendingRoundStates(), WALLET_CALL_TIMEOUT_MS, t(TIMEOUT_MESSAGE));
-      if (states.some((s) => s.state === "delegated-pending")) {
+      if (states.some((s) => s.state === "delegated-pending" && !isScheduledRound(s))) {
         setStatusMessage(t("Obnova už čeká na kolo serveru."));
         return;
       }

@@ -27,7 +27,6 @@ describe("lock may terminate the worker", () => {
   it("waits for reads that write: a round submit, CPFP broadcast, locks, key indices", () => {
     for (const m of [
       "maintenance",
-      "maintenanceDelegated",
       "progressPendingRounds",
       "cancelPendingRound",
       "cancelAllPendingRounds",
@@ -36,7 +35,7 @@ describe("lock may terminate the worker", () => {
       "newAddress",
       "bolt11Invoice",
       "cancelLightningReceive",
-      "refreshServer",
+      "reconnectServer",
     ]) {
       expect(mustFinishBeforeLock(call("wallet", m)), m).toBe(true);
     }

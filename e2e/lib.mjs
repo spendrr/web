@@ -228,9 +228,12 @@ export async function debugDump(page, label = "page") {
 // Fill the send form for an Ark address and stop on the confirmation screen.
 export async function startSend(page, address, sats) {
   await page.getByRole("button", { name: /^Odeslat$/ }).click();
-  await page.getByPlaceholder(/^ark…/).fill(address);
-  await page.locator("input[type=number]").fill(String(sats));
-  await page.getByRole("button", { name: /^Odeslat$/ }).click();
+  // The send page: who first (Enter takes what was typed), then how much.
+  const who = page.getByPlaceholder("Jméno, adresa nebo faktura");
+  await who.fill(address);
+  await who.press("Enter");
+  await page.locator(".sht-amount-input").fill(String(sats));
+  await page.getByRole("button", { name: /^(Odeslat|Pokračovat)$/ }).last().click();
   await page.getByRole("button", { name: /Potvrdit a odeslat|Odemknout a zaplatit/ }).first().waitFor({ timeout: 15_000 });
 }
 
@@ -274,9 +277,9 @@ export async function onchainUtxoSats(address) {
   return utxos.reduce((sum, u) => sum + u.value, 0);
 }
 
-// The number in the headline ("Spendrr 74 888 sats").
+// The number in the headline ("74 888 sats"), or the send page's "Máš 74 888 sats".
 export async function balanceSats(page) {
-  const m = (await balanceText(page)).match(/Spendrr ([\d ]+) sats/);
+  const m = (await balanceText(page)).match(/(?:^ ?|Máš )(\d[\d ]*) sats/);
   return m ? Number(m[1].replace(/\s/g, "")) : null;
 }
 

@@ -90,7 +90,7 @@ class World implements EngineWallet {
   }
 
   // --- EngineWallet ---
-  refreshServer = () => this.call(() => {});
+  reconnectServer = () => this.call(() => {});
   arkLimits = () => this.call(() => ({ maxVtxoExitDepth: 100, maxVtxoAmountSats: 2_000_000 as number | undefined }));
   allVtxos = () => this.call(() => [...this.vtxos.values()].map((v) => structuredClone(v)));
   liveVtxos = () =>

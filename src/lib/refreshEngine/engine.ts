@@ -179,7 +179,7 @@ export function matchMovement(b: Pick<TrackedBatch, "ids" | "at">, list: readonl
 // The subset of WalletClient (src/lib/wallet/bark.ts) the engine needs. Integration
 // wraps each in withTimeout; a timeout surfaces as a thrown error.
 export interface EngineWallet {
-  refreshServer(): Promise<void>;
+  reconnectServer(): Promise<void>;
   arkLimits(): Promise<ArkLimits>;
   // Spendable and locked coins only (bark vtxos()). allVtxos() parses every record ever
   // stored, seconds on a wallet with history; a coin missing here is one the engine
@@ -493,9 +493,15 @@ export function vtxoIdsInError(message: string): string[] {
   return [...new Set(message.match(VTXO_ID_RE) ?? [])];
 }
 
+// bark 0.9.1+ puts every input of a refused participation in front of the reason. Left in, each failure
+// reads as a definite rejection naming the whole batch, and a second one quarantines healthy coins.
+const BARK_REFRESH_CONTEXT_RE = /(failed to refresh VTXOs|a round already holds inputs of the requested refresh of) \[[^\]]*\](: )?/g;
+export function stripBarkRefreshContext(message: string): string {
+  return message.replace(BARK_REFRESH_CONTEXT_RE, "");
+}
+
 function errorText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  return typeof e === "string" ? e : String(e);
+  return stripBarkRefreshContext(e instanceof Error ? e.message : String(e));
 }
 
 // Definite = the server (or bark before sending anything) said no, so nothing
@@ -654,7 +660,7 @@ async function tickInner(deps: EngineDeps, mode: TickMode, expect: ManualExpecta
     if (!dry) {
       // Best-effort housekeeping the daemon used to do. Neither may stop a tick.
       await wallet.progressPendingRounds().catch(() => {});
-      await wallet.refreshServer().catch(() => {});
+      await wallet.reconnectServer().catch(() => {});
     }
     const limits = await wallet.arkLimits();
     maxExitDepth = limits.maxVtxoExitDepth;

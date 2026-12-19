@@ -26,7 +26,9 @@ import { ARK_CONFIG, IS_REGTEST, IS_SIGNET } from "../network";
 // The endpoints live in network.ts (no SDK, no guard code), so the main thread can show
 // them; walletWorkerImpl.ts imports the same object from here, so the allowlist can never
 // drift from the config actually handed to the SDK.
-export const CONFIG = ARK_CONFIG;
+// autoRefreshStrategy: maintenance() and the daemon refresh due coins delegated. The SDK default is
+// self-signed, which waits for a round inside the worker queue.
+export const CONFIG = { ...ARK_CONFIG, autoRefreshStrategy: "delegated" as const };
 
 // second.tech operates both ark.second.tech (round coordinator) AND
 // mempool.second.tech (the esplora chain source above) — a unilateral exit

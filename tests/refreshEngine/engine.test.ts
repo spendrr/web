@@ -16,6 +16,9 @@ import {
   vtxoIdsInError,
   type EngineDeps,
   type EngineState,
+  isInputRejection,
+  isInFlightRejection,
+  stripBarkRefreshContext,
 } from "../../src/lib/refreshEngine/engine";
 import { FakeWallet } from "./fakeWallet";
 import { BREAKER } from "../../src/lib/refreshEngine/breaker";
@@ -1809,5 +1812,24 @@ describe("bark's movement is the verdict", () => {
       batches: [{ ids: ["x:0"], amountSats: 65, feeSats: 0, roundId: 34, at: 1, manual: false, locked: false, released: true, movementId: 446, dead: true }],
     });
     expect(s.batches[0]).toMatchObject({ movementId: 446, dead: true });
+  });
+});
+
+describe("bark 0.9.3 refresh error context", () => {
+  const id = `${"a".repeat(64)}:0`;
+
+  it("does not let the wrapper's ids decide how a failure is classified", () => {
+    const msg = stripBarkRefreshContext(`failed to refresh VTXOs [${id}]: transport error`);
+    expect(msg).toBe("transport error");
+    expect(classifySubmitError(msg, [id])).toBe("uncertain");
+    expect(isInputRejection(msg)).toBe(false);
+  });
+
+  it("keeps the in-flight reason", () => {
+    const msg = stripBarkRefreshContext(
+      `a round already holds inputs of the requested refresh of [${id}, ${id}]: vtxo is in flight in another operation`,
+    );
+    expect(isInFlightRejection(msg)).toBe(true);
+    expect(msg).not.toContain(id);
   });
 });

@@ -82,9 +82,12 @@ import { SpendLimitsKeeper } from "./limitsKeeper";
 import { createIdbLimitsStore, deriveLimitsKey } from "./limitsStorage";
 import { RECORD_UNVERIFIED, acceptUnverified, deriveRecordSealKey, listUnverified, recordSeal } from "./recordSeal";
 import type { LimitChange, LimitChangeOutcome } from "./spendLimits";
-import { refreshAndRelease } from "./refreshSubmit";
+import { refreshAndRelease, submitNextRound } from "./refreshSubmit";
 import { createLockHalt } from "./lockDrain";
 import { pendingRoundInputIds } from "./roundInputs";
+
+// A gift wallet keeps the self-signed default it had before autoRefreshStrategy was set on CONFIG.
+const GIFT_CONFIG = { ...CONFIG, autoRefreshStrategy: "self-signed" as const };
 
 const NETWORK: Network = IS_REGTEST ? "Regtest" : IS_SIGNET ? "Signet" : "Bitcoin";
 
@@ -843,6 +846,10 @@ async function runRequest(msg: Request): Promise<unknown> {
         const [ids, holderId] = msg.args as [string[], string];
         return refreshAndRelease(currentWallet!, ids, holderId, () => refreshSubmitBudget.tryCharge(Date.now()));
       }
+      // The manual refresh in Settings: the same exact-coins submit as the engine's (refreshSubmit.ts).
+      if (msg.target === "wallet" && msg.method === "refreshVtxosDelegated") {
+        return submitNextRound(currentWallet!, msg.args[0] as string[]);
+      }
       const fn = (target as unknown as Record<string, unknown>)[msg.method];
       if (typeof fn !== "function") throw new Error(`Unknown wallet method: ${msg.method}`);
       const needsArbitraryDomain = msg.target === "wallet" && ARBITRARY_DOMAIN_METHODS.has(msg.method);
@@ -887,12 +894,12 @@ async function runRequest(msg: Request): Promise<unknown> {
       const onchain = await OnchainWallet.default({
         network: NETWORK,
         mnemonic: msg.mnemonic,
-        config: CONFIG,
+        config: GIFT_CONFIG,
         dbName: msg.onchainDbName,
       });
       let wallet: Wallet;
       try {
-        wallet = await Wallet.openWithOnchain(NETWORK, msg.mnemonic, CONFIG, onchain, {
+        wallet = await Wallet.openWithOnchain(NETWORK, msg.mnemonic, GIFT_CONFIG, onchain, {
           indexedDbName: msg.dbName,
           createIfNotExists: true,
           // No background daemon for a wallet that lives for one claim and is

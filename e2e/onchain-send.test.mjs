@@ -27,8 +27,10 @@ async function untilOnChain(address, sats, timeoutMs = 90_000) {
 try {
   const w = await newWallet(browser, "W");
   const p = (current = w.page);
-  await fundAndBoard(p, 200_000);
-  step("boarded 199 888 sats");
+  await fundAndBoard(p, 600_000);
+  // The headline updates a moment after the deposit is confirmed.
+  const base = await waitForBalanceBetween(p, 500_000, 600_000);
+  step(`boarded ${base} sats`);
   const dest = (await control("/get_new_address")).trim();
 
   await startSend(p, dest, 50_000);
@@ -38,12 +40,12 @@ try {
   await untilOnChain(dest, 50_000);
   assert.equal(await onchainUtxoSats(dest), 50_000);
   await p.getByRole("button", { name: /^Zpět$/ }).first().click().catch(() => {});
-  // The sender pays the fee on top: 199 888 - 50 000 - fee.
-  const afterFirst = await waitForBalanceBetween(p, 147_000, 149_887);
+  // The sender pays the fee on top.
+  const afterFirst = await waitForBalanceBetween(p, base - 53_000, base - 50_001);
   step(`50 000 sats on chain without a password, sender left with ${afterFirst}`);
 
-  await startSend(p, dest, 100_000);
-  assert.match(await balanceText(p), /Heslo pro velkou částku/, "100 000 sats must ask for the password");
+  await startSend(p, dest, 300_000);
+  assert.match(await balanceText(p), /Heslo pro velkou částku/, "300 000 sats must ask for the password");
   const pay = p.getByRole("button", { name: /Potvrdit a odeslat/ });
   await p.locator("input[type=password]").first().fill("wrong-password-123");
   await pay.click();
@@ -57,16 +59,15 @@ try {
   }
   assert.equal(await onchainUtxoSats(dest), 50_000, "a wrong password must not move funds");
   assert.equal(await balanceSats(p), afterFirst, "a wrong password must not change the balance");
-  step("100 000 sats refused with a wrong password, nothing left the wallet");
+  step("300 000 sats refused with a wrong password, nothing left the wallet");
 
   await p.locator("input[type=password]").first().fill(PASSWORD);
   await pay.click();
-  await untilOnChain(dest, 150_000);
-  assert.equal(await onchainUtxoSats(dest), 150_000);
+  await untilOnChain(dest, 350_000);
+  assert.equal(await onchainUtxoSats(dest), 350_000);
   await p.getByRole("button", { name: /^Zpět$/ }).first().click().catch(() => {});
-  // 199 888 - 150 000 - fees
-  const left = await waitForBalanceBetween(p, 45_000, 49_887);
-  step(`150 000 sats on chain in total, sender left with ${left}`);
+  const left = await waitForBalanceBetween(p, base - 357_000, base - 350_001);
+  step(`350 000 sats on chain in total, sender left with ${left}`);
   failOnPageProblems();
   console.log("PASS");
 } catch (e) {
