@@ -77,6 +77,7 @@ const NOTE: Record<string, string> = {
   isolation: "hledání vadné mince",
   "isolation-waits": "hledání čeká na limit",
   "rate-waits": "denní limit 6 pokusů",
+  "fee-too-high": "poplatek přes 1 %",
   "below-dust-after-fee": "po poplatku pod 330 sats",
   "tick-error": "chyba kontroly",
   "manual-plan-changed": "plán se změnil",
@@ -470,6 +471,7 @@ const CHECK_OUTCOME: Record<string, string> = {
   "skip-backoff": "čeká po chybě",
   "skip-rate": "denní limit, čeká",
   "skip-network": "čeká na síť",
+  "skip-fee": "poplatek přes 1 %",
   partial: "zčásti",
   failed: "selhalo",
 };

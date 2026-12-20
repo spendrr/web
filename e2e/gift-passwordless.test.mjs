@@ -20,6 +20,8 @@ async function createGiftLink(page, sats) {
   const link = await copyGiftLink(page);
   assert.match(link, /\/g#v=1&g=.*&n=1/, "a V2 sender's link asks for a passwordless wallet");
   await page.getByRole("button", { name: /^Hotovo$/ }).click();
+  // The sheet animates out; a right click during that lands on its backdrop.
+  await page.locator(".sht-sheet").waitFor({ state: "detached", timeout: 10_000 });
   return link.replace(/^https?:\/\/[^/]+/, BASE);
 }
 
@@ -37,7 +39,7 @@ try {
   const a = await newWallet(browser, "A", { v2: true });
   current = a.page;
   await fundAndBoard(a.page, 200_000);
-  await waitForText(a.page, /Spendrr 199 888 sats/);
+  await waitForText(a.page, /^ ?199 888 sats/);
   const link1 = await createGiftLink(a.page, 3_000);
   const link2 = await createGiftLink(a.page, 3_000);
   step("two gifts created");
@@ -62,12 +64,16 @@ try {
   await b.page.getByPlaceholder("Heslo znovu").fill(PW);
   await b.page.getByRole("button", { name: /^Pokračovat$/ }).click();
   await waitForText(b.page, /Zapiš si seed/, 60_000);
+  // Three words per tap, as in onboarding.
+  const more = b.page.getByRole("button", { name: /Zobrazit další/ });
+  for (let i = 0; i < 6 && (await more.count()) > 0; i++) {
+    await more.click();
+    await b.page.waitForTimeout(300);
+  }
   const words = await b.page.locator(".mnemonic-w").allInnerTexts();
   assert.ok(words.length >= 12, `the seed words are shown (${words.length})`);
-  await b.page.getByRole("button", { name: /^Hotovo$/ }).click().catch(() => {});
-  await b.page.locator(".sht-sheet input[type=checkbox]").check();
-  await b.page.getByRole("button", { name: /^Hotovo$/ }).click();
-  await waitForText(b.page, /Spendrr 3 000 sats/, 30_000);
+  await b.page.getByRole("button", { name: /Zapsal\/a jsem si ho/ }).click();
+  await waitForText(b.page, /^ ?3 000 sats/, 30_000);
   const after = await b.page.evaluate(() => ({
     pw: !!localStorage.getItem("btc-wallet-vault"),
     device: localStorage.getItem("btc-wallet-device-vault"),
@@ -79,7 +85,7 @@ try {
   await b.page.reload();
   await b.page.locator("input[type=password]").first().fill(PW);
   await b.page.getByRole("button", { name: /Odemknout/ }).first().click();
-  await waitForText(b.page, /Spendrr 3 000 sats/, 120_000);
+  await waitForText(b.page, /^ ?3 000 sats/, 120_000);
   step("B unlocks with the password");
 
   // 2. First session, a flow that needs a password asks for the sheet.

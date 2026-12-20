@@ -42,7 +42,6 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "balance",
   "sync",
   "maintenance",
-  "maintenanceDelegated",
   "history",
   "allVtxos",
   "vtxos",
@@ -73,7 +72,7 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "mailboxIdentifier",
   "mailboxAuthorization",
   "getFirstExpiringVtxoBlockheight",
-  "refreshServer",
+  "reconnectServer",
 ]);
 
 // Move the user's OWN funds only — board on-chain coins into the Ark

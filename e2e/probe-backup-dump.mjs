@@ -98,7 +98,7 @@ async function unlock(page) {
 try {
   const a = await newWallet(browser, "A");
   await fundAndBoard(a.page, 200_000);
-  await waitForText(a.page, /Spendrr 199 888 sats/);
+  await waitForText(a.page, /^ ?199 888 sats/);
   await a.page.waitForTimeout(8_000);
   const s0 = await snapshot(a.page);
   step("snapshot 0 after board");
@@ -110,7 +110,7 @@ try {
   await lockWallet(a.page);
   await a.page.locator("input[type=password]").first().waitFor({ timeout: 15_000 });
   await unlock(a.page);
-  await waitForText(a.page, /Spendrr 199 888 sats/, 60_000);
+  await waitForText(a.page, /^ ?199 888 sats/, 60_000);
   await a.page.waitForTimeout(8_000);
   const s2 = await snapshot(a.page);
   diff(s1, s2, "lock + unlock, nothing happened in between");
@@ -118,7 +118,7 @@ try {
   await a.page.reload();
   await a.page.locator("input[type=password]").first().waitFor({ timeout: 30_000 });
   await unlock(a.page);
-  await waitForText(a.page, /Spendrr 199 888 sats/, 60_000);
+  await waitForText(a.page, /^ ?199 888 sats/, 60_000);
   await a.page.waitForTimeout(8_000);
   const s3 = await snapshot(a.page);
   diff(s2, s3, "reload + unlock");
@@ -127,7 +127,7 @@ try {
   await mine(3);
   await triggerRound();
   await unlock(a.page);
-  await waitForText(a.page, /Spendrr 199 888 sats/, 60_000);
+  await waitForText(a.page, /^ ?199 888 sats/, 60_000);
   await a.page.waitForTimeout(10_000);
   const s4 = await snapshot(a.page);
   diff(s3, s4, "3 blocks and an Ark round while locked, then unlock");

@@ -1,6 +1,6 @@
 {
   "package": "@secondts/bark",
-  "version": "0.28.0",
+  "version": "0.30.1",
   "file": "web/bark_ffi_wasm_bg.wasm",
-  "sha256": "401a3f39ffb186e5a42c3f398918b52e0f8061d826aa35064d06d14ea1cbfb6a"
+  "sha256": "bc4a922d58e74fe715de937de256e09be98161d7c6b1b4038114af879b3f1974"
 }

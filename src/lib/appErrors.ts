@@ -32,6 +32,11 @@ const btcToSats = (btc: string) => Math.round(Number(btc) * 1e8);
 // Order matters: the first match wins, so narrower patterns come first.
 const KNOWN: KnownError[] = [
   {
+    // The refresh fee ceiling (refreshFeeCeiling.ts).
+    test: /^REFRESH_FEE_TOO_HIGH/,
+    text: (_m, t) => t("Poplatek přes 1 %. Obnova se neodeslala."),
+  },
+  {
     // The wallet worker's daily spend limit (spendLimits.ts): "HARD_LIMIT_EXCEEDED:<sats left>".
     test: /^HARD_LIMIT_EXCEEDED:(\d+)$/,
     text: (m, t, lang) =>

@@ -36,6 +36,7 @@ import {
 } from "../lib/refreshEngine/runner";
 import { hiddenFromHistory, highestMovementId, newestUnseenIncoming } from "../lib/maintenance/refreshHistory";
 import { refreshNoteSafe, type LogKind } from "../lib/refreshEngine/engine";
+import { isScheduledRound } from "../lib/wallet/roundInputs";
 import {
   NO_REFRESHING,
   refreshingSplitsEqual,
@@ -120,6 +121,7 @@ import RefreshInfoSheet from "./RefreshInfoSheet";
 import SeedBackupSheet from "./SeedBackupSheet";
 import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
+import { RefreshFeeWarning } from "./RefreshFeeWarning";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
 import { createTapCounter, TAP_MAX_GAP_MS } from "../lib/ui/tapCounter";
@@ -1680,7 +1682,7 @@ export default function Dashboard({
         ? withTimeout(wallet.pendingRoundStates(), WALLET_CALL_TIMEOUT_MS, t(TIMEOUT_MESSAGE))
             .then((rounds) => {
               // Every pending round ours and locked, or no "+" at all.
-              const safe = refreshNoteSafe(engineSnapshot().state, rounds);
+              const safe = refreshNoteSafe(engineSnapshot().state, rounds.filter((r) => !isScheduledRound(r)));
               setRefreshNoteSafe(safe);
               return safe ? { countedInHeadlineSats: bal.pendingInRoundSats, withheldSats: 0 } : NO_REFRESHING;
             })
@@ -3385,6 +3387,8 @@ export default function Dashboard({
           </span>
         </div>
       )}
+
+      {view === "home" && <RefreshFeeWarning onExit={() => setShowExitSheet(true)} />}
 
       {view === "home" && (
         <ExitHomeCard

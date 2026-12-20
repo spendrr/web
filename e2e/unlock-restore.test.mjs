@@ -16,7 +16,7 @@ try {
   const a = await newWallet(browser, "A");
   current = a.page;
   await fundAndBoard(a.page, 200_000);
-  await waitForText(a.page, /Spendrr 199 888 sats/);
+  await waitForText(a.page, /^ ?199 888 sats/);
   step("A boarded");
 
   await lockWallet(a.page);
@@ -28,13 +28,13 @@ try {
   step("wrong password refused");
 
   await unlock(a.page, PASSWORD);
-  await waitForText(a.page, /Spendrr 199 888 sats/, 60_000);
+  await waitForText(a.page, /^ ?199 888 sats/, 60_000);
   step("unlocked, balance intact");
 
   await a.page.reload();
   await a.page.locator("input[type=password]").first().waitFor({ timeout: 30_000 });
   await unlock(a.page, PASSWORD);
-  await waitForText(a.page, /Spendrr 199 888 sats/, 60_000);
+  await waitForText(a.page, /^ ?199 888 sats/, 60_000);
   step("reload, unlock, balance intact");
 
   // One open instance per seed, as in real use.
@@ -45,10 +45,10 @@ try {
   for (let i = 0; i < 90; i++) {
     await r.page.getByRole("button", { name: /^Obnovit$/ }).click().catch(() => {});
     text = await balanceText(r.page);
-    if (/Spendrr 199 888 sats/.test(text)) break;
+    if (/^ ?199 888 sats/.test(text)) break;
     await r.page.waitForTimeout(700);
   }
-  assert.match(text, /Spendrr 199 888 sats/, `restored wallet balance: ${text.slice(0, 200)}`);
+  assert.match(text, /^ ?199 888 sats/, `restored wallet balance: ${text.slice(0, 200)}`);
   step("restored wallet sees 199 888 sats");
   failOnPageProblems();
   console.log("PASS");

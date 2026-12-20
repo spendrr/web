@@ -3,7 +3,7 @@
 // running one can be cut halfway, so the worker waits for a running request that is not safe to kill (createLockHalt).
 //
 // Not the spend policy's read sets: those mean "no money leaves to a third party", and several of their methods still
-// write state that a kill mid-call can leave half done. maintenanceDelegated can submit a round participation and die
+// write state that a kill mid-call can leave half done. maintenance can submit a round participation and die
 // before storing its round state (an orphan the wallet cannot claim), progressExits signs and broadcasts CPFPs,
 // syncExitLocks changes locks, newAddress stores a key index.
 //
@@ -14,7 +14,9 @@
 const CUTTABLE_TYPES: ReadonlySet<string> = new Set(["ensureWasm", "chatKey", "close", "prepareSession", "openHeld"]);
 
 // Calls a kill can cut at any point. Pure reads and estimates, plus sync: bark's mailbox processing stores a message's
-// result before advancing its checkpoint, and a stored send is resumed by the next sync.
+// result before advancing its checkpoint, and a stored send is resumed by the next sync. sync also submits the
+// scheduled refreshes (bark 0.9.1+): one cut before its round state is stored is submitted again by the next sync,
+// and the server drops the older participation over the same coins.
 export const CUTTABLE_WALLET_METHODS: ReadonlySet<string> = new Set([
   "sync",
   "balance",

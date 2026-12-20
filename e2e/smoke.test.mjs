@@ -1,7 +1,7 @@
 // Regtest smoke test: two fresh wallets, board, Ark payment A -> B.
 // Needs the harness (e2e/README.md) and `vite --mode regtest` running.
 import assert from "node:assert/strict";
-import { launch, newWallet, fundAndBoard, arkAddress, balanceText, waitForText, failOnPageProblems } from "./lib.mjs";
+import { launch, newWallet, fundAndBoard, arkAddress, balanceText, waitForText, startSend, failOnPageProblems } from "./lib.mjs";
 
 const SEND = 5000;
 
@@ -14,17 +14,14 @@ try {
   step("wallets created");
 
   await fundAndBoard(a.page, 200_000);
-  await waitForText(a.page, /Spendrr 199 888 sats/);
+  await waitForText(a.page, /^ ?199 888 sats/);
   step("A boarded 199 888 sats");
 
   const bAddr = await arkAddress(b.page);
   assert.match(bAddr, /^tark1/);
 
   const p = a.page;
-  await p.getByRole("button", { name: /^Odeslat$/ }).click();
-  await p.getByPlaceholder(/^ark…/).fill(bAddr);
-  await p.locator("input[type=number]").fill(String(SEND));
-  await p.getByRole("button", { name: /^Odeslat$/ }).click();
+  await startSend(p, bAddr, SEND);
   await p.getByRole("button", { name: /Potvrdit a odeslat/ }).click();
   step("A sent 5 000 sats");
 
@@ -36,13 +33,13 @@ try {
   for (let i = 0; i < 90; i++) {
     await refreshB();
     bText = await balanceText(b.page);
-    if (/Spendrr 5 000 sats/.test(bText)) break;
+    if (/^ ?5 000 sats/.test(bText)) break;
     await b.page.waitForTimeout(700);
   }
-  assert.match(bText, /Spendrr 5 000 sats/, `B never saw the payment: ${bText.slice(0, 200)}`);
+  assert.match(bText, /^ ?5 000 sats/, `B never saw the payment: ${bText.slice(0, 200)}`);
   step("B received 5 000 sats");
 
-  await waitForText(a.page, /Spendrr 194 888 sats/, 30_000);
+  await waitForText(a.page, /^ ?194 888 sats/, 30_000);
   step("A balance reduced by 5 000 sats");
   failOnPageProblems();
   console.log("PASS");

@@ -86,6 +86,12 @@ The build must stay reproducible (no timestamps or machine values).
   one would pass as a fresh name proof (`worker/names.ts`, `PUSH_AUTH_MAX_LIFETIME_SECONDS`).
 
 **Refresh engine, exit, backup**
+- Refresh fee ceiling (`refreshFeeCeiling.ts`, applied in the wallet worker's fetch guard, so it also covers bark's own
+  scheduling): 1 % of the inputs, never under 300 sats, no override. A fee table over it reaches bark as "rounds
+  disabled" (no key is derived); a participation over it, or unreadable, is never sent. It reads the protobuf requests
+  and bark's `bark.v1.2` store by hand: re-check both on an SDK bump. Recovery from seed rebuilds a participation
+  without a submit request, so it is not covered (bark has its own 5 % cap there). A refused submit is retried by bark
+  on every sync, one key each, so the table check must catch everything the request check would.
 - Refresh engine thresholds were agreed with the maintainers: do not change one without asking
   (`src/lib/refreshEngine/`). Locks, submit and completion semantics are in the full notes.
 - Exit: one model (`exitModel.ts`), locks via `exitLocks.ts`, coins in pending rounds stay out of a new exit,
@@ -93,7 +99,8 @@ The build must stay reproducible (no timestamps or machine values).
 - Cloud backup: V1 two-phase upload (tmp, read-back verify, commit); beta (V2) one `/api/backup/put` (local
   decrypt-verify, R2 checksum, etag CAS). Both share one object and version CAS. sha256 of the UNCOMPRESSED JSON,
   write token, serialized uploads. A failed restore latches uploads off; `liftConflictLatchIfCovered` lifts it (also for failed
-  restores) only when nothing on the server is missing locally. Test with realistic data volume.
+  restores) only when nothing on the server is missing locally (a not-yet-run scheduled refresh does not count:
+  bark replaces it by itself). Test with realistic data volume.
 - Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a note, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
 
 **Worker**

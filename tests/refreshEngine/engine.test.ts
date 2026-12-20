@@ -16,6 +16,9 @@ import {
   vtxoIdsInError,
   type EngineDeps,
   type EngineState,
+  isInputRejection,
+  isInFlightRejection,
+  stripBarkRefreshContext,
 } from "../../src/lib/refreshEngine/engine";
 import { FakeWallet } from "./fakeWallet";
 import { BREAKER } from "../../src/lib/refreshEngine/breaker";
@@ -1645,6 +1648,20 @@ describe("what a tick reports", () => {
     expect(t.state().submitting).toBeNull();
   });
 
+  it.each([
+    ["REFRESH_FEE_TOO_HIGH:early", 0],
+    // Sent as far as bark is concerned: a key index is gone, so it counts against the daily limit.
+    ["REFRESH_FEE_TOO_HIGH", 1],
+  ])("the fee ceiling is no failure (%s)", async (message, charged) => {
+    const t = setup();
+    t.wallet.add({ amountSats: 40_000, expiryHeight: TIP + 100, exitDepth: 1 });
+    t.wallet.faults.push({ kind: "reject", message });
+    expect((await tick(t.deps)).outcome).toBe("skip-fee");
+    expect(t.state().breaker.consecutiveFailures).toBe(0);
+    expect(t.state().breaker.attempts).toHaveLength(charged);
+    expect(t.state().submitting).toBeNull();
+  });
+
   it("a resubmit that was rejected is not reported as resubmitted", async () => {
     const id = "8".repeat(64) + ":0";
     const t = setup({
@@ -1809,5 +1826,24 @@ describe("bark's movement is the verdict", () => {
       batches: [{ ids: ["x:0"], amountSats: 65, feeSats: 0, roundId: 34, at: 1, manual: false, locked: false, released: true, movementId: 446, dead: true }],
     });
     expect(s.batches[0]).toMatchObject({ movementId: 446, dead: true });
+  });
+});
+
+describe("bark 0.9.3 refresh error context", () => {
+  const id = `${"a".repeat(64)}:0`;
+
+  it("does not let the wrapper's ids decide how a failure is classified", () => {
+    const msg = stripBarkRefreshContext(`failed to refresh VTXOs [${id}]: transport error`);
+    expect(msg).toBe("transport error");
+    expect(classifySubmitError(msg, [id])).toBe("uncertain");
+    expect(isInputRejection(msg)).toBe(false);
+  });
+
+  it("keeps the in-flight reason", () => {
+    const msg = stripBarkRefreshContext(
+      `a round already holds inputs of the requested refresh of [${id}, ${id}]: vtxo is in flight in another operation`,
+    );
+    expect(isInFlightRejection(msg)).toBe(true);
+    expect(msg).not.toContain(id);
   });
 });

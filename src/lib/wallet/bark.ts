@@ -110,15 +110,6 @@ export interface WalletClient {
   balance(): Promise<Balance>;
   sync(): Promise<void>;
   maintenance(): Promise<void>;
-  // The non-blocking analog of maintenance() — same housekeeping (boards,
-  // arkoors, exits, pending lightning payments) but any needed VTXO refresh
-  // is scheduled (delegated) rather than waited for interactively, so it
-  // can't get stuck in the round-event-stream wait documented on
-  // maintenanceWithDeadline() below. A scheduled refresh is claimed
-  // automatically the next time sync() runs (bark's sync_pending_rounds()),
-  // which refresh() already calls unconditionally every cycle — no separate
-  // "claim" call exists.
-  maintenanceDelegated(): Promise<void>;
   history(): Promise<Movement[]>;
   allVtxos(): Promise<Vtxo[]>;
   // Spendable and locked coins only (bark reads just those two state ranges;
@@ -214,7 +205,7 @@ export interface WalletClient {
   // (limits, fee table) the way the SDK daemon did at start. The worker only
   // lets locks through under the engine's own holder ids
   // (walletSpendPolicy.ts, isEngineLockCall).
-  refreshServer(): Promise<void>;
+  reconnectServer(): Promise<void>;
   // lockVtxos() on the inputs, refreshVtxosDelegated(), unlockVtxos(), as ONE
   // worker queue item. The lock is only a check: a coin a payment already
   // took is never submitted at all (REFRESH_INPUTS_UNAVAILABLE, no key index
@@ -334,7 +325,7 @@ function getWorker(): Worker {
     worker = new Worker(new URL("./wallet.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (
       e: MessageEvent<
-        { id: number; started?: true; ok?: boolean; result?: unknown; error?: string; seal?: number } | NetProbeReply
+        { id: number; started?: true; ok?: boolean; result?: unknown; error?: string; seal?: number; feeBlocked?: boolean } | NetProbeReply
       >,
     ) => {
       // Answered by the worker's bootstrap, outside the request queue.
@@ -342,8 +333,9 @@ function getWorker(): Worker {
         settleNetProbe(e.data);
         return;
       }
-      const { id, started, ok, result, error, seal } = e.data;
+      const { id, started, ok, result, error, seal, feeBlocked } = e.data;
       if (typeof seal === "number") sealCountListener?.(seal);
+      if (typeof feeBlocked === "boolean") setRefreshFeeBlocked(feeBlocked);
       const pending = pendingRequests.get(id);
       if (!pending) return;
       // The worker posts this the moment it pulls the request off its own
@@ -1009,7 +1001,7 @@ export async function maintenanceWithDeadline(): Promise<void> {
 // once observed live.
 export const MAINTENANCE_DELEGATED_TIMEOUT_MS = 30_000;
 export async function maintenanceDelegatedWithDeadline(): Promise<void> {
-  await request({ type: "call", target: "wallet", method: "maintenanceDelegated", args: [] }, MAINTENANCE_DELEGATED_TIMEOUT_MS);
+  await request({ type: "call", target: "wallet", method: "maintenance", args: [] }, MAINTENANCE_DELEGATED_TIMEOUT_MS);
 }
 
 // What callers should use: skips scheduling while a delegated round state is
@@ -1148,6 +1140,20 @@ export interface RecordSealStatus {
   unverified: { store: string; id: string; kind: string | null; ref: string }[];
   // False in a session whose seed the main thread can reach (typed mnemonic, biometric, device vault): no password to ask.
   needsPassword: boolean;
+}
+
+// Whether the worker is stopping refreshes over their price (refreshFeeCeiling.ts).
+let refreshFeeBlocked = false;
+const refreshFeeListeners = new Set<() => void>();
+function setRefreshFeeBlocked(blocked: boolean): void {
+  if (blocked === refreshFeeBlocked) return;
+  refreshFeeBlocked = blocked;
+  for (const listener of refreshFeeListeners) listener();
+}
+export const isRefreshFeeBlocked = (): boolean => refreshFeeBlocked;
+export function subscribeRefreshFeeBlocked(listener: () => void): () => void {
+  refreshFeeListeners.add(listener);
+  return () => void refreshFeeListeners.delete(listener);
 }
 
 // recordSealClient.ts registers here (it imports this file, so the dependency cannot run the other way).
