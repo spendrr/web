@@ -22,6 +22,7 @@
 // its own hardcoded server during any Lightning-address/LNURL send. Fixed
 // 2026-09-17 — see the audit note this closes.
 import { ARK_CONFIG, IS_REGTEST, IS_SIGNET } from "../network";
+import { checkRefreshRequest, refreshRpcOf, screenArkInfo } from "./refreshFeeCeiling";
 
 // The endpoints live in network.ts (no SDK, no guard code), so the main thread can show
 // them; walletWorkerImpl.ts imports the same object from here, so the allowlist can never
@@ -770,6 +771,10 @@ export function installNetworkGuards() {
       });
       if (answered !== null) return capFeeEstimates(request.method, request.url, withoutEsploraRetry(request.url, answered));
     }
+    // What a refresh may cost is enforced here, on whatever made the request (refreshFeeCeiling.ts).
+    const rpc = refreshRpcOf(request.url, CONFIG.serverAddress);
+    if (rpc === "GetArkInfo") return screenArkInfo(await realFetch(request));
+    if (rpc !== null) await checkRefreshRequest(rpc, request);
     return capFeeEstimates(request.method, request.url, withoutEsploraRetry(request.url, await realFetch(request)));
   }) as typeof fetch;
   defineOnGlobalAndPrototype("fetch", guardedFetch);

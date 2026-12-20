@@ -63,6 +63,8 @@ export async function newWallet(browser, label = "wallet", { v2 = process.env.E2
   const written = page.getByRole("button", { name: /Zapsal jsem si to/i });
   // One button: "Zobrazit další (n/12)" until every word is shown, then the continue label.
   const more = page.getByRole("button", { name: /Zobrazit další/i });
+  // The word grid is a lazy chunk: wait for it, or the loop finds no button and reads an empty screen.
+  await more.or(written).first().waitFor({ timeout: 30_000 });
   for (let i = 0; i < 6 && (await more.count()) > 0; i++) {
     await more.click();
     await page.waitForTimeout(300);
@@ -71,7 +73,13 @@ export async function newWallet(browser, label = "wallet", { v2 = process.env.E2
   await written.click();
   await page.getByRole("button", { name: /^Odeslat$/ }).waitFor({ timeout: 90_000 });
   await page.getByRole("button", { name: /^Rozumím$/ }).click({ timeout: 5_000 }).catch(() => {});
+  await dismissSetupSheet(page);
   return { context, page, mnemonic };
+}
+
+// The setup checklist opens over the home screen of a new wallet.
+async function dismissSetupSheet(page) {
+  await page.getByRole("button", { name: /^Později$/ }).click({ timeout: 5_000 }).catch(() => {});
 }
 
 // The seed screen renders "1 word 2 word ..." once every word is revealed.
@@ -151,6 +159,9 @@ export const onchainAddress = (page) => copyAddress(page, /^On-chain$/);
 // Ark is the receive screen's default (the other methods are the chips below it).
 export const arkAddress = (page) => copyAddress(page, null);
 
+// There is no refresh button: the app syncs when its tab comes back to the foreground.
+export const sync = (page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))).catch(() => {});
+
 export async function balanceText(page) {
   return (await page.locator("body").innerText()).replace(/\s+/g, " ");
 }
@@ -169,7 +180,7 @@ export async function fundAndBoard(page, sats) {
   trace("got address");
   await control(`/fund_address?address=${addr}&sats=${sats}`);
   trace("funded");
-  const refresh = () => page.getByRole("button", { name: /^Obnovit$/ }).click().catch(() => {});
+  const refresh = () => sync(page);
   const incomingBy = Date.now() + 45_000;
   while (Date.now() < incomingBy) {
     await refresh();
@@ -178,7 +189,13 @@ export async function fundAndBoard(page, sats) {
   }
   trace("incoming seen");
   await page.getByRole("button", { name: /^Přijmout$/ }).first().click();
-  await page.getByRole("button", { name: /Potvrdit a přijmout/ }).click();
+  // A click during the sheet's spring entrance is lost, so click until the sheet is gone.
+  const confirm = page.getByRole("button", { name: /Potvrdit a přijmout/ });
+  for (let i = 0; i < 5; i++) {
+    await page.waitForTimeout(800);
+    await confirm.click({ timeout: 5_000 }).catch(() => {});
+    if (await confirm.waitFor({ state: "detached", timeout: 5_000 }).then(() => true, () => false)) break;
+  }
   trace("accepted");
   // The board transaction is broadcast asynchronously: mining before it
   // reached the mempool confirms nothing, so wait for it to show up first.
@@ -248,7 +265,7 @@ export async function waitForBalance(page, re, timeout = 60_000) {
   const end = Date.now() + timeout;
   let text = "";
   while (Date.now() < end) {
-    await page.getByRole("button", { name: /^Obnovit$/ }).click().catch(() => {});
+    await sync(page);
     text = await balanceText(page);
     if (re.test(text)) return text;
     await page.waitForTimeout(700);
@@ -287,7 +304,7 @@ export async function waitForBalanceBetween(page, lo, hi, timeout = 60_000) {
   const end = Date.now() + timeout;
   let sats = null;
   while (Date.now() < end) {
-    await page.getByRole("button", { name: /^Obnovit$/ }).click().catch(() => {});
+    await sync(page);
     sats = await balanceSats(page);
     if (sats !== null && sats >= lo && sats <= hi) return sats;
     await page.waitForTimeout(700);
@@ -301,7 +318,7 @@ export async function waitForBalanceBetween(page, lo, hi, timeout = 60_000) {
 export async function assertStays(page, re, ms = 4_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    await page.getByRole("button", { name: /^Obnovit$/ }).click().catch(() => {});
+    await sync(page);
     const text = await balanceText(page);
     if (!re.test(text)) throw new Error(`expected ${re} to hold for ${ms} ms, but the page shows: ${text.slice(0, 200)}`);
     await page.waitForTimeout(700);

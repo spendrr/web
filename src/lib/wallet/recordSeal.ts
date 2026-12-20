@@ -25,7 +25,7 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 
-// bark 0.7.1 / SDK 0.25.0: store `bark.v1.<partition>`, 5 = round state, 14 = wallet action checkpoints. A test pins
+// bark 0.9.3 / SDK 0.30.1: store `bark.v1.<partition>`, 5 = round state, 14 = wallet action checkpoints. A test pins
 // the names; an SDK bump re-checks them (docs: bump checklist).
 export const SEALED_STORES: readonly string[] = ["bark.v1.5", "bark.v1.14"];
 export const RECORD_UNVERIFIED = "BARK_RECORDS_UNVERIFIED";

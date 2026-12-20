@@ -14,7 +14,7 @@
 import { decryptBackupBlob, type BackupKeys } from "./backupCrypto";
 import { getDesignVersion } from "../ui/designVersion";
 import { decompressBackup } from "./backupCompress";
-import { ARK_DB_NAME, ONCHAIN_DB_NAME, hasAnyLocalWalletData, restoreDatabase } from "./backupStore";
+import { ARK_DB_NAME, ONCHAIN_DB_NAME, hasAnyLocalWalletData, restoreDatabase, untagValue } from "./backupStore";
 import { VOUCHERS_DB_NAME, dumpAllDatabases, stringifyDump, type BundledDump } from "./backupCycle";
 import {
   BackupJob,
@@ -906,11 +906,35 @@ async function fetchServerDump(keys: BackupKeys): Promise<{ dump: BundledDump; v
 
 // Names what the server backup holds that this device lacks, by primary key,
 // store by store, or returns null when nothing is missing. Overwriting a
-// backup that returns null here loses no record, which is what the version
-// check exists to prevent (the gap-limit loss: VTXOs that only the backup
+// backup that returns null here loses no record that matters (see
+// isReplaceableRecord), which is what the version check exists to prevent (the gap-limit loss: VTXOs that only the backup
 // still knows about). Values are not compared: local state is the one being
 // kept either way. A store or database the server has and this device lacks
 // counts as missing.
+// A delegated refresh bark scheduled for a later height and the server has not run: no new coin, no forfeit sent.
+// bark keeps one for every coin and replaces it under a new key whenever its coins change, then submits it again by
+// itself, so an old one in the server backup is not something this device lacks. Counted as missing, the latch would
+// never lift. Anything unreadable counts as missing.
+const ROUND_STATE_STORE = "bark.v1.5";
+function isReplaceableRecord(dbName: string, storeName: string, value: unknown): boolean {
+  if (dbName !== "ark" || storeName !== ROUND_STATE_STORE) return false;
+  try {
+    const { data } = untagValue(value) as { data: ArrayLike<number> };
+    const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(data))) as {
+      flow?: { NonInteractivePending?: { scheduled_height?: unknown } };
+      new_vtxos?: unknown[];
+      sent_forfeit_sigs?: unknown;
+    };
+    return (
+      typeof state.flow?.NonInteractivePending?.scheduled_height === "number" &&
+      state.new_vtxos?.length === 0 &&
+      state.sent_forfeit_sigs === false
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function findMissingLocally(server: BundledDump, local: BundledDump): string | null {
   for (const name of ["ark", "onchain", "gifts", "vouchers"] as const) {
     const serverDb = server[name];
@@ -921,7 +945,9 @@ export function findMissingLocally(server: BundledDump, local: BundledDump): str
       const localStore = localDb.stores[storeName];
       if (!localStore) return `${name}/${storeName}`;
       const localKeys = new Set(localStore.records.map((r) => JSON.stringify(r.key)));
-      const missing = serverStore.records.filter((r) => !localKeys.has(JSON.stringify(r.key))).length;
+      const missing = serverStore.records.filter(
+        (r) => !localKeys.has(JSON.stringify(r.key)) && !isReplaceableRecord(name, storeName, r.value),
+      ).length;
       if (missing > 0) return `${name}/${storeName} (${missing})`;
     }
   }

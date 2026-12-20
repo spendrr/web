@@ -121,6 +121,7 @@ import RefreshInfoSheet from "./RefreshInfoSheet";
 import SeedBackupSheet from "./SeedBackupSheet";
 import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
+import { RefreshFeeWarning } from "./RefreshFeeWarning";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
 import { createTapCounter, TAP_MAX_GAP_MS } from "../lib/ui/tapCounter";
@@ -3386,6 +3387,8 @@ export default function Dashboard({
           </span>
         </div>
       )}
+
+      {view === "home" && <RefreshFeeWarning onExit={() => setShowExitSheet(true)} />}
 
       {view === "home" && (
         <ExitHomeCard

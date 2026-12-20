@@ -37,6 +37,7 @@ import {
   resumeOnNewVersion,
   type BreakerState,
 } from "./breaker";
+import { REFRESH_FEE_TOO_HIGH, REFRESH_FEE_TOO_HIGH_EARLY } from "../wallet/refreshFeeCeiling";
 import { REFRESH_INPUTS_UNAVAILABLE, REFRESH_LIMIT_EXCEEDED, WALLET_LOCKED_MESSAGE, WALLET_NOT_OPEN } from "../wallet/walletSession";
 import {
   bandsFromFeeTable,
@@ -480,6 +481,7 @@ export interface TickResult {
     | "skip-backoff"
     | "skip-rate"
     | "skip-network"
+    | "skip-fee"
     | "partial"
     | "failed"
     | "error";
@@ -649,7 +651,7 @@ async function tickInner(deps: EngineDeps, mode: TickMode, expect: ManualExpecta
   // why the one that didn't was held back (not a failure: the window was
   // full, the tab hidden or the network down).
   let submittedAny = false;
-  let heldBack: "skip-rate" | "skip-network" | null = null;
+  let heldBack: "skip-rate" | "skip-network" | "skip-fee" | null = null;
 
   let vtxos: EngineVtxo[] = [];
   let tip = 0;
@@ -1042,6 +1044,17 @@ async function tickInner(deps: EngineDeps, mode: TickMode, expect: ManualExpecta
         save();
         return "stop";
       }
+      if (error.startsWith(REFRESH_FEE_TOO_HIGH)) {
+        // The worker's fee ceiling (refreshFeeCeiling.ts) stopped it before it left: nothing went out and nothing is
+        // wrong with the coins: never isolated or counted as a failure. A request stopped on its way out has already
+        // used a key index, so that attempt stays charged and the daily limit bounds the retries.
+        const early = error.startsWith(REFRESH_FEE_TOO_HIGH_EARLY);
+        state = { ...state, breaker: early ? { ...state.breaker, attempts: unchargedAttempts } : state.breaker, submitting: prev };
+        logOnce("fee-too-high", ids.join(), { kind: "skipped", ids, note: "fee-too-high" });
+        heldBack = "skip-fee";
+        save();
+        return "stop";
+      }
       if (error.startsWith(REFRESH_INPUTS_UNAVAILABLE)) {
         // An input changed since the plan (a payment took it): nothing was
         // submitted and no key index was used, so the attempt is refunded
@@ -1134,12 +1147,13 @@ async function tickInner(deps: EngineDeps, mode: TickMode, expect: ManualExpecta
       return isInputRejection(error) ? "input" : "stop";
     }
 
-    const { "rate-waits": _r, "isolation-waits": _i, "inputs-changed": _c, "waits-network": _w, "in-flight": _f, ...quiet } = state.quiet;
+    const { "rate-waits": _r, "isolation-waits": _i, "inputs-changed": _c, "waits-network": _w, "in-flight": _f, "fee-too-high": _h, ...quiet } = state.quiet;
     void _r;
     void _i;
     void _c;
     void _w;
     void _f;
+    void _h;
     state = {
       ...state,
       quiet,

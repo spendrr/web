@@ -84,6 +84,7 @@ import { RECORD_UNVERIFIED, acceptUnverified, deriveRecordSealKey, listUnverifie
 import type { LimitChange, LimitChangeOutcome } from "./spendLimits";
 import { refreshAndRelease, submitNextRound } from "./refreshSubmit";
 import { createLockHalt } from "./lockDrain";
+import { REFRESH_FEE_TOO_HIGH, REFRESH_FEE_TOO_HIGH_EARLY, refreshFeeCeiling } from "./refreshFeeCeiling";
 import { pendingRoundInputIds } from "./roundInputs";
 
 // A gift wallet keeps the self-signed default it had before autoRefreshStrategy was set on CONFIG.
@@ -196,7 +197,23 @@ export type Request =
   | { id: number; type: "giftClose" };
 
 // `seal`: how many sealed reads the worker has refused so far (recordSeal.ts). The page asks for the list only when it changes.
-type Response = { id: number; ok: true; result: unknown; seal?: number } | { id: number; ok: false; error: string; seal?: number };
+// `feeBlocked`: refreshes are stopped because the server asks more than the ceiling (refreshFeeCeiling.ts).
+type Response =
+  | { id: number; ok: true; result: unknown; seal?: number; feeBlocked?: boolean }
+  | { id: number; ok: false; error: string; seal?: number; feeBlocked?: boolean };
+
+// A refresh the ceiling stops is reported as such, not as whatever bark makes of it: nothing was sent, so the engine
+// must neither blame the coins nor count a failure. Stopped before anything when the fee table already says so.
+async function underFeeCeiling<T>(submit: () => Promise<T>): Promise<T> {
+  if (refreshFeeCeiling.tableTooExpensive) throw new Error(REFRESH_FEE_TOO_HIGH_EARLY);
+  const refusals = refreshFeeCeiling.refusals;
+  try {
+    return await submit();
+  } catch (e) {
+    if (refreshFeeCeiling.tableTooExpensive || refreshFeeCeiling.refusals > refusals) throw new Error(REFRESH_FEE_TOO_HIGH);
+    throw e;
+  }
+}
 // Posted the moment a request leaves the queue below and actually begins,
 // so the client's watchdog can tell "still waiting its turn" apart from
 // "running and wedged" and time only the latter. See armWatchdog in bark.ts.
@@ -697,6 +714,7 @@ async function runRequest(msg: Request): Promise<unknown> {
       // deliberately not a request option: postMessage is untrusted, so letting the main thread turn the seal off would
       // let it reopen the held session with the original forged-checkpoint vulnerability still intact.
       recordSeal.enable(DB_NAME, pendingSealKey);
+      refreshFeeCeiling.open(DB_NAME);
       // An exit the app believes is live (exitMayBeLive): off Second's esplora
       // from the very first request. syncExitLocks corrects it either way.
       exitChainRedirect.reset();
@@ -844,11 +862,13 @@ async function runRequest(msg: Request): Promise<unknown> {
       if (msg.target === "wallet" && msg.method === "refreshVtxosDelegatedAndLock") {
         // Lock as a probe, unlock, submit, in this one queue item (refreshSubmit.ts).
         const [ids, holderId] = msg.args as [string[], string];
-        return refreshAndRelease(currentWallet!, ids, holderId, () => refreshSubmitBudget.tryCharge(Date.now()));
+        return underFeeCeiling(() =>
+          refreshAndRelease(currentWallet!, ids, holderId, () => refreshSubmitBudget.tryCharge(Date.now())),
+        );
       }
       // The manual refresh in Settings: the same exact-coins submit as the engine's (refreshSubmit.ts).
       if (msg.target === "wallet" && msg.method === "refreshVtxosDelegated") {
-        return submitNextRound(currentWallet!, msg.args[0] as string[]);
+        return underFeeCeiling(() => submitNextRound(currentWallet!, msg.args[0] as string[]));
       }
       const fn = (target as unknown as Record<string, unknown>)[msg.method];
       if (typeof fn !== "function") throw new Error(`Unknown wallet method: ${msg.method}`);
@@ -891,6 +911,7 @@ async function runRequest(msg: Request): Promise<unknown> {
         giftOnchainWallet.free();
         giftOnchainWallet = null;
       }
+      refreshFeeCeiling.open(msg.dbName);
       const onchain = await OnchainWallet.default({
         network: NETWORK,
         mnemonic: msg.mnemonic,
@@ -1064,7 +1085,7 @@ export function handleMessage(msg: Request) {
     const sealMark = recordSeal.violationCount();
     try {
       const result = await lockHalt.track(msg, () => runRequest(msg));
-      const response: Response = { id: msg.id, ok: true, result, seal: recordSeal.violationCount() };
+      const response: Response = { id: msg.id, ok: true, result, seal: recordSeal.violationCount(), feeBlocked: refreshFeeCeiling.blocked };
       self.postMessage(response);
     } catch (err) {
       // A record that failed its MAC during this request: bark reports it as a generic storage error.
@@ -1074,6 +1095,7 @@ export function handleMessage(msg: Request) {
         ok: false,
         error: sealed ? RECORD_UNVERIFIED : err instanceof Error ? err.message : String(err),
         seal: recordSeal.violationCount(),
+        feeBlocked: refreshFeeCeiling.blocked,
       };
       self.postMessage(response);
     }

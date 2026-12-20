@@ -28,7 +28,7 @@ cp /path/to/btc-wallet/e2e/harness/regtest_env.rs wasm-testing/src/bin/regtest_e
 #   path = "src/bin/regtest_env.rs"
 #   required-features = [ "bin" ]
 cargo build --release -p bark-server --bin captaind --bin watchmand      # ~6 min
-cargo build --release -p wasm-testing --features bin --bin regtest-env   # ~3 min
+cargo build --release -p wasm-testing --features bin --bin regtest_env   # ~3 min, installed as regtest-env
 
 git clone https://github.com/Blockstream/electrs.git && cd electrs
 git checkout ef4417921511610fe8c9663020ce7b835cb1f14a                    # esplora-electrs, rev from bark's nix/dev-shell.nix

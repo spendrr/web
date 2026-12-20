@@ -37,6 +37,7 @@ const OUTCOME_LABEL: Record<TickResult["outcome"], string> = {
   "skip-backoff": "Čeká po chybě",
   "skip-rate": "Denní limit pokusů, čeká",
   "skip-network": "Čeká na síť",
+  "skip-fee": "Poplatek přes 1 %, neodesláno",
   partial: "Odesláno zčásti",
   failed: "Selhalo",
   error: "Chyba při kontrole",

@@ -325,7 +325,7 @@ function getWorker(): Worker {
     worker = new Worker(new URL("./wallet.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (
       e: MessageEvent<
-        { id: number; started?: true; ok?: boolean; result?: unknown; error?: string; seal?: number } | NetProbeReply
+        { id: number; started?: true; ok?: boolean; result?: unknown; error?: string; seal?: number; feeBlocked?: boolean } | NetProbeReply
       >,
     ) => {
       // Answered by the worker's bootstrap, outside the request queue.
@@ -333,8 +333,9 @@ function getWorker(): Worker {
         settleNetProbe(e.data);
         return;
       }
-      const { id, started, ok, result, error, seal } = e.data;
+      const { id, started, ok, result, error, seal, feeBlocked } = e.data;
       if (typeof seal === "number") sealCountListener?.(seal);
+      if (typeof feeBlocked === "boolean") setRefreshFeeBlocked(feeBlocked);
       const pending = pendingRequests.get(id);
       if (!pending) return;
       // The worker posts this the moment it pulls the request off its own
@@ -1139,6 +1140,20 @@ export interface RecordSealStatus {
   unverified: { store: string; id: string; kind: string | null; ref: string }[];
   // False in a session whose seed the main thread can reach (typed mnemonic, biometric, device vault): no password to ask.
   needsPassword: boolean;
+}
+
+// Whether the worker is stopping refreshes over their price (refreshFeeCeiling.ts).
+let refreshFeeBlocked = false;
+const refreshFeeListeners = new Set<() => void>();
+function setRefreshFeeBlocked(blocked: boolean): void {
+  if (blocked === refreshFeeBlocked) return;
+  refreshFeeBlocked = blocked;
+  for (const listener of refreshFeeListeners) listener();
+}
+export const isRefreshFeeBlocked = (): boolean => refreshFeeBlocked;
+export function subscribeRefreshFeeBlocked(listener: () => void): () => void {
+  refreshFeeListeners.add(listener);
+  return () => void refreshFeeListeners.delete(listener);
 }
 
 // recordSealClient.ts registers here (it imports this file, so the dependency cannot run the other way).

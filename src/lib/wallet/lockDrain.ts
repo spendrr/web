@@ -14,7 +14,9 @@
 const CUTTABLE_TYPES: ReadonlySet<string> = new Set(["ensureWasm", "chatKey", "close", "prepareSession", "openHeld"]);
 
 // Calls a kill can cut at any point. Pure reads and estimates, plus sync: bark's mailbox processing stores a message's
-// result before advancing its checkpoint, and a stored send is resumed by the next sync.
+// result before advancing its checkpoint, and a stored send is resumed by the next sync. sync also submits the
+// scheduled refreshes (bark 0.9.1+): one cut before its round state is stored is submitted again by the next sync,
+// and the server drops the older participation over the same coins.
 export const CUTTABLE_WALLET_METHODS: ReadonlySet<string> = new Set([
   "sync",
   "balance",
