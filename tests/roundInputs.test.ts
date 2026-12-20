@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pendingRoundInputIds, type RoundInputsSource } from "../src/lib/wallet/roundInputs";
+import { isScheduledRound, pendingRoundInputIds, type RoundInputsSource } from "../src/lib/wallet/roundInputs";
+import { blocksDelegatedSchedule } from "../src/lib/maintenance/delegatedMaintenance";
 
 function source(opts: {
   rounds: string[];
@@ -40,5 +41,27 @@ describe("pendingRoundInputIds", () => {
     });
     expect([...(await pendingRoundInputIds(s.w))]).toEqual([]);
     expect(s.historyReads()).toBe(0);
+  });
+});
+
+describe("scheduled participations (bark 0.9.1+)", () => {
+  const scheduled = { state: "delegated-pending" as const, scheduledHeight: 900_000 };
+
+  it("holds nothing, so the history is not read", async () => {
+    const s = source({ rounds: [], issued: [], movements: [] });
+    s.w.pendingRoundStates = async () => [scheduled];
+    expect([...(await pendingRoundInputIds(s.w))]).toEqual([]);
+    expect(s.historyReads()).toBe(0);
+  });
+
+  it("is not a next-round participation", () => {
+    expect(isScheduledRound(scheduled)).toBe(true);
+    expect(isScheduledRound({ state: "delegated-pending" })).toBe(false);
+    expect(isScheduledRound({ state: "pending", scheduledHeight: 900_000 })).toBe(false);
+  });
+
+  it("does not block a delegated refresh", () => {
+    expect(blocksDelegatedSchedule(scheduled)).toBe(false);
+    expect(blocksDelegatedSchedule({ state: "delegated-pending" })).toBe(true);
   });
 });

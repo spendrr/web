@@ -112,3 +112,49 @@ export function useChatPushOn(): boolean {
 export function useChatPushPreview(): ChatPushPreview {
   return useSyncExternalStore(onChatPushSettingsChange, chatPushPreview);
 }
+
+// Whether this wallet announces itself to other Nostr apps: its DM relay list (kind 10050) and, with a @name, its
+// profile (kind 0). Off unless turned on, because bots write to every new key that shows up on public relays.
+// Spendrr wallets reach each other without it. "1" is on; "retract" is turned off with the empty list still owed.
+const OUTSIDE_KEY = "spendrr-chat-nostr-apps-v1";
+const OUTSIDE_EVENT = "spendrr-chat-nostr-apps-change";
+
+function outsideValue(): string | null {
+  try {
+    return localStorage.getItem(OUTSIDE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function isNostrAppsOn(): boolean {
+  return outsideValue() === "1";
+}
+
+export function isNostrRetractPending(): boolean {
+  return outsideValue() === "retract";
+}
+
+export function setNostrAppsOn(on: boolean): void {
+  try {
+    localStorage.setItem(OUTSIDE_KEY, on ? "1" : "retract");
+  } catch {
+    // storage blocked: stays off
+  }
+  window.dispatchEvent(new Event(OUTSIDE_EVENT));
+}
+
+export function clearNostrRetract(): void {
+  try {
+    if (outsideValue() === "retract") localStorage.removeItem(OUTSIDE_KEY);
+  } catch {
+    // storage blocked: retracted again next time
+  }
+}
+
+export function useNostrAppsOn(): boolean {
+  return useSyncExternalStore((cb) => {
+    window.addEventListener(OUTSIDE_EVENT, cb);
+    return () => window.removeEventListener(OUTSIDE_EVENT, cb);
+  }, isNostrAppsOn);
+}

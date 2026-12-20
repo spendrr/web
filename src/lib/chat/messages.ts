@@ -4,7 +4,8 @@
 // always readable text, so any other Nostr client shows a sensible message
 // ("Poslal(a) 5 000 sats: za pivo") and only Spendrr draws the bubble. Anything
 // that fails validation here degrades to that plain text, never to an action.
-import { KIND_CHAT, KIND_REACTION, type Rumor } from "./nostr";
+import { KIND_CHAT, KIND_PHOTO_PART, KIND_REACTION, type Rumor } from "./nostr";
+import { parsePhotoPart, type PhotoPart } from "./photo";
 
 export const SPENDRR_TAG = "spendrr";
 export const PAYLOAD_VERSION = "1";
@@ -13,7 +14,7 @@ export const PAYLOAD_VERSION = "1";
 export const MAX_TEXT_CHARS = 500;
 export const MAX_NOTE_CHARS = 80;
 // The picker's choice; other clients may react with any short text.
-export const REACTIONS = ["👍", "❤️", "😂", "🙏", "🔥"] as const;
+export const REACTIONS = ["👍", "❤️", "😂", "🙏", "🔥", "💯"] as const;
 // Code points: a skin tone or a ZWJ family is one emoji but several of these.
 const MAX_REACTION_CHARS = 16;
 const EVENT_ID = /^[0-9a-f]{64}$/;
@@ -37,6 +38,8 @@ export interface ChatMessage {
   reactTo?: string;
   // A NIP-17 reply: the message this one answers.
   replyTo?: string;
+  // One part of a photo (photo.ts); the chat shows the parts as one message.
+  photoPart?: PhotoPart;
 }
 
 // Code points, not UTF-16 units, so an emoji counts once.
@@ -165,6 +168,11 @@ export function messageFromRumor(rumor: Rumor): ChatMessage | null {
     const target = lastEventTag(rumor);
     if (!target) return null;
     return { id: rumor.id, from: rumor.pubkey, createdAt: rumor.created_at, text: reactionText(rumor.content), payload: null, reactTo: target };
+  }
+  if (rumor.kind === KIND_PHOTO_PART) {
+    const photoPart = parsePhotoPart(rumor.tags);
+    if (!photoPart) return null;
+    return { id: rumor.id, from: rumor.pubkey, createdAt: rumor.created_at, text: "", payload: null, photoPart };
   }
   if (rumor.kind !== KIND_CHAT) return null;
   const replyTo = lastEventTag(rumor);

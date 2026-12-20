@@ -304,9 +304,15 @@ const CLOCK_SYNC_SAMPLES = 5;
 // (25). Only a slow or jittery network still takes all five.
 const CLOCK_SYNC_GOOD_ENOUGH_MS = 15;
 const CLOCK_SYNC_MIN_SAMPLES = 2;
-// Phone clocks are NTP-disciplined, so drift over this window is a few ms at
-// most; the refresh mostly catches an occasional stepped correction.
-const CLOCK_SYNC_MAX_AGE_MS = 10 * 60_000;
+// Phone clocks are NTP-disciplined, so drift over an hour is a few ms at
+// most; a 60-minute TTL avoids repeating /api/bump/sync Worker requests on
+// every short session while still catching an occasional stepped correction.
+const CLOCK_SYNC_MAX_AGE_MS = 60 * 60_000;
+// Past this age a tap no longer trusts the cached offset: a stepped clock
+// (manual change, late NTP correction) would put the first tap off by more
+// than the server's match window. The tap waits for a budgeted re-measure
+// instead, like a cold one.
+const CLOCK_SYNC_HARD_MAX_AGE_MS = 6 * 60 * 60_000;
 // If a tap happens while the very first sync is still running, wait for it
 // this long (the tap time itself is already captured, so waiting only
 // delays the request, it doesn't blur the timestamp). Past this, the tap
@@ -361,9 +367,20 @@ function bumpFetch(input: string, init?: RequestInit): Promise<Response> {
   });
 }
 
-async function measureClockSync(): Promise<ClockSync | null> {
+// When a tap triggers a cold clock sync on a slower mobile link (e.g. 200ms
+// RTT), running all 5 sequential samples would take 1000ms on top of
+// POST_WINDOW_END_MS (350ms) and push the tap past the server's 1500ms
+// MAX_ARRIVAL_LAG_MS. Cap total cold-sync time so we stop as soon as we have
+// at least one sample and the budget is spent.
+const COLD_SYNC_BUDGET_MS = 500;
+// The full re-measure waits until the tap request is out of the way.
+const REFINE_DELAY_MS = 1000;
+
+async function measureClockSync(maxDurationMs?: number): Promise<ClockSync | null> {
+  const startedAt = performance.now();
   let best: { offsetMs: number; rttMs: number } | null = null;
   for (let i = 0; i < CLOCK_SYNC_SAMPLES; i++) {
+    if (best && maxDurationMs !== undefined && performance.now() - startedAt >= maxDurationMs) break;
     const t0 = Date.now();
     try {
       const res = await bumpFetch("/api/bump/sync", { cache: "no-store" });
@@ -384,16 +401,20 @@ async function measureClockSync(): Promise<ClockSync | null> {
   return { offsetMs: best.offsetMs, uncertaintyMs: Math.ceil(best.rttMs / 2), measuredAt: Date.now() };
 }
 
+function hasFreshClockSync(): boolean {
+  return cachedClockSync !== null && Date.now() - cachedClockSync.measuredAt < CLOCK_SYNC_MAX_AGE_MS;
+}
+
 // Returns a sync no older than CLOCK_SYNC_MAX_AGE_MS, measuring one if
 // needed. Concurrent callers share one measurement. A failed measurement
 // keeps the previous (stale but almost certainly still accurate) value
 // rather than throwing it away.
-export function ensureClockSync(): Promise<ClockSync | null> {
-  if (cachedClockSync && Date.now() - cachedClockSync.measuredAt < CLOCK_SYNC_MAX_AGE_MS) {
+export function ensureClockSync(maxDurationMs?: number): Promise<ClockSync | null> {
+  if (hasFreshClockSync()) {
     return Promise.resolve(cachedClockSync);
   }
   if (!clockSyncInFlight) {
-    clockSyncInFlight = measureClockSync()
+    clockSyncInFlight = measureClockSync(maxDurationMs)
       .then((sync) => {
         if (sync) cachedClockSync = sync;
         return cachedClockSync;
@@ -417,9 +438,37 @@ export function __resetClockSyncForTests(): void {
   warmUpCounts.dropped = 0;
 }
 
+// A budgeted sync can end on one slow sample, and the server clamps the
+// claimed uncertainty to MAX_CLOCK_UNCERTAINTY_MS, so a coarse offset would
+// otherwise sit in the cache for the whole TTL and miss real pairings. Re-measure
+// in full in the background and keep whichever is tighter.
+function refineClockSync(): void {
+  if (clockSyncInFlight) return;
+  clockSyncInFlight = measureClockSync()
+    .then((sync) => {
+      if (sync && (!cachedClockSync || sync.uncertaintyMs <= cachedClockSync.uncertaintyMs)) cachedClockSync = sync;
+      return cachedClockSync;
+    })
+    .finally(() => {
+      clockSyncInFlight = null;
+    });
+}
+
 async function clockSyncForTap(): Promise<ClockSync | null> {
-  if (cachedClockSync) return cachedClockSync;
-  const pending = ensureClockSync();
+  // Never stall a live tap to refresh an offset that is merely past its TTL:
+  // on an NTP-disciplined phone it is still within a few ms, whereas waiting
+  // on a slow refresh risks pushing the tap past MAX_ARRIVAL_LAG_MS. Refresh
+  // in the background for the next tap instead. Beyond the hard cap the
+  // offset is not trusted and the tap waits like a cold one.
+  if (cachedClockSync && Date.now() - cachedClockSync.measuredAt < CLOCK_SYNC_HARD_MAX_AGE_MS) {
+    if (!hasFreshClockSync()) void ensureClockSync();
+    return cachedClockSync;
+  }
+  const pending = ensureClockSync(COLD_SYNC_BUDGET_MS).then((sync) => {
+    if (!sync || Date.now() - sync.measuredAt >= CLOCK_SYNC_HARD_MAX_AGE_MS) return null;
+    if (sync.uncertaintyMs > CLOCK_SYNC_GOOD_ENOUGH_MS) setTimeout(refineClockSync, REFINE_DELAY_MS);
+    return sync;
+  });
   return Promise.race([pending, sleep(CLOCK_SYNC_TAP_WAIT_MS).then(() => null)]);
 }
 
@@ -704,6 +753,9 @@ export function isTapShaped(shape: TapShape): boolean {
 // phone's hard tap), while a screen tap on its own can't pair with
 // anything but a coincident hard tap elsewhere.
 const TOUCH_SUPPRESS_MS = 500;
+// How long after the last touchmove/touchend/wheel a scroll event still counts
+// as the user's own (fling momentum outlasts the finger).
+const SCROLL_INTENT_MS = 1500;
 
 // See BumpSession.warmUp. Bounded so a burst of handling spikes can't turn
 // into a burst of pings.
@@ -766,6 +818,23 @@ const NOISE_ALPHA = 0.08;
 const REST_NOISE = 0.12;
 // |gravity.z| / |gravity| above which the phone counts as lying flat.
 const FLAT_RATIO = 0.9;
+// A phone lying flat on a surface (put-down impact or flat lift-off) produces
+// a nearly purely vertical impulse while horizontal right after the spike.
+// Real two-phone bumps (top-edge, side-edge, soft, bump-and-lift) never hit
+// both conditions at once — verified on all 231 recorded real taps in
+// tests/fixtures/bump-lab-2026-09-19b.json.gz (0 dropped) while dropping
+// 5/5 put-downs and 7/10 flat pickups locally before any Worker/DO request.
+const FLAT_AFTER_RATIO = 0.95;
+const FLAT_VERTICAL_MIN = 0.92;
+
+export function isFlatVerticalHandling(vertical: number | undefined, flatAfter: number | undefined): boolean {
+  return (
+    vertical !== undefined &&
+    flatAfter !== undefined &&
+    flatAfter >= FLAT_AFTER_RATIO &&
+    Math.abs(vertical) >= FLAT_VERTICAL_MIN
+  );
+}
 
 interface Vec3 {
   x: number;
@@ -818,11 +887,18 @@ export class TapDetector {
     flatBefore: boolean;
   } | null = null;
   private gravityLP: Vec3 | null = null;
+  private latestGravity: Vec3 | null = null;
   private noise: number | null = null;
   // Recent |impulse| samples for the shape check, and classified spikes
   // waiting for their post-peak window to fill.
   private history: { t: number; m: number }[] = [];
-  private awaiting: { peakMagnitude: number; peakTime: number; strength: TapStrength; features: TapFeatures }[] = [];
+  private awaiting: {
+    peakMagnitude: number;
+    peakTime: number;
+    strength: TapStrength;
+    features: TapFeatures;
+    uiAction: boolean;
+  }[] = [];
   // Not 0: performance.now() starts near 0 at page load. Separate clocks so
   // a soft spike (the hand's approach) can't debounce away the real, hard
   // impact that follows it a few hundred ms later.
@@ -833,6 +909,7 @@ export class TapDetector {
   private readonly isSuppressed: () => boolean;
   private readonly onSpike: () => void;
   private readonly onDropped: () => void;
+  private readonly isUiAction: (peakTime: number) => boolean;
 
   // onSpike fires as soon as a spike is classified, before the shape check
   // has decided: BumpSession uses it to wake the network early. onDropped
@@ -843,12 +920,14 @@ export class TapDetector {
     isSuppressed: () => boolean = () => false,
     onSpike: () => void = () => {},
     onDropped: () => void = () => {},
+    isUiAction: (peakTime: number) => boolean = () => false,
   ) {
     this.threshold = threshold;
     this.onTap = onTap;
     this.isSuppressed = isSuppressed;
     this.onSpike = onSpike;
     this.onDropped = onDropped;
+    this.isUiAction = isUiAction;
   }
 
   handle = (event: DeviceMotionEvent): void => {
@@ -860,6 +939,7 @@ export class TapDetector {
     const armLevel = this.threshold * ARM_RATIO;
     const now = motionSampleTime(event.timeStamp, performance.now());
     const { gravity, impulse } = this.motionVectors(event);
+    if (gravity !== null) this.latestGravity = gravity;
     this.history.push({ t: now, m: impulse ? vlen(impulse) : Math.abs(delta) });
     while (this.history.length && now - this.history[0].t > HISTORY_MS) this.history.shift();
     this.releaseAwaiting(now);
@@ -915,6 +995,7 @@ export class TapDetector {
           peakTime: this.spike.peakTime,
           strength,
           features,
+          uiAction: this.isUiAction(this.spike.peakTime),
         });
         this.onSpike();
       }
@@ -931,7 +1012,11 @@ export class TapDetector {
     while (this.awaiting.length && now - this.awaiting[0].peakTime >= POST_WINDOW_END_MS) {
       const c = this.awaiting.shift()!;
       const shape = tapShape(this.history, c.peakTime);
-      if (!isTapShaped(shape)) {
+      const flatAfter =
+        this.latestGravity !== null
+          ? Math.abs(this.latestGravity.z) / Math.max(vlen(this.latestGravity), 1e-6)
+          : undefined;
+      if (!isTapShaped(shape) || isFlatVerticalHandling(c.features.vertical, flatAfter) || c.uiAction) {
         this.onDropped();
         continue;
       }
@@ -976,22 +1061,29 @@ export class BumpSession {
   private detector: TapDetector | null = null;
   private cancelled = false;
   private myId: string | null = null;
-  private lastTouchAt = 0;
+  private lastTouchAt = -Infinity;
+  private lastUiActionAt = -Infinity;
   private readonly onTouch = (): void => {
     this.lastTouchAt = performance.now();
   };
-  // Home can sit armed in a backgrounded tab for hours. Coming back to the
-  // foreground is the moment a tap is most likely and the moment the cached
-  // offset is most likely stale, and the sync costs nothing when it is still
-  // fresh (ensureClockSync no-ops inside CLOCK_SYNC_MAX_AGE_MS). Without it
-  // the first tap after a long sleep waits on a cold sync, and past
-  // CLOCK_SYNC_TAP_WAIT_MS goes out with no time at all, which the server
-  // cannot match.
-  // `document` is guarded the same way bark.ts guards it: this module is
-  // unit-tested in a plain Node realm that has a stand-in `window` but no
-  // document at all.
-  private readonly onVisible = (): void => {
-    if (typeof document === "undefined" || document.visibilityState === "visible") void ensureClockSync();
+  // Intentional UI interactions (button clicks, scrolling) never coincide with
+  // a real two-phone bump; dropping spikes right around them avoids sending
+  // lone soft /api/bump/tap requests while the user simply navigates Home.
+  // Resting a thumb on the screen edge only fires touchstart/pointerdown,
+  // which still goes through TOUCH_SUPPRESS_MS -> "soft".
+  private readonly onUiAction = (e: Event): void => {
+    if (!e.isTrusted) return;
+    this.lastUiActionAt = performance.now();
+  };
+  // The browser dispatches scroll events as trusted even when script or an
+  // animation caused the scroll, so isTrusted cannot tell them apart. A scroll
+  // counts only while the finger or wheel drove it (momentum included).
+  private lastScrollIntentAt = -Infinity;
+  private readonly onScrollIntent = (): void => {
+    this.lastScrollIntentAt = performance.now();
+  };
+  private readonly onScroll = (e: Event): void => {
+    if (performance.now() - this.lastScrollIntentAt < SCROLL_INTENT_MS) this.onUiAction(e);
   };
   // After pairing. The partner's address and commitment are fixed by the
   // first paired answer; any later answer naming a different one fails the
@@ -1029,7 +1121,6 @@ export class BumpSession {
   private lastStatus: StatusResponse | null = null;
   private lastEmitted = "";
   private readonly followCtrl = new AbortController();
-  private clockResyncTimer: ReturnType<typeof setInterval> | null = null;
   // Silent-until-paired bookkeeping (see sendCandidate). `settled` flips
   // once this session is committed to one result (paired, or a hard tap
   // that came back ambiguous); from then on it ignores every other
@@ -1048,9 +1139,10 @@ export class BumpSession {
   async start(): Promise<void> {
     this.cancelled = false;
     this.onOutcome({ kind: "armed" });
-    // Listening starts immediately; the clock sync runs alongside it (see
-    // ensureClockSync) instead of gating it, and a tap that lands before it
-    // finishes waits for it in sendCandidate.
+    // Listening starts immediately without spending /api/bump/sync Worker
+    // requests while the user is just viewing Home: clock sync runs lazily
+    // when the first candidate is sent (on the connection warmed by
+    // /bump-warm.txt during POST_WINDOW_END_MS) and is cached for 60 minutes.
     const threshold = loadBumpThreshold();
     this.detector = new TapDetector(
       threshold,
@@ -1059,21 +1151,21 @@ export class BumpSession {
       () => performance.now() - this.lastTouchAt < TOUCH_SUPPRESS_MS,
       () => this.warmUp(),
       () => warmUpCounts.dropped++,
+      (peakTime) => {
+        const dt = peakTime - this.lastUiActionAt;
+        return dt >= -50 && dt < TOUCH_SUPPRESS_MS;
+      },
     );
     window.addEventListener("devicemotion", this.detector.handle);
     // See TOUCH_SUPPRESS_MS's own comment above.
     window.addEventListener("touchstart", this.onTouch, { passive: true });
     window.addEventListener("pointerdown", this.onTouch, { passive: true });
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisible);
-    // Home can sit armed for hours; keep the offset fresh so a tap never
-    // has to wait on a sync. ensureClockSync no-ops while it's still fresh.
-    // Only while visible: a hidden page can't be bumped, and onVisible
-    // resyncs on the way back anyway.
-    this.clockResyncTimer = setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") void ensureClockSync();
-    }, CLOCK_SYNC_MAX_AGE_MS);
+    window.addEventListener("click", this.onUiAction, { passive: true, capture: true });
+    for (const type of ["touchmove", "touchend", "wheel"]) {
+      window.addEventListener(type, this.onScrollIntent, { passive: true, capture: true });
+    }
+    window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     watchSameOriginTraffic();
-    await ensureClockSync();
   }
 
   // A phone listening passively on Home has usually been idle for a while:
@@ -1081,7 +1173,9 @@ export class BumpSession {
   // cost far more than the request itself. The shape check holds a candidate
   // back for POST_WINDOW_END_MS anyway, so a cheap ping fired the moment a
   // spike is classified wakes everything in parallel with that wait, and the
-  // real /tap request then goes out on a warm connection.
+  // real /tap request (plus a lazy clock sync on the first tap) then goes out
+  // on a warm connection — without spending Worker requests on handling spikes
+  // that the shape/flat-vertical filters drop.
   private lastWarmUpAt = -Infinity;
   private warmUp(): void {
     const now = performance.now();
@@ -1096,18 +1190,14 @@ export class BumpSession {
     void fetch(WARM_UP_URL, { cache: "no-store" }).catch(() => {});
   }
 
-  private clearClockResync(): void {
-    if (this.clockResyncTimer !== null) clearInterval(this.clockResyncTimer);
-    this.clockResyncTimer = null;
-  }
-
   private stopListening(): void {
-    this.clearClockResync();
     if (this.detector) window.removeEventListener("devicemotion", this.detector.handle);
     this.detector = null;
     window.removeEventListener("touchstart", this.onTouch);
     window.removeEventListener("pointerdown", this.onTouch);
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisible);
+    window.removeEventListener("click", this.onUiAction, true);
+    for (const type of ["touchmove", "touchend", "wheel"]) window.removeEventListener(type, this.onScrollIntent, true);
+    window.removeEventListener("scroll", this.onScroll, true);
   }
 
   private abortInFlight(): void {

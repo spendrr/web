@@ -34,6 +34,7 @@ import {
   isKnownPushEndpoint,
   MAX_BACKLOG_PAGES_PER_TICK,
   MAX_PLAUSIBLE_BLOCKHEIGHT,
+  NEW_RECORD_HEADER,
   sendReminderPush,
   verifyMailboxAuthorization,
 } from "./mailboxShared";
@@ -317,8 +318,10 @@ export class MailboxWatcher {
     // The record is read again here, inside the mailbox's queue: the Ark round trip
     // above lets a check or a /remind finish meanwhile, and a record built from the
     // earlier read would write their checkpoint or reminder back as it was.
+    let created = false;
     const record = await this.serialize(mailboxId, async () => {
       const existing = await store.get();
+      created = !existing;
       const now = Math.floor(Date.now() / 1000);
 
       const hasHeightField = Object.prototype.hasOwnProperty.call(body, "firstExpiringVtxoBlockheight");
@@ -363,19 +366,15 @@ export class MailboxWatcher {
         record.expiryUrgentNotifiedForHeight = existing?.expiryUrgentNotifiedForHeight;
       }
       await store.put(record);
-      return record;
-    });
-
-    // Only a genuinely new mailboxId needs adding to this shard's list — a
-    // re-subscribe (the daily refresh, or the same device re-enabling) is
-    // already in it from the first time.
-    if (!existing) {
+      // In the same turn as the record, and decided by the list itself: the read made before the Ark round trip
+      // may be stale (an unsubscribe finished meanwhile), and a record outside the list is never checked.
       const ids = await this.readIds();
       if (!ids.includes(mailboxId)) {
         ids.push(mailboxId);
         await this.writeIds(ids);
       }
-    }
+      return record;
+    });
 
     // Only schedule if nothing is pending yet — a re-subscribe (the daily
     // auth refresh) must not push the next check further away than it
@@ -384,6 +383,9 @@ export class MailboxWatcher {
     if ((await this.state.storage.getAlarm()) === null) {
       await this.state.storage.setAlarm(Date.now() + FIRST_ALARM_DELAY_MS);
     }
+    // index.ts undoes a subscribe over the daily cap only for a record this call
+    // created, never one that was already there.
+    const headers: Record<string, string> = created ? { [NEW_RECORD_HEADER]: "1" } : {};
     // The relay starts streaming from this shard's own checkpoint, so it
     // pokes only for what this shard has not read yet. 202 when a configured
     // relay did not take the registration: stored, but only the sweep watches
@@ -395,12 +397,12 @@ export class MailboxWatcher {
       // from before would only poke for reads this shard skips.
       if (!paymentsOn(record)) {
         if (paymentsOn(existing)) await relayUnregister(this.env, mailboxId, body.shard);
-        return new Response(null, { status: 204 });
+        return new Response(null, { status: 204, headers });
       }
       const registered = await relayRegister(this.env, mailboxId, mailboxAuthorization, record.checkpoint, body.shard);
-      if (!registered && relayConfigured(this.env)) return new Response(null, { status: 202 });
+      if (!registered && relayConfigured(this.env)) return new Response(null, { status: 202, headers });
     }
-    return new Response(null, { status: 204 });
+    return new Response(null, { status: 204, headers });
   }
 
   // The push relay saw a payment arrive in these mailboxes (index.ts checked
@@ -596,13 +598,15 @@ export class MailboxWatcher {
   private async handleUnsubscribe(request: Request): Promise<Response> {
     const { mailboxId, endpoint } = (await request.json()) as { mailboxId?: unknown; endpoint?: unknown };
     if (typeof mailboxId !== "string") return new Response(null, { status: 204 });
-    const store = this.recordStoreFor(mailboxId);
-    const existing = await store.get();
-    if (existing && typeof endpoint === "string" && existing.subscription.endpoint === endpoint) {
-      await store.delete();
-      await this.removeId(mailboxId);
-      await relayUnregister(this.env, mailboxId, await this.shardName());
-    }
+    await this.serialize(mailboxId, async () => {
+      const store = this.recordStoreFor(mailboxId);
+      const existing = await store.get();
+      if (existing && typeof endpoint === "string" && existing.subscription.endpoint === endpoint) {
+        await store.delete();
+        await this.removeId(mailboxId);
+        await relayUnregister(this.env, mailboxId, await this.shardName());
+      }
+    });
     return new Response(null, { status: 204 });
   }
 

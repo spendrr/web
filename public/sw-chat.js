@@ -143,9 +143,10 @@
       const text = stale ? { title: FALLBACK.title, body: w.message } : describe(body, rec.name, level, count, w);
       return {
         ...text,
-        // A payment from the chat replaces the generic payment push and the
-        // other way round (sw.js), one per conversation otherwise.
-        tag: body.k === "payment" ? "spendrr-payment" : "spendrr-chat-" + data.s,
+        // A payment from the chat and the generic push for the same amount
+        // replace each other (sw.js). The amount is only the sender's claim,
+        // so the tag carries it: it can't hide a payment of another size.
+        tag: body.k === "payment" && body.s > 0 ? "spendrr-payment-" + Number(body.s) : "spendrr-chat-" + data.s,
         data: { chatSlot: data.s, chat: true, at: nowMs },
       };
     } catch {

@@ -7,8 +7,6 @@ export function BigActionButton({
   icon,
   onClick,
   menu,
-  innerRef,
-  onMenuOpen,
 }: {
   kind: "receive" | "send";
   label: string;
@@ -19,8 +17,6 @@ export function BigActionButton({
   // menu never appears with nothing in it (the gift entry, for one, is
   // unavailable without a backup key).
   menu?: ActionMenuItem[];
-  innerRef?: React.Ref<HTMLButtonElement>;
-  onMenuOpen?: () => void;
 }) {
   const body = (
     <>
@@ -31,7 +27,7 @@ export function BigActionButton({
   const className = `big-action-btn big-action-btn--${kind}`;
   if (!menu || menu.length === 0) {
     return (
-      <button type="button" className={className} onClick={onClick} ref={innerRef}>
+      <button type="button" className={className} onClick={onClick}>
         {body}
       </button>
     );
@@ -42,8 +38,6 @@ export function BigActionButton({
       items={menu}
       onClick={onClick}
       align={kind === "receive" ? "left" : "right"}
-      innerRef={innerRef}
-      onOpen={onMenuOpen}
     >
       {body}
     </ActionMenuButton>

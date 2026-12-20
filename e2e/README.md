@@ -14,27 +14,27 @@ the longest (~2 min, the engine ticks once a minute), so more than 3 slots do no
 
 ## What it needs
 
-Matching the SDK: `@secondts/bark` 0.28.0 is bark 0.9.0, so build the server side from the tag `bark-0.9.0`.
+Matching the SDK: `@secondts/bark` 0.30.1 is bark 0.9.3, so build the server side from the tag `bark-0.9.3`.
 Binaries go in `~/.cache/spendrr-e2e/bin` (override with `E2E_HOME`).
 
 ```bash
 brew install postgresql@16 bitcoin          # bitcoind 31.x, Postgres 16
 
-git clone https://gitlab.com/ark-bitcoin/bark.git && cd bark && git checkout bark-0.9.0
+git clone https://gitlab.com/ark-bitcoin/bark.git && cd bark && git checkout bark-0.9.3
 cp /path/to/btc-wallet/e2e/harness/regtest_env.rs wasm-testing/src/bin/regtest_env.rs
 # add to wasm-testing/Cargo.toml, before the wasm-test-suite bin:
 #   [[bin]]
 #   name = "regtest-env"
 #   path = "src/bin/regtest_env.rs"
 #   required-features = [ "bin" ]
-cargo build --release -p bark-server --bin captaind                      # ~6 min
-cargo build --release -p wasm-testing --features bin --bin regtest-env   # ~3 min
+cargo build --release -p bark-server --bin captaind --bin watchmand      # ~6 min
+cargo build --release -p wasm-testing --features bin --bin regtest_env   # ~3 min, installed as regtest-env
 
 git clone https://github.com/Blockstream/electrs.git && cd electrs
 git checkout ef4417921511610fe8c9663020ce7b835cb1f14a                    # esplora-electrs, rev from bark's nix/dev-shell.nix
 cargo build --release --bin electrs                                      # ~4 min
 
-mkdir -p ~/.cache/spendrr-e2e/bin    # copy captaind, regtest-env, electrs into it
+mkdir -p ~/.cache/spendrr-e2e/bin    # copy captaind, watchmand, regtest-env, electrs into it
 ```
 
 Bumping the SDK means rebuilding these from the matching bark tag.

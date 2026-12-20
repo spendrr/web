@@ -15,7 +15,7 @@ describe("eventSats", () => {
 });
 
 // public/sw.js run against a fake service worker scope.
-async function showPayment(payload: unknown, copy: unknown) {
+async function showPayment(payload: unknown, copy: unknown, tray: { tag: string; data: unknown }[] = []) {
   const { readFileSync } = await import("node:fs");
   const code = readFileSync("public/sw.js", "utf8");
   const handlers: Record<string, (e: unknown) => void> = {};
@@ -24,7 +24,7 @@ async function showPayment(payload: unknown, copy: unknown) {
     addEventListener: (type: string, fn: (e: unknown) => void) => (handlers[type] = fn),
     clients: { matchAll: async () => [] },
     registration: {
-      getNotifications: async () => [],
+      getNotifications: async ({ tag }: { tag: string }) => tray.filter((n) => n.tag === tag),
       showNotification: async (title: string, opts: { body: string }) => void shown.push({ title, body: opts.body }),
     },
     navigator: {},
@@ -56,5 +56,18 @@ describe("sw.js payment push", () => {
   it("keeps the Worker's Czech text when the app left no copy", async () => {
     const shown = await showPayment({ title: "Spendrr", body: "Přijatá platba 1 500 sats", type: "payment", data: { sats: "1500" } }, null);
     expect(shown[0].body).toBe("Přijatá platba 1 500 sats");
+  });
+});
+
+describe("sw.js payment push after a chat one", () => {
+  const generic = { title: "Spendrr", body: "Přijatá platba", type: "payment", data: { sats: "1500" } };
+  const fromChat = (sats: number) => [{ tag: `spendrr-payment-${sats}`, data: { chat: true, at: Date.now() } }];
+
+  it("stays quiet for the same amount", async () => {
+    expect(await showPayment(generic, null, fromChat(1500))).toEqual([]);
+  });
+
+  it("shows a payment of another amount", async () => {
+    expect(await showPayment(generic, null, fromChat(1))).toHaveLength(1);
   });
 });

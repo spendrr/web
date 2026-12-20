@@ -27,21 +27,6 @@
   margin: 0;
 }
 
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.header-wordmark {
-  font-size: 30px;
-  -webkit-tap-highlight-color: transparent;
-  /* A tap opens the price widget; some browsers read a tap on plain text
-     as "select this word" and offer copy. */
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-
 /* 3D mark. Same tap behaviour as the wordmark: a tap opens the price widget.
    Light 3D render (4 mm extrusion, no shadow). The box is as tall as the header buttons so
    the layout does not move. The images are trimmed to their content, sized so the visible
@@ -711,39 +696,6 @@
   margin-top: 30px;
 }
 
-.lock-gesture-area {
-  /* Base height — Dashboard.tsx overrides this via an inline `style` with
-     a value grown by how many history rows are missing from a full card
-     (see `lockGestureAreaHeight`'s own comment there), so the rectangle
-     always sits flush under the history card instead of leaving a dead
-     gap when there's little/no history. NOT flex:1 stretched to fill
-     whatever viewport space is left below the card — that varies with the
-     browser chrome (URL bar) showing/hiding between the two taps of a
-     double-tap, which could shift the element's on-screen position/size
-     between the first and second click, so the second tap sometimes
-     landed on a different spot than the first — read as the gesture
-     working "randomly". History-row-count doesn't have that failure mode:
-     it can't change mid-gesture from viewport chrome behavior, only from
-     an actual data refresh, a far rarer coincidence. */
-  height: 140px;
-  margin-top: 12px;
-  /* "manipulation" (permits native single-finger panning) used to be enough
-     to remove the double-tap-to-zoom ~300ms delay ambiguity, and it does —
-     but it also means the browser is free to treat a real physical swipe
-     here as a native scroll/pan gesture. Confirmed live on a real phone:
-     the right-swipe-into-Utility gesture worked reliably in every emulated
-     (mouse-drag) test yet never worked on an actual touchscreen — the
-     browser was recognizing the touch as a pan and firing `pointercancel`
-     instead of the `pointerup` handleLockAreaPointerUp needs to compute
-     dx/dy, so the swipe logic never ran at all. Same root cause
-     .btc-price-chart-frame.scrubbable already documents for its own drag.
-     "none" removes all native touch handling on this element (so no
-     ambiguity for double-tap either — there's nothing here to zoom or pan
-     natively in the first place, it's a fixed empty rectangle), letting
-     every touch reach the pointer handlers as-is. */
-  touch-action: none;
-}
-
 .recent-activity-header {
   display: flex;
   align-items: center;
@@ -831,60 +783,6 @@
   box-shadow: none;
 }
 
-/* Utility hub's own slide-in/out — see openUtility/closeUtility in
-   Dashboard.tsx for why this needs to be a real overlay (home stays
-   mounted underneath) rather than the instant full-tree swap Settings
-   uses. Slides in from the left/off-screen to match the rightward swipe
-   gesture that opens it (the panel follows the finger's direction), and
-   reverses symmetrically on close. Same easing as the mode-toggle's own
-   sliding thumb (design-v2.css) for a consistent feel across the app's
-   other motion. z-index above the payment toast (20) and modal backdrops
-   (10) — this is meant to cover the entire screen while it's up. */
-.utility-hub-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  background: var(--bg);
-  transform: translateX(-100%);
-  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
-  overflow-y: auto;
-  /* Pokladna exactly fits the window and Převodník may not, so with
-     classic (desktop) scrollbars the whole page shifted sideways when
-     switching between them. Always reserve the gutter. */
-  scrollbar-gutter: stable;
-  /* Same compositor-layer promotion as .icon-btn .spin above — cheap
-     hygiene for a fixed+scrollable element running its own transform
-     transition, but NOT what actually fixed the "Zpět do peněženky needs
-     two taps" report below; user-confirmed live that this alone didn't
-     fix it. Left in place anyway, doesn't hurt. */
-  will-change: transform;
-  backface-visibility: hidden;
-}
-
-.utility-hub-overlay--visible {
-  transform: translateX(0);
-}
-
-/* The actual, user-confirmed fix: tapping "Zpět do peněženky" as the very
-   first touch right after the swipe-open needed two taps; waiting ~1-2s
-   for the slide-in to definitely settle before tapping worked every
-   time — a genuine hit-testing race against the in-flight transform, not
-   just visual jank. Blocking pointer-events for the overlay's entire
-   subtree until Dashboard.tsx's utilitySettled confirms the transform
-   transitionend has actually fired closes the race outright. Not gated on
-   `--visible` (which flips true almost immediately, well before the CSS
-   transition itself finishes) — a separate class driven by the real
-   transitionend. */
-.utility-hub-overlay:not(.utility-hub-overlay--settled) {
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .utility-hub-overlay {
-    transition: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .big-action-btn,
   .big-action-icon {
@@ -939,85 +837,6 @@
 .panel.is-quick-hold {
   opacity: 0;
   pointer-events: none;
-}
-
-.receive-panel {
-  align-items: center;
-  text-align: center;
-  /* .panel's own 24px top padding (shared with Send/History) is most of the
-     gap between the Zpět button and the first thing below it (QR or, on
-     Lightning with no invoice yet, the mode-toggle) — trimmed here rather
-     than in .panel, so Send and History keep their own spacing. Trimmed
-     three times (24 -> 14 -> 10 -> 3px): each step measured via
-     getBoundingClientRect rather than trusting the padding value alone,
-     since margin-bottom on .subview-back and .panel's own row-gap both add
-     to the rendered gap — original 50px, then ~40px (-20%), ~36px
-     (-10%), now ~29px (a further -20%). */
-  padding-top: 3px;
-}
-
-.receive-panel--has-qr {
-  /* Ark/On-chain always show a QR right under Zpět — a touch more room
-     than the shared 3px reads better here specifically. */
-  padding-top: 16px;
-}
-
-.receive-panel--no-qr {
-  /* Lightning before an invoice exists has no QR, so Zpět sits directly
-     above the mode-toggle — a touch less than the shared 3px. */
-  padding-top: 0;
-}
-
-.receive-panel .mode-toggle {
-  margin-top: 10px;
-}
-
-.receive-qr-transition,
-.receive-details-transition {
-  animation: fade-slide-in 0.18s ease;
-}
-
-.receive-details-transition {
-  /* detailsSection's children used to be direct flex items of .panel
-     (gap: 14px between each, align-items: center from .receive-panel).
-     Wrapping them in this one keyed div for the remount-on-mode-switch fix
-     means they're no longer direct flex children, so both have to be
-     reapplied here — without align-items: center they default to stretch,
-     which fills the address box and amount field to the full panel width
-     instead of their natural content width. */
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .receive-qr-transition,
-  .receive-details-transition {
-    animation: none;
-  }
-}
-
-.onchain-info-banner {
-  text-align: left;
-  padding: 10px 12px;
-  font-size: 12.5px;
-}
-
-/* Button floats right and the text wraps around it, rather than sitting on
-   its own row below — the button needs to come first in the DOM for the
-   float to pull text up alongside it (see the button-before-span order in
-   Dashboard.tsx). */
-.onchain-info-banner > div::after {
-  content: "";
-  display: table;
-  clear: both;
-}
-
-.onchain-info-banner button {
-  float: right;
-  margin: 0 0 4px 8px;
 }
 
 .qr-wrap {
@@ -1077,14 +896,6 @@
   }
 }
 
-.address-copy-row {
-  max-width: 100%;
-}
-
-.address-copy-row .copy-btn {
-  flex-shrink: 0;
-}
-
 .address {
   font-family: var(--mono);
   font-size: 21.85px;
@@ -1100,14 +911,6 @@
      button reads cleaner at this size than the old bordered chip did. */
   max-width: 100%;
   color: var(--text-h);
-}
-
-/* Lightning invoices are much longer than an address even truncated (head=13
-   vs 9), so the same 21.85px would wrap across far more lines — one size
-   down keeps it from dominating the panel. */
-.address.address-ln {
-  font-size: 17.25px;
-  letter-spacing: 0.03em;
 }
 
 .address-ellipsis {
@@ -1127,12 +930,6 @@
      -0.15em back plus the normal base gap, so both sides end up visually
      equal instead of the tail sitting flush against the dots. */
   margin-right: 0.195em;
-}
-
-.address.address-ln .address-ellipsis {
-  /* .address-ln's base letter-spacing is 0.03em, not 0.045em — same
-     0.15em correction, matched to the smaller base gap. */
-  margin-right: 0.18em;
 }
 
 /* Last few characters of the truncated tail, highlighted as a quick visual
@@ -1370,8 +1167,8 @@ button.scan-btn:active:not(:disabled) {
   top: calc(env(safe-area-inset-top, 0px) + 8px);
   left: 0;
   right: 0;
-  /* Above every overlay (modals 500, coachmark 600): errors now come from
-     Settings, the gift sheets and the Utility hub too, and a toast hidden
+  /* Above every overlay (modals 500, sheets 600): errors now come from
+     Settings and the gift sheets too, and a toast hidden
      behind the screen that caused it is no toast at all. */
   z-index: 700;
   display: flex;
@@ -1621,112 +1418,6 @@ button.toast-island:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
-/* Same visual language as .onchain-receive-toast (see above) — a distinct
-   class rather than sharing the name because it's a different kind of
-   pending state (unilateral exit progress, not an onchain receive), but the
-   base rules, the --pending dashed variant, and the margin-collapse
-   adjacent-sibling spacing tricks are all deliberately identical. */
-.exit-progress-toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  margin-bottom: 26px;
-  background: var(--neutral-bg);
-  color: var(--neutral);
-  border: var(--border-w) solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--pop-sm);
-  font-weight: 700;
-  font-size: 13px;
-  animation: fade-slide-in 0.2s ease;
-}
-
-.balance-card + .exit-progress-toast {
-  margin-top: -24px;
-}
-
-.onchain-receive-toast + .exit-progress-toast,
-.exit-progress-toast + .onchain-receive-toast,
-.exit-progress-toast + .exit-progress-toast {
-  margin-top: -14px;
-}
-
-.exit-progress-toast svg {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-}
-
-.exit-progress-toast--pending {
-  border-style: dashed;
-  opacity: 0.75;
-}
-
-/* Variant that also lists the exiting VTXOs' own onchain txids (CopyRow per
-   tx) below the status line — the base .exit-progress-toast is a single
-   flex row, too cramped once txids join it, so this switches to a column
-   and gives the status line its own inline row inside that. */
-.exit-progress-toast--column {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-}
-
-/* One line per distinct "what is this waiting on" state, under the header
-   and above the txid rows. */
-.exit-progress-toast-state {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-
-.exit-progress-toast-state--alert {
-  color: var(--danger);
-  font-weight: 600;
-}
-
-.exit-progress-toast-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.exit-progress-toast--column .info-row {
-  padding: 8px 0 0;
-  border-bottom: none;
-  font-weight: 400;
-}
-
-/* Reset the leaked ".exit-progress-toast span { flex: 1 }" rule above —
-   meant for the single status-line span in the row-layout variants, but it
-   also (wrongly) grabs CopyRow's own label span here since it's still a
-   descendant .exit-progress-toast span. Without this the label eats all the
-   width and squeezes the value/copy button into a wrapped mess. */
-.exit-progress-toast--column .info-row span {
-  flex: 0 0 auto;
-}
-
-/* Same fix as .confirm-summary below: the general .info-row code rule wraps
-   at any character (word-break: break-all) and caps width at 60%, which
-   here breaks the short truncateMiddle() txid across two lines for no
-   reason — it easily fits on one. Wrapping also threw off vertical
-   alignment against the label and copy button. */
-.exit-progress-toast--column .info-row .copy-value code {
-  max-width: none;
-  word-break: normal;
-  white-space: nowrap;
-}
-
-.exit-progress-toast span {
-  flex: 1;
-}
-
-.exit-progress-toast button {
-  flex-shrink: 0;
-}
-
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1799,55 +1490,6 @@ button.toast-island:hover:not(:disabled) {
 .modal-header h2 {
   margin: 0;
   font-size: 16px;
-}
-
-.modal-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Sized to match the height of the plain text "Zavřít" button next to it
-   (.icon-btn's fixed 48px is the header's square icon-button size and made
-   this look oversized/misaligned in a small modal header) rather than
-   reusing .icon-btn. Only mounts once the camera stream reports torch
-   support, which lags a beat behind the rest of the header — the animation
-   below makes that a deliberate pop-in instead of a jarring late insertion
-   that shoves Close sideways. */
-button.torch-btn {
-  width: 37px;
-  height: 37px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: torch-btn-in 0.2s ease;
-}
-
-@keyframes torch-btn-in {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.torch-btn svg {
-  width: 14px;
-  height: 14px;
-}
-
-.torch-btn.active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent-border);
-}
-
-.qr-scanner-card {
-  align-items: stretch;
 }
 
 .qr-scanner-viewport {
@@ -2034,43 +1676,6 @@ button.qr-torch-a11y {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* Scoped under .modal-amount-row (every .modal-amount is always its direct
-   child, both the real amount and the balanceHidden "•••" placeholder —
-   TxDetailModal, Dashboard.tsx) rather than a bare .modal-amount selector.
-   .amount (below, ~line 1702) is equal specificity and declared later, so
-   a bare .modal-amount here loses this rule's font-size/font-weight to
-   .amount's smaller 14px/700 whenever both classes land on the same
-   element — which they do for the real (non-hidden) amount. This was
-   silently shrinking the modal's amount to list-row size in production. */
-.modal-amount-row .modal-amount {
-  font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 26px;
-  font-weight: 800;
-}
-
-.modal-amount-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.btc-change-badge {
-  font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.btc-change-up {
-  color: var(--success);
-}
-
-.btc-change-down {
-  color: var(--danger);
 }
 
 .btc-price-value {
@@ -2288,27 +1893,24 @@ button.qr-torch-a11y {
   height: 76px;
 }
 
-/* Range picker (segmented control). --n options, --i the chosen one; the
-   thumb is one option wide and slides by whole widths. */
+/* Range picker: part of the chart, so no box of its own, only a quiet pill
+   behind the chosen range. --n options, --i the chosen one; the pill is one
+   option wide and slides by whole widths. */
 .btc-range {
   position: relative;
   display: grid;
   grid-template-columns: repeat(var(--n), 1fr);
   width: 100%;
-  padding: 3px;
-  background: var(--surface-2);
-  border: var(--border-w) solid var(--border);
-  border-radius: 12px;
 }
 
 .btc-range-thumb {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 6px) / var(--n));
-  border-radius: 9px;
-  background: var(--accent);
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% / var(--n));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-h) 11%, transparent);
   transform: translateX(calc(var(--i) * 100%));
   transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
 }
@@ -2320,7 +1922,7 @@ button.qr-torch-a11y {
   background: transparent;
   border: none;
   box-shadow: none;
-  border-radius: 9px;
+  border-radius: 999px;
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text-dim);
@@ -2339,7 +1941,7 @@ button.qr-torch-a11y {
 }
 
 .btc-range button.is-active {
-  color: var(--accent-ink);
+  color: var(--text-h);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2352,6 +1954,65 @@ button.qr-torch-a11y {
    own padding, SHEET_CHART_PAD_Y) and a time axis. */
 .btc-sheet-chart {
   width: 100%;
+}
+
+/* Positioning context for the corner close button. */
+.btc-sheet-stack {
+  position: relative;
+}
+
+/* Typing in the converter. The keyboard only covers the page (ConverterRow sets
+   virtualKeyboard.overlaysContent), so the browser scrolls and resizes nothing.
+   When the keyboard shows (data-typing, set by ConverterRow), the sheet moves up
+   by its height and the chart folds away, both on one curve: a single motion.
+   Without that API (iOS) the sheet lifts like any other. */
+.sht-backdrop:has(.btc-sheet) {
+  padding-bottom: calc(12px + max(env(safe-area-inset-bottom), var(--kb, 0px), env(keyboard-inset-height, 0px)));
+  transition: padding-bottom 0.36s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Not AutoHeight here: it measures and sets the height a frame late, which
+   shakes against the folding chart. */
+.sht-sheet.btc-sheet .sht-autoheight {
+  height: auto !important;
+  transition: none;
+}
+
+.sht-backdrop.has-keyboard .btc-sheet .sht-screen {
+  padding: 28px 22px 22px;
+}
+
+.sht-backdrop.has-keyboard .btc-sheet .sht-stack {
+  gap: 14px;
+}
+
+.btc-sheet-chart,
+.btc-sheet .btc-range {
+  interpolate-size: allow-keywords;
+  height: auto;
+  min-height: 0;
+  flex: none;
+  overflow-y: clip;
+  transition:
+    height 0.36s cubic-bezier(0.4, 0, 0.2, 1),
+    margin 0.36s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.28s ease;
+}
+
+.sht-sheet.btc-sheet[data-typing] :is(.btc-sheet-chart, .btc-range) {
+  height: 0;
+  /* Takes its share of the stack's gap with it. */
+  margin-top: -14px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sht-backdrop:has(.btc-sheet),
+  .btc-sheet-chart,
+  .btc-sheet .btc-range {
+    transition: none;
+  }
 }
 
 .btc-price-chart-wrap.is-smooth {
@@ -2642,160 +2303,6 @@ button.qr-torch-a11y {
   background: var(--danger-bg);
 }
 
-.paid-banner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 40px 20px;
-  color: var(--success);
-  font-weight: 700;
-  font-size: 15px;
-  animation: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.check-badge {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 68px;
-  height: 68px;
-  padding: 14px;
-  border-radius: 50%;
-  background: var(--success-bg);
-  border: calc(var(--border-w) + 0.5px) solid var(--border);
-  /* Springs open from nothing rather than just nudging size — the
-     overshoot built into this easing curve (already used for toasts
-     elsewhere) is what gives the actual bounce. */
-  animation: check-badge-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
-}
-
-.check-badge svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-@keyframes check-badge-in {
-  from {
-    transform: scale(0);
-  }
-  to {
-    transform: scale(1);
-  }
-}
-
-/* A ring expands outward from the badge and fades once, right after the
-   checkmark finishes drawing — a "confirmed" ripple instead of just a
-   static circle+checkmark, which read as too plain at the larger size. */
-.check-badge::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 3px solid var(--success);
-  opacity: 0;
-  animation: check-ripple 0.7s ease-out 0.9s backwards;
-}
-
-@keyframes check-ripple {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(1.6);
-    opacity: 0;
-  }
-}
-
-.check-ring {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: check-ring-draw 0.35s ease-out 0.3s both;
-}
-
-.check-mark {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: check-mark-draw 0.3s ease-out 0.6s both;
-}
-
-@keyframes check-ring-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes check-mark-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .check-badge {
-    animation: none !important;
-  }
-  .check-badge::after {
-    animation: none !important;
-    opacity: 0;
-  }
-  .check-ring,
-  .check-mark {
-    animation: none !important;
-    stroke-dashoffset: 0;
-  }
-}
-
-.lightning-wait-icon {
-  width: 15px;
-  height: 15px;
-  margin-left: 6px;
-  margin-bottom: -1px;
-  color: var(--accent);
-  animation: bolt-strike 3.6s ease-in-out infinite;
-  transform-origin: center;
-}
-
-@keyframes bolt-strike {
-  0%,
-  55% {
-    opacity: 0.3;
-    transform: scale(0.9);
-    filter: none;
-  }
-  66% {
-    opacity: 1;
-    transform: scale(1.15);
-    filter: drop-shadow(0 0 3px var(--accent));
-  }
-  74% {
-    opacity: 0.4;
-    transform: scale(0.95);
-    filter: none;
-  }
-  85% {
-    opacity: 1;
-    transform: scale(1.1);
-    filter: drop-shadow(0 0 3px var(--accent));
-  }
-  93%,
-  100% {
-    opacity: 0.3;
-    transform: scale(0.9);
-    filter: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lightning-wait-icon {
-    animation: none !important;
-    opacity: 1;
-  }
-}
-
 .confirm-summary {
   background: var(--surface);
   border: var(--border-w) solid var(--border);
@@ -2833,89 +2340,6 @@ button.qr-torch-a11y {
   font-family: var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--text-h);
-}
-
-/* The "no backup yet" line: it sits under the balance as one more line of that block (state in muted text, one pill
-   in the fixed fee-medium amber, since the red and teal themes push the accent close to danger/success), not as a
-   framed strip of its own between the header and the balance. A gentle slide-in: it appears the moment the user
-   taps "Přijmout dárek" or leaves the onboarding, so it should not just pop. */
-.gift-seed-banner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  /* The balance card carries a 42px bottom margin of its own; pull the line up into it so it reads as part of the
-     balance block (about 16px under the fiat line) and keep a normal gap above the action buttons. */
-  margin: -26px 0 22px;
-  animation: gift-seed-banner-in 0.28s ease both;
-}
-
-@keyframes gift-seed-banner-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gift-seed-banner {
-    animation: none;
-  }
-}
-
-/* The fixed amber is too pale on the cream background; darken it toward the heading colour there only. */
-.gift-seed-banner {
-  --seed-amber: var(--fee-medium);
-}
-
-:root[data-theme="light"] .gift-seed-banner {
-  --seed-amber: color-mix(in srgb, var(--fee-medium) 62%, var(--text-h));
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .gift-seed-banner {
-    --seed-amber: color-mix(in srgb, var(--fee-medium) 62%, var(--text-h));
-  }
-}
-
-.gift-seed-banner strong {
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-/* Flat amber pill (the long selector outranks `:root button.small:not(.icon-btn)`, whose cream outline and 2px pop
-   shadow are built for a button that stands on its own). */
-:root .gift-seed-banner button.gift-seed-btn.small {
-  flex-shrink: 0;
-  min-height: 0;
-  padding: 6px 14px;
-  font-size: 12.5px;
-  color: var(--seed-amber);
-  background: transparent;
-  border: var(--border-w) solid var(--seed-amber);
-  border-radius: 999px;
-  box-shadow: none;
-}
-
-/* Not inside (hover: hover): after a tap a touch device keeps :hover on the button (the sheet it opens covers it),
-   and design-v2's `button.small:hover` pop shadow, which has no such guard, would show as a black offset outline. */
-:root .gift-seed-banner button.gift-seed-btn.small:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-@media (hover: hover) {
-  :root .gift-seed-banner button.gift-seed-btn.small:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--fee-medium) 14%, transparent);
-  }
-}
-
-:root .gift-seed-banner button.gift-seed-btn.small:active:not(:disabled) {
-  transform: scale(0.96);
-  box-shadow: none;
 }
 
 /* A @handle resolved in the send field, or shown as the recipient on the
@@ -3168,6 +2592,19 @@ button.qr-torch-a11y {
   stroke-width: 2.6;
 }
 
+.lnurl-auth-error {
+  color: var(--danger);
+}
+
+.lnurl-auth-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Send button doubling as Paste (beta): both labels share one grid cell and
    cross-fade, so the button keeps its size and the swap is a fade, not a jump. */
 /* Block-level grid, not inline-grid: an inline box adds a baseline strut under
@@ -3256,16 +2693,17 @@ button.qr-torch-a11y {
   bottom: calc(78px + max(env(safe-area-inset-bottom), var(--kb, 0px)));
 }
 
-/* Under the Utility overlay (z-index 30): it slides over the dock and uncovers it again. */
-.bottom-bar-wrap--under {
-  z-index: 29;
+.bottom-dock {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
 }
 
 .bottom-bar {
   display: flex;
   align-items: center;
   width: max-content;
-  margin: 0 auto;
   padding: 4px;
   background: var(--bg);
   border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
@@ -3348,6 +2786,44 @@ button.qr-torch-a11y {
   background: color-mix(in srgb, var(--border) 18%, transparent);
 }
 
+/* The lock: a circle of the pill's height and skin. */
+.bottom-lock {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  border-radius: 50%;
+  box-shadow: none;
+  color: var(--text-h);
+  pointer-events: auto;
+}
+
+.bottom-lock svg {
+  width: 20.33px;
+  height: 20.33px;
+  stroke-width: 1.8;
+}
+
+.bottom-lock:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .bottom-lock:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
+
+  .bottom-lock:active:not(:disabled) {
+    background: var(--border-soft);
+  }
+}
+
 /* Profil: the user's own avatar in the header's right corner. */
 .dashboard-header .header-me {
   display: grid;
@@ -3358,13 +2834,21 @@ button.qr-torch-a11y {
   padding: 0;
   border-radius: 50%;
   background: var(--bg);
-  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
+  border: 0;
   box-shadow: none;
   color: var(--text-h);
-  overflow: hidden;
   transition:
     opacity 0.22s var(--ease-out),
     transform 0.22s var(--ease-out);
+}
+
+/* The gap and the ring are drawn by the picture itself, so they stay centred on it however the screen
+   rounds. A border on the button left a fraction of a pixel around the picture, which landed on one side. */
+.dashboard-header .header-me > * {
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 0.5px var(--bg),
+    0 0 0 2px color-mix(in srgb, var(--border) 30%, transparent);
 }
 
 /* On Send and Receive: faded and out of reach (inert in Dashboard.tsx), so it eases in and out with the view. */
@@ -3417,38 +2901,4 @@ button.qr-torch-a11y {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-/* Missing backup: the one warning on the screen, one tappable pill. */
-button.gift-seed-banner {
-  width: auto;
-  margin: -26px auto 22px;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1.7px solid color-mix(in srgb, var(--danger) 55%, transparent);
-  background: var(--danger-bg);
-  color: var(--danger);
-  font-size: 13.5px;
-  font-weight: 600;
-  box-shadow: none;
-}
-
-button.gift-seed-banner:is(:hover, :active):not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-button.gift-seed-banner svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
-button.gift-seed-banner strong {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--text-h);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }

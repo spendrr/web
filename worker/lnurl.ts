@@ -11,7 +11,7 @@
 // LNURL callbacks speak; this app only ever deals in whole sats, enforced by
 // requiring the amount to be a multiple of 1000 msat.
 export const MIN_SENDABLE_MSAT = 100_000; // 100 sats
-export const MAX_SENDABLE_MSAT = 1_000_000_000; // 1,000,000 sats, beta ceiling
+export const MAX_SENDABLE_MSAT = 7_000_000_000; // 7,000,000 sats, the Ark server's Lightning receive limit
 export const MAX_COMMENT_CHARS = 140; // LUD-12
 
 // Per-name and account-wide caps on simultaneously open (unsettled) invoices —
@@ -31,7 +31,7 @@ export const OPEN_SLOT_MS = 10 * 60 * 1000;
 // Per payer network (IPv4 address / IPv6 /64, bumpRateLimitKey) and name, so
 // one source can't take a name's whole budget on its own. Not 1: a custodial
 // wallet's users all arrive from its servers' few addresses.
-export const MAX_OPEN_PER_SOURCE_PER_NAME = 5;
+export const MAX_OPEN_PER_SOURCE_PER_NAME = 10;
 
 export interface PayRequest {
   tag: "payRequest";

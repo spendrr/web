@@ -118,16 +118,6 @@ button.cht-icon-btn svg {
   scale: 1.17;
 }
 
-.cht-avatar-blank {
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 50%;
-  border: 1.5px dashed var(--border-soft);
-  color: var(--text-dim);
-  font-weight: 700;
-}
-
 /* ---- notes and callouts ---------------------------------------------------- */
 
 .cht-note {
@@ -867,11 +857,20 @@ button.cht-jump {
   width: 40px;
   height: 40px;
   padding: 0;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--border-soft);
   border-radius: 50%;
-  background: var(--surface);
-  box-shadow: var(--pop-sm);
-  color: var(--text-h);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: none;
+  color: var(--text);
+}
+
+:root[data-motion="on"] button.cht-jump {
+  animation: cht-fade 0.2s var(--ease-out) both;
+}
+
+button.cht-jump:is(:hover, :active) {
+  box-shadow: none;
+  transform: none;
 }
 
 .cht-jump-count {
@@ -938,10 +937,6 @@ button.cht-jump {
   align-items: center;
   gap: 6px;
   text-align: center;
-}
-
-.cht-profile-head .cht-avatar-blank {
-  font-size: 28px;
 }
 
 .cht-profile-list {
@@ -1128,6 +1123,24 @@ button.cht-menu-emoji:hover {
 
 button.cht-menu-emoji.is-mine {
   background: var(--accent-bg);
+}
+
+/* Six emoji and three actions: on a narrow phone the buttons shrink so the
+   picker still fits beside the bubble's edge. */
+@media (max-width: 400px) {
+  button.cht-menu-emoji,
+  button.cht-menu-act {
+    width: 33px;
+    height: 36px;
+  }
+
+  button.cht-menu-emoji {
+    font-size: 20px;
+  }
+
+  .cht-menu {
+    gap: 0;
+  }
 }
 
 .cht-menu-sep {
@@ -1583,29 +1596,6 @@ input.cht-pay-note:focus {
   letter-spacing: 0;
 }
 
-/* ---- header entry point ---------------------------------------------------- */
-
-.icon-btn-chat {
-  position: relative;
-}
-
-.cht-badge {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 1.5px solid var(--bg);
-  border-radius: 9px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-}
-
 /* ---- buttons vs App.css ----------------------------------------------------
    App.css gives every <button> a resting --pop-sm shadow and a lift on hover.
    Flat controls (icon buttons, the Žádosti section, mode tabs, send) get
@@ -1720,10 +1710,6 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
     transform: translateY(-4px);
     opacity: 1;
   }
-}
-
-:root[data-motion="on"] button.cht-jump {
-  animation: cht-react-in 0.25s var(--ease-spring) both;
 }
 
 :root[data-motion="on"] .cht-unread {
@@ -1880,7 +1866,6 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
   .cht-tag,
   .cht-activity,
   .cht-typing span,
-  button.cht-jump,
   .cht-unread,
   .cht-panel,
   .cht-replying,
@@ -2127,4 +2112,189 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
   flex-direction: column;
   gap: 12px;
   width: 100%;
+}
+
+/* ---- photos (photo.ts) ------------------------------------------------------ */
+
+.cht-bubble.cht-photo {
+  width: min(78%, 280px);
+  padding: 4px;
+}
+
+/* The frame has the photo's shape from its JPEG header, so the bubble does not
+   jump when the pixels land. */
+.cht-photo-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+/* The sweep moves a layer with transform, so it runs on the compositor and does
+   not repaint the bubble every frame. */
+.cht-photo-skel {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.cht-photo-skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--border-soft), transparent);
+  transform: translateX(-100%);
+  animation: cht-skeleton-sweep 1.4s ease infinite;
+}
+
+@keyframes cht-skeleton-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cht-photo-skel::after {
+    animation: none;
+  }
+}
+
+.cht-photo-state {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.cht-photo-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-out);
+}
+
+.cht-photo-img.is-ready {
+  opacity: 1;
+}
+
+.cht-photo-note {
+  display: block;
+  padding: 5px 9px;
+  color: var(--text-dim);
+}
+
+button.cht-photo-show {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: auto;
+  white-space: nowrap;
+}
+
+/* A bare mark next to the send disc, the same size and stroke as the plane in
+   it, so the two read as a pair; the ring around it was a third circle. */
+button.cht-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-dim);
+}
+
+button.cht-photo-btn:disabled {
+  color: var(--text-dim);
+  opacity: 0.5;
+}
+
+button.cht-photo-btn:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.cht-photo-img.is-ready {
+  cursor: zoom-in;
+}
+
+/* The photo full screen, above every sheet. */
+.cht-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgb(0 0 0 / 0.94);
+}
+
+.cht-viewer:focus {
+  outline: none;
+}
+
+.cht-viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cht-viewer-img {
+  display: block;
+  flex: none;
+  will-change: transform;
+}
+
+.cht-viewer-img.is-animated {
+  transition: transform 0.22s var(--ease-out);
+}
+
+.cht-viewer-bar {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 12px);
+  right: calc(env(safe-area-inset-right) + 12px);
+  display: flex;
+  gap: 8px;
+}
+
+button.cht-viewer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.16);
+  box-shadow: none;
+  color: #fff;
+}
+
+button.cht-viewer-btn:disabled {
+  opacity: 0.4;
+}
+
+button.cht-viewer-btn:is(:hover, :active):not(:disabled) {
+  background: rgb(255 255 255 / 0.26);
+  transform: none;
+  box-shadow: none;
 }

@@ -278,33 +278,6 @@
   justify-content: center;
 }
 
-.pos-entry {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 2px 10px;
-}
-
-.pos-entry-amount {
-  font-size: 28px;
-  font-weight: 800;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pos-entry-currency {
-  font-size: 18px;
-  color: var(--pos-dim);
-}
-
-.pos-entry-add {
-  flex: none;
-}
-
 .pos-keypad {
   flex: 1;
   min-height: 0;
@@ -349,10 +322,6 @@
 
 .pos-key:disabled {
   box-shadow: none;
-}
-
-.pos-entry {
-  justify-content: center;
 }
 
 .pos-key-fn {
@@ -501,12 +470,6 @@
   }
   .pos-total-amount {
     font-size: 38px;
-  }
-  .pos-entry {
-    padding: 0 2px 6px;
-  }
-  .pos-entry-amount {
-    font-size: 24px;
   }
   .pos-keypad {
     gap: 6px;
@@ -819,6 +782,15 @@
   color: var(--text-h);
 }
 
+.pos-manage-empty {
+  margin: 0;
+  padding: 16px;
+  border: var(--border-w) solid var(--border-soft);
+  border-radius: var(--r-card);
+  color: var(--pos-dim);
+  font-size: 14px;
+}
+
 .pos-manage-actions {
   display: flex;
   gap: 8px;
@@ -1023,14 +995,6 @@
 
 .pos--wide .pos-keypad {
   flex: none;
-}
-
-.pos--wide .pos-entry-amount {
-  font-size: 36px;
-}
-
-.pos--wide .pos-entry-currency {
-  font-size: 22px;
 }
 
 .pos--wide .pos-keypad {
@@ -1247,6 +1211,10 @@
   align-items: start;
   column-gap: 28px;
   row-gap: 16px;
+  /* One column for header and cards, so on a wide screen "Ceník" and "Hotovo" line up with the content. */
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
 }
 
 .pos-manage--wide .pos-manage-header {
@@ -1261,7 +1229,7 @@
 }
 
 .pos-manage--wide > .pos-manage-list,
-.pos-manage--wide > .muted {
+.pos-manage--wide > .pos-manage-empty {
   grid-column: 2;
   grid-row: 2;
   margin: 0;
@@ -1312,6 +1280,9 @@
 }
 
 .pos-hero-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 6px;
   padding: 7px 16px;
   font-size: 13px;
@@ -1321,6 +1292,12 @@
   border: var(--border-w) solid var(--border);
   border-radius: 12px;
   box-shadow: none;
+}
+
+.pos-hero-add svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .pos--wide .pos-hero {
@@ -2178,4 +2155,211 @@
 /* The second tap of "Vymazat účtenku" is red, like "Opravdu zrušit platbu?". */
 :root .pos .secondary.small.pos-clear.pos-clear--confirm {
   color: var(--danger);
+}
+
+/* The standalone till: view chips on the left, the price list pencil at the right end of the same row. */
+.pos-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+/* The chips give way, never the pencil: without this the row runs past the phone's edge. */
+.pos-toolbar > .pos-chips {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* The settings button keeps the chips' padding: a short pill, not a circle. */
+.pos-chip.pos-toolbar-edit {
+  flex: none;
+  padding: 0 14px;
+}
+
+/* The gear's teeth are not vertically symmetric: the drawing sits 1.05 of the 24 units below its box's centre. */
+.pos-chip.pos-toolbar-edit svg {
+  transform: translateY(-4.375%);
+}
+
+
+/* ---- The till page on a wide screen (pos.spendrr.app) ----
+   One top row across both columns: the view chips over the till, the owner and settings over the receipt. The
+   chips row of .pos-main and .pos-side-bar share a height and the gap below it, so both columns start level. */
+
+.pos.pos--wide.pos--standalone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 36%, 420px);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 28px;
+  row-gap: 16px;
+}
+
+.pos--standalone > .pos-main {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+
+.pos--standalone > .pos-side-bar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.pos--standalone > .pos-side {
+  grid-column: 2;
+  grid-row: 2;
+  width: auto;
+}
+
+.pos-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--pos-dim);
+}
+
+/* Keys as filled surfaces, no outline: bare digits scattered over a big screen gave no target to aim at. */
+.pos--standalone .pos-body--keypad {
+  max-width: 560px;
+}
+
+.pos--standalone .pos-keypad {
+  grid-template-rows: repeat(4, minmax(56px, 92px));
+  gap: 12px;
+}
+
+.pos--standalone .pos-key {
+  font-size: 30px;
+  background: var(--surface);
+  border-radius: var(--r-card);
+}
+
+.pos--standalone .pos-key.pos-key-fn {
+  background: transparent;
+}
+
+.pos--standalone .pos-key:active:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.pos--standalone .pos-total.pos-total--side {
+  border-top-color: var(--border-soft);
+}
+
+/* The till page, any width: "Přidat částku" is a pill with the same quiet outline as the chips and the settings
+   button. */
+.pos--page .pos-hero-add {
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+/* The till page: the small outlined buttons (Hotovo, Změnit, Přidat položky, Zrušit) are pills with the chips'
+   quiet outline, like everything else on that page. "Vymazat účtenku" stays a link. */
+:root :is(.pos--page, .pos-manage--page) button.secondary.small:not(.pos-clear) {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+/* The till page: the round icon buttons of the receipt and the price list (+, −, ×) get the same quiet outline.
+   The delete confirmation keeps its red one. */
+:root :is(.pos--page, .pos-manage--page) :is(.pos-stepper button, .pos-line-remove, .pos-manage-delete:not(.pos-manage-delete--confirm)) {
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+/* ---- The till page's settings (pos-manage--page): two sections, the price list and the till ---- */
+
+.pos-manage--page .pos-manage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pos-manage-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--pos-dim);
+}
+
+/* One card, the till's settings as rows split by a hairline. */
+.utility-hub-card.pos-manage-group {
+  gap: 0;
+  padding: 0 16px;
+}
+
+.pos-manage-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 68px;
+  padding: 12px 0;
+}
+
+.pos-manage-group-row + .pos-manage-group-row {
+  border-top: var(--border-w) solid var(--border-soft);
+}
+
+.pos-manage.pos-manage--page.pos-manage--wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
+}
+
+.pos-manage--page.pos-manage--wide > .pos-manage-section {
+  grid-row: 2;
+}
+
+.pos-manage--page .pos-manage-list {
+  display: flex;
+}
+
+/* The till page: cards, rows, tiles and fields take the quiet outline of its pills; full ink was louder than the
+   content. Primary buttons keep their own outline and shadow; a focused field keeps the accent shadow. */
+:root .pos-manage--page :is(.utility-hub-card, .utility-hub-input, .pos-manage-row, .mode-toggle, .boolean-switch),
+:root .pos--page :is(.pos-side, .pos-tile:not(.pos-tile--active), .pos-receipt .pos-line) {
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+/* The till page: the primary buttons keep the app's outline and offset shadow, a step softer, so they lead without
+   shouting next to the quiet outlines. */
+:root :is(.pos--page, .pos-manage--page) {
+  --pop: 2px 2px 0 color-mix(in srgb, var(--border) 55%, transparent);
+  --pop-sm: 1.5px 1.5px 0 color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+:root :is(.pos--page, .pos-manage--page) :is(.utility-hub-submit, .pos-charge):not(:disabled) {
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+/* The till page's customer screens (tip, payment, paid; .posw-root is PosWeb's page): the same quiet outline and
+   the softer primary button as the till itself. */
+:root .posw-root .pos-checkout {
+  --pop: 2px 2px 0 color-mix(in srgb, var(--border) 55%, transparent);
+  --pop-sm: 1.5px 1.5px 0 color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+:root .posw-root .pos-checkout :is(.pos-tip-option, .utility-hub-input) {
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+:root .posw-root .pos-checkout .pos-charge:not(:disabled) {
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }

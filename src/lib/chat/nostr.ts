@@ -32,6 +32,10 @@ export const KIND_SEAL = 13;
 export const KIND_CHAT = 14;
 // NIP-25 reaction, gift-wrapped like a message inside a NIP-17 conversation.
 export const KIND_REACTION = 7;
+// One part of a photo (photo.ts). Spendrr's own kind, like the signals', so a
+// client that does not know it drops the rumor instead of showing ten empty
+// bubbles.
+export const KIND_PHOTO_PART = 20016;
 export const KIND_GIFT_WRAP = 1059;
 // A gift wrap in the ephemeral range: relays pass it to whoever is subscribed
 // right now and keep nothing. Carries the typing and read signals.

@@ -12,7 +12,7 @@ import { avatarAddressHash, avatarPictureUrl } from "../names/avatarKey";
 import { cleanProfileName, ownProfileContent, profileNameFrom } from "./profile";
 import { fetchMyName, lookupName, publishChatPubkey } from "../names/names";
 import { buildBackup, mergeBackup, parseBackup } from "./chatBackup";
-import { isReadReceiptsOn } from "./chatEnabled";
+import { isReadReceiptsOn, clearNostrRetract, isNostrAppsOn, isNostrRetractPending } from "./chatEnabled";
 import { parseSignal, signalContent, type Signal } from "./signals";
 import { isSealed, open, seal } from "./chatStore";
 import type { ChatEvent, ChatRequest } from "./chatProtocol";
@@ -27,7 +27,8 @@ import {
   type Interval,
   type Payload,
 } from "./messages";
-import { KIND_CHAT, KIND_REACTION, type Rumor } from "./nostr";
+import { KIND_CHAT, KIND_PHOTO_PART, KIND_REACTION, type Rumor } from "./nostr";
+import { assemblePhoto, fromB64, jpegDimensions, newPhotoId, partFits, photoPartTags, splitPhoto, toB64, viewPhoto, type PhotoPart, type PhotoView } from "./photo";
 import { nextDue } from "./recurrence";
 
 // Rides on every outgoing message so the recipient can show who wrote, after
@@ -37,6 +38,10 @@ const NAME_TAG = "spendrr-name";
 // that far behind the newest message already seen.
 const WRAP_SKEW_S = 2 * 24 * 60 * 60;
 const SINCE_KEY = "spendrr-chat-since-v1";
+// Ids of messages deleted here. A relay hands a wrap out again on a later
+// backfill, so a deleted message is remembered (and kept out) by id.
+const DELETED_KEY = "spendrr-chat-deleted-v1";
+const DELETED_MAX = 2000;
 
 export interface StoredMessage {
   id: string;
@@ -52,6 +57,13 @@ export interface StoredMessage {
   // The @name the sender claims (NAME_TAG), unverified. Kept with the message
   // so a stranger's claim costs nothing until the user opens the request.
   claimedName?: string;
+  // One part of a photo, kept (sealed) like any message but never shown on its
+  // own: the screen gets one `photo` message per photo (projectPhoto).
+  photoPart?: PhotoPart;
+  photo?: PhotoView;
+  // On a photo: the id of its first part's rumor, which is what reactions and
+  // replies from other clients (and ours) point at. Unknown until that part is here.
+  refId?: string;
   // Our own message not yet accepted by any relay. While it is pending or
   // failed the rumor is kept, so a retry publishes the very same message.
   delivery?: "sending" | "failed";
@@ -251,13 +263,62 @@ async function loadMessages(d: IDBDatabase, key: CryptoKey): Promise<{ messages:
   return { messages, legacy };
 }
 
-function deleteMessage(id: string): void {
+function removeStored(id: string): void {
   try {
     db?.transaction("messages", "readwrite").objectStore("messages").delete(id);
   } catch (e) {
     console.error("[chat] delete failed", e);
   }
+}
+
+function rememberDeleted(ids: string[]): void {
+  for (const id of ids) knownIds.add(id);
+  writeJson(DELETED_KEY, [...readJson<string[]>(DELETED_KEY, []), ...ids].slice(-DELETED_MAX));
+}
+
+// Deletes one of our own messages on this device only: the other side keeps
+// theirs (a sent message cannot be pulled back). A photo goes with all its parts.
+// Not while it is still being sent.
+export function deleteOwnMessage(id: string): void {
+  if (id.startsWith(PHOTO_PREFIX)) {
+    const key = id.slice(PHOTO_PREFIX.length);
+    const view = state.messages.find((m) => m.id === id);
+    if (!view?.outgoing || view.delivery === "sending") return;
+    const ids = [...(photoParts.get(key)?.values() ?? [])].map((m) => m.id);
+    rememberDeleted(ids);
+    for (const partId of ids) {
+      removeStored(partId);
+      partPhoto.delete(partId);
+    }
+    photoParts.delete(key);
+    photoDims.delete(key);
+    outgoingPhotos.delete(key);
+    dirtyPhotos.delete(key);
+    setState({ messages: state.messages.filter((m) => m.id !== id) });
+    return;
+  }
+  const m = state.messages.find((x) => x.id === id);
+  if (!m?.outgoing || m.delivery === "sending") return;
+  rememberDeleted([id]);
+  deleteMessage(id);
+}
+
+function deleteMessage(id: string): void {
+  removeStored(id);
   setState({ messages: state.messages.filter((m) => m.id !== id) });
+}
+
+// The data of one stored photo part. Parts are held in memory without it.
+async function readPartData(d: IDBDatabase, key: CryptoKey, id: string): Promise<string | null> {
+  const rec = await new Promise<unknown>((resolve, reject) => {
+    const req = d.transaction("messages").objectStore("messages").get(id);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  if (!isSealed(rec)) return null;
+  const m = await open<StoredMessage>(key, `msg:${id}`, rec);
+  const data = m?.photoPart?.data;
+  return typeof data === "string" && data.length > 0 ? data : null;
 }
 
 function saveMessage(m: StoredMessage): void {
@@ -265,7 +326,14 @@ function saveMessage(m: StoredMessage): void {
   const key = storeKey;
   if (!d || !key) return;
   enqueueStore(async () => {
-    const sealed = await seal(key, `msg:${m.id}`, m);
+    let value = m;
+    // A part held without its data (updatePart): the stored record keeps it.
+    if (m.photoPart && m.photoPart.data === "") {
+      const data = await readPartData(d, key, m.id).catch(() => null);
+      if (data === null) return;
+      value = { ...m, photoPart: { ...m.photoPart, data } };
+    }
+    const sealed = await seal(key, `msg:${m.id}`, value);
     if (db !== d) return;
     try {
       d.transaction("messages", "readwrite").objectStore("messages").put({ id: m.id, ...sealed });
@@ -554,9 +622,11 @@ async function onReady(pubkey: string, key: CryptoKey): Promise<void> {
     // unreadable: the divider just starts fresh
   }
   // A send still pending from an earlier session died with that worker.
-  const messages = loaded.messages.map((m) => (m.delivery === "sending" ? { ...m, delivery: "failed" as const } : m));
-  knownIds = new Set(messages.map((m) => m.id));
+  const stored = loaded.messages.map((m) => (m.delivery === "sending" ? { ...m, delivery: "failed" as const } : m));
+  knownIds = new Set([...stored.map((m) => m.id), ...readJson<string[]>(DELETED_KEY, [])]);
   pendingCounts = new Map();
+  const messages = collectPhotos(stored);
+  // One per photo, not per part, as when it arrived (onRumor).
   for (const m of messages) {
     if (!m.outgoing && !contacts[m.peer]?.accepted) pendingCounts.set(m.peer, (pendingCounts.get(m.peer) ?? 0) + 1);
   }
@@ -588,6 +658,7 @@ async function onReady(pubkey: string, key: CryptoKey): Promise<void> {
   }
   scheduleBackup();
   if (startedFor) void ensureNameBinding(startedFor, pubkey);
+  if (isNostrRetractPending()) void applyNostrApps();
   pushHooks?.onReady();
 }
 
@@ -737,15 +808,27 @@ async function onRumor(rumor: Rumor, sendReq?: number): Promise<void> {
     // after the recipient's was accepted: a send we marked failed (a timeout
     // in an earlier session) did arrive.
     if (outgoing && sendReq === undefined) {
-      const known = state.messages.find((m) => m.id === msg.id);
-      if (known?.delivery) setDelivered(msg.id);
+      if (msg.photoPart) {
+        // Parts live in photoParts, not state.messages.
+        const key = partPhoto.get(msg.id);
+        const held = key ? [...(photoParts.get(key)?.values() ?? [])].find((p) => p.id === msg.id) : undefined;
+        if (held?.delivery) updatePart(msg.id, partDelivered);
+      } else {
+        const known = state.messages.find((m) => m.id === msg.id);
+        if (known?.delivery) setDelivered(msg.id);
+      }
     }
     return;
   }
   const contact = state.contacts[peer];
   // Nothing from a blocked sender is kept, so spam cannot fill the device.
   if (!outgoing && contact?.blocked) return;
-  if (!outgoing && !contact?.accepted && !admitPending(peer)) return;
+  // A photo part that does not fit its photo is dropped before it is stored.
+  const newPhoto = !!msg.photoPart && !photoParts.has(photoKey(msg.from, msg.photoPart.id));
+  if (msg.photoPart && !photoPartFits(msg.from, msg.photoPart)) return;
+  if (!outgoing && newPhoto && photoQuotaFull(msg.from, (msg.photoPart as PhotoPart).id, !!contact?.accepted)) return;
+  // A photo counts once for a stranger, at its first part; the rest are bounded by its part count.
+  if (!outgoing && !contact?.accepted && !(msg.photoPart && !newPhoto) && !admitPending(peer)) return;
   knownIds.add(msg.id);
   const nowS = Math.floor(Date.now() / 1000);
   const createdAt = Math.min(msg.createdAt, nowS + CLOCK_SLACK_S);
@@ -758,7 +841,10 @@ async function onRumor(rumor: Rumor, sendReq?: number): Promise<void> {
   const pending = sendReq !== undefined ? { delivery: "sending" as const, rumor } : {};
   const stored: StoredMessage = { ...msg, createdAt, peer, outgoing, ...(claimedName ? { claimedName } : {}), ...pending };
   saveMessage(stored);
-  if (sendReq !== undefined) {
+  if (stored.photoPart) {
+    if (sendReq !== undefined) sendIds.set(sendReq, msg.id);
+    addPhotoPart(stored);
+  } else if (sendReq !== undefined) {
     // Our own message shows at once, not with the next batch.
     sendIds.set(sendReq, msg.id);
     setState({ messages: [...state.messages, stored].sort((a, b) => a.createdAt - b.createdAt) });
@@ -853,7 +939,7 @@ let ownProfileInFlight = false;
 let addressRefetchTried = false;
 
 async function syncOwnProfile(pubkey: string, name: string | null, ln: boolean, address?: string): Promise<void> {
-  if (ownProfileInFlight) return;
+  if (ownProfileInFlight || !isNostrAppsOn()) return;
   ownProfileInFlight = true;
   try {
     const picture = address ? avatarPictureUrl(await avatarAddressHash(address)) : undefined;
@@ -941,6 +1027,28 @@ export function invalidateChatNameBinding(): void {
   if (startedFor && state.pubkey && state.status === "ready") void ensureNameBinding(startedFor, state.pubkey, true);
 }
 
+// The Nostr apps switch was turned, or a retraction is still owed from a time the chat was not running.
+export async function applyNostrApps(): Promise<void> {
+  const pubkey = state.pubkey;
+  if (!worker || state.status !== "ready" || !pubkey) return;
+  try {
+    if (isNostrAppsOn()) {
+      await call({ type: "nostrApps", reqId: nextReqId++, on: true });
+      if (startedFor) await ensureNameBinding(startedFor, pubkey);
+    } else if (isNostrRetractPending()) {
+      await call({ type: "nostrApps", reqId: nextReqId++, on: false });
+      const last = readJson<OwnProfile | null>(PROFILE_KEY, null);
+      if (last?.pubkey === pubkey) {
+        await call({ type: "setProfile", reqId: nextReqId++, content: "{}" });
+        localStorage.removeItem(PROFILE_KEY);
+      }
+      clearNostrRetract();
+    }
+  } catch (e) {
+    console.error("[chat] nostr apps switch failed", e);
+  }
+}
+
 export async function startChat(wallet: WalletClient): Promise<void> {
   if (worker) return;
   startedFor = wallet;
@@ -955,7 +1063,7 @@ export async function startChat(wallet: WalletClient): Promise<void> {
   // more history than needed, which onRumor dedupes.
   const lastSince = readJson<number>(SINCE_KEY, 0);
   const since = lastSince > 0 ? lastSince - WRAP_SKEW_S : 0;
-  worker.postMessage({ type: "init", keyPort: channel.port2, since } satisfies ChatRequest, [channel.port2]);
+  worker.postMessage({ type: "init", keyPort: channel.port2, since, nostrApps: isNostrAppsOn() } satisfies ChatRequest, [channel.port2]);
   try {
     await deliverChatKey(channel.port1);
   } catch (e) {
@@ -979,6 +1087,11 @@ export function stopChat(): void {
   knownIds = new Set();
   incoming = [];
   pendingCounts = new Map();
+  photoParts.clear();
+  partPhoto.clear();
+  outgoingPhotos.clear();
+  photoDims.clear();
+  dirtyPhotos.clear();
   sendIds.clear();
   for (const timer of activityTimers.values()) window.clearTimeout(timer);
   activityTimers.clear();
@@ -1048,6 +1161,7 @@ async function sendRaw(peer: string, text: string, payload: Payload | null, opts
 }
 
 export async function retryMessage(id: string): Promise<void> {
+  if (id.startsWith(PHOTO_PREFIX)) return retryPhoto(id.slice(PHOTO_PREFIX.length));
   const m = state.messages.find((x) => x.id === id);
   if (!m?.rumor || m.delivery !== "failed") return;
   updateMessage(id, (x) => ({ ...x, delivery: "sending" }));
@@ -1068,6 +1182,321 @@ export function sendText(peer: string, text: string, replyTo?: string): Promise<
 // the empty one as a like).
 export function sendReaction(peer: string, target: string, emoji: string): Promise<void> {
   return sendRaw(peer, emoji, null, { reactTo: target });
+}
+
+// ---- photos (photo.ts) ------------------------------------------------------
+
+// The parts of each photo by index, and which photo a stored part belongs to.
+// Keyed by sender and photo id, so one sender cannot write into another's photo.
+const photoParts = new Map<string, Map<number, StoredMessage>>();
+const partPhoto = new Map<string, string>();
+const PHOTO_PREFIX = "photo:";
+const PHOTO_SEND_PARALLEL = 3;
+
+function photoKey(from: string, id: string): string {
+  return `${from}:${id}`;
+}
+
+// How many photos one sender may have here: a stranger a few (enough to be
+// judged), an accepted contact many. Past it a new photo is dropped before it
+// is stored, so one sender cannot fill the device.
+const PHOTO_MAX_PENDING = 5;
+const PHOTO_MAX_CONTACT = 300;
+
+// Whether a part fits the photo it names (see partFits), checked before it is stored.
+function photoPartFits(from: string, part: PhotoPart): boolean {
+  const parts = photoParts.get(photoKey(from, part.id));
+  const head = parts?.values().next().value as StoredMessage | undefined;
+  return partFits(parts && head?.photoPart ? { n: head.photoPart.n, has: (i) => parts.has(i) } : null, part);
+}
+
+function photoQuotaFull(from: string, id: string, accepted: boolean): boolean {
+  if (photoParts.has(photoKey(from, id))) return false;
+  let n = 0;
+  for (const k of photoParts.keys()) if (k.startsWith(from + ":")) n++;
+  return n >= (accepted ? PHOTO_MAX_CONTACT : PHOTO_MAX_PENDING);
+}
+
+// A photo we are sending shows at once, whole, from the bytes in memory; the
+// parts follow as the worker builds them. Gone once every part is out (a reload
+// then rebuilds the photo from the stored parts).
+// First-part JPEG size per photo, read once when the part is registered.
+const photoDims = new Map<string, { w: number; h: number }>();
+const outgoingPhotos = new Map<string, { peer: string; at: number; n: number; data: string; w?: number; h?: number; failed?: boolean }>();
+// A photo whose parts never all arrived is dropped after this long.
+const PHOTO_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function projectPhoto(key: string): StoredMessage | null {
+  const parts = photoParts.get(key);
+  const local = outgoingPhotos.get(key);
+  const list = parts ? [...parts.values()].sort((a, b) => (a.photoPart as PhotoPart).i - (b.photoPart as PhotoPart).i) : [];
+  if (list.length === 0 && !local) return null;
+  const head = list[0];
+  const first = head?.photoPart as PhotoPart | undefined;
+  const id = first?.id ?? key.slice(key.indexOf(":") + 1);
+  const n = first?.n ?? (local as { n: number }).n;
+  const photo: PhotoView = local
+    ? { id, have: n, n, complete: true as const, ...(local.w ? { w: local.w, h: local.h } : {}) }
+    : viewPhoto(id, n, new Map(list.map((m) => [(m.photoPart as PhotoPart).i, ""])), photoDims.get(key) ?? null);
+  const delivery =
+    list.some((m) => m.delivery === "failed") || local?.failed
+      ? "failed"
+      : list.some((m) => m.delivery === "sending") || (local && list.length < n)
+        ? "sending"
+        : undefined;
+  const headZero = list.find((m) => (m.photoPart as PhotoPart).i === 0);
+  const claimed = head?.claimedName;
+  return {
+    id: PHOTO_PREFIX + key,
+    peer: head?.peer ?? (local as { peer: string }).peer,
+    from: head?.from ?? (state.pubkey as string),
+    createdAt: Math.min(...list.map((m) => m.createdAt), local?.at ?? Infinity),
+    text: "",
+    payload: null,
+    outgoing: head ? head.outgoing : true,
+    photo,
+    ...(headZero ? { refId: headZero.id } : {}),
+    ...(claimed ? { claimedName: claimed } : {}),
+    ...(delivery ? { delivery } : {}),
+  };
+}
+
+// The JPEG of a photo message (an id from projectPhoto) as base64, joined from
+// its parts now, or null when they do not form a photo we accept. Not kept: the
+// screen asks when a bubble is drawn.
+export async function getPhotoData(messageId: string): Promise<string | null> {
+  if (!messageId.startsWith(PHOTO_PREFIX)) return null;
+  const key = messageId.slice(PHOTO_PREFIX.length);
+  const local = outgoingPhotos.get(key);
+  if (local) return local.data;
+  const parts = photoParts.get(key);
+  const head = parts?.values().next().value as StoredMessage | undefined;
+  const d = db;
+  const k = storeKey;
+  if (!parts || !head?.photoPart || !d || !k) return null;
+  try {
+    const held = [...parts.values()];
+    const data = await Promise.all(held.map((m) => readPartData(d, k, m.id)));
+    const byIndex = new Map<number, string>();
+    held.forEach((m, at) => {
+      const text = data[at];
+      if (text !== null) byIndex.set((m.photoPart as PhotoPart).i, text);
+    });
+    return assemblePhoto(head.photoPart.n, byIndex);
+  } catch {
+    return null;
+  }
+}
+
+function refreshPhoto(key: string): StoredMessage | null {
+  const view = projectPhoto(key);
+  if (!view) return null;
+  setState({ messages: [...state.messages.filter((m) => m.id !== view.id), view].sort((a, b) => a.createdAt - b.createdAt) });
+  return view;
+}
+
+function registerPart(m: StoredMessage): string | null {
+  const part = m.photoPart;
+  if (!part) return null;
+  const key = photoKey(m.from, part.id);
+  let parts = photoParts.get(key);
+  if (!parts) {
+    parts = new Map();
+    photoParts.set(key, parts);
+  }
+  // Parts that disagree on the count, or repeat an index, are not part of this photo.
+  if (!photoPartFits(m.from, part)) return null;
+  if (part.i === 0 && part.data) {
+    try {
+      const dims = jpegDimensions(fromB64(part.data));
+      if (dims) photoDims.set(key, dims);
+    } catch {
+      /* not a JPEG header: no shape */
+    }
+  }
+  // Held without the data (up to 9000 B each, 12 a photo, 300 photos a contact):
+  // getPhotoData reads it back when a bubble is drawn.
+  parts.set(part.i, { ...m, photoPart: { ...part, data: "" } });
+  partPhoto.set(m.id, key);
+  return key;
+}
+
+// Parts arrive in bursts (a history load, three at a time while sending): the
+// list is rebuilt once per tick, like incoming text (flushIncoming).
+const dirtyPhotos = new Set<string>();
+let photoFlushScheduled = false;
+
+function flushPhotos(): void {
+  photoFlushScheduled = false;
+  const views: StoredMessage[] = [];
+  for (const key of dirtyPhotos) {
+    const view = projectPhoto(key);
+    if (view) views.push(view);
+  }
+  dirtyPhotos.clear();
+  if (views.length === 0) return;
+  const ids = new Set(views.map((v) => v.id));
+  setState({ messages: [...state.messages.filter((m) => !ids.has(m.id)), ...views].sort((a, b) => a.createdAt - b.createdAt) });
+}
+
+function addPhotoPart(m: StoredMessage): void {
+  const key = registerPart(m);
+  if (!key) return;
+  dirtyPhotos.add(key);
+  if (!photoFlushScheduled) {
+    photoFlushScheduled = true;
+    setTimeout(flushPhotos, 0);
+  }
+}
+
+// At load: the stored parts go into the photo table, and the list the screen
+// gets has one message per photo instead of the parts.
+function collectPhotos(stored: StoredMessage[]): StoredMessage[] {
+  photoParts.clear();
+  partPhoto.clear();
+  photoDims.clear();
+  const keys = new Set<string>();
+  const plain: StoredMessage[] = [];
+  for (const m of stored) {
+    if (!m.photoPart) {
+      plain.push(m);
+      continue;
+    }
+    const key = registerPart(m);
+    if (key) keys.add(key);
+    // A stored part that does not fit its photo (an older build kept them) is never shown or cleaned up otherwise.
+    else removeStored(m.id);
+  }
+  const views: StoredMessage[] = [];
+  const stale = Date.now() - PHOTO_STALE_MS;
+  for (const key of keys) {
+    const view = projectPhoto(key);
+    if (!view) continue;
+    const photo = view.photo as PhotoView;
+    if (photo.have < photo.n && view.createdAt * 1000 < stale) {
+      // Never completed: its parts go, and so does the cost of keeping them.
+      for (const m of photoParts.get(key)?.values() ?? []) {
+        removeStored(m.id);
+        partPhoto.delete(m.id);
+      }
+      photoParts.delete(key);
+      photoDims.delete(key);
+      continue;
+    }
+    views.push(view);
+  }
+  return [...plain, ...views].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function updatePart(id: string, patch: (m: StoredMessage) => StoredMessage): StoredMessage | null {
+  const key = partPhoto.get(id);
+  const parts = key ? photoParts.get(key) : undefined;
+  const entry = parts && [...parts.entries()].find(([, m]) => m.id === id);
+  if (!key || !parts || !entry) return null;
+  const changed = patch(entry[1]);
+  parts.set(entry[0], changed);
+  saveMessage(changed);
+  return refreshPhoto(key);
+}
+
+function partDelivered(m: StoredMessage): StoredMessage {
+  const { delivery: _delivery, rumor: _rumor, ...rest } = m;
+  return rest;
+}
+
+async function sendPart(peer: string, part: PhotoPart): Promise<void> {
+  const reqId = nextReqId++;
+  const tags = [...photoPartTags(part), ...(state.myName ? [[NAME_TAG, state.myName]] : [])];
+  try {
+    await call({ type: "send", reqId, to: peer, kind: KIND_PHOTO_PART, content: "", tags });
+    const id = sendIds.get(reqId);
+    if (id) updatePart(id, partDelivered);
+  } catch (e) {
+    const id = sendIds.get(reqId);
+    if (!id) throw e;
+    updatePart(id, (m) => ({ ...m, delivery: "failed" }));
+  } finally {
+    sendIds.delete(reqId);
+  }
+}
+
+// One JPEG (photoEncode.ts) goes out as several messages that show as one
+// bubble. Throws only when no part was built at all (chat off); a relay
+// failure marks the bubble, like a text.
+export async function sendPhoto(peer: string, jpeg: Uint8Array): Promise<void> {
+  const me = state.pubkey;
+  if (!me) throw new Error("chat off");
+  const parts = splitPhoto(jpeg, newPhotoId());
+  const key = photoKey(me, parts[0].id);
+  const c = state.contacts[peer];
+  if (!c?.accepted) saveContacts({ ...state.contacts, [peer]: { ...(c ?? { pubkey: peer }), accepted: true } });
+  const dims = jpegDimensions(jpeg);
+  outgoingPhotos.set(key, { peer, at: Math.floor(Date.now() / 1000), n: parts.length, data: toB64(jpeg), ...(dims ?? {}) });
+  refreshPhoto(key);
+  try {
+    for (let i = 0; i < parts.length; i += PHOTO_SEND_PARALLEL) {
+      await Promise.all(parts.slice(i, i + PHOTO_SEND_PARALLEL).map((p) => sendPart(peer, p)));
+    }
+  } catch (e) {
+    // Not one part was built (chat off): no bubble is left behind.
+    if (!photoParts.get(key)?.size) {
+      outgoingPhotos.delete(key);
+      setState({ messages: state.messages.filter((m) => m.id !== PHOTO_PREFIX + key) });
+      throw e;
+    }
+    // Some parts exist and some were never built: the photo shows as failed and
+    // retry builds the missing ones from the bytes kept here.
+    const local = outgoingPhotos.get(key);
+    if (local) local.failed = true;
+    refreshPhoto(key);
+    return;
+  }
+  outgoingPhotos.delete(key);
+  refreshPhoto(key);
+  announcePhotoDelivered(key);
+}
+
+function announcePhotoDelivered(key: string): void {
+  const view = projectPhoto(key);
+  if (view && !view.delivery) pushHooks?.onDelivered(view);
+}
+
+async function retryPhoto(key: string): Promise<void> {
+  const local = outgoingPhotos.get(key);
+  if (local?.failed) {
+    // Parts that never got built: split the kept bytes again (same id, same split) and send the missing ones.
+    const held = photoParts.get(key);
+    const all = splitPhoto(fromB64(local.data), key.slice(key.indexOf(":") + 1));
+    local.failed = false;
+    refreshPhoto(key);
+    const missing = all.filter((p) => !held?.has(p.i));
+    try {
+      for (let i = 0; i < missing.length; i += PHOTO_SEND_PARALLEL) {
+        await Promise.all(missing.slice(i, i + PHOTO_SEND_PARALLEL).map((p) => sendPart(local.peer, p)));
+      }
+    } catch {
+      local.failed = true;
+      refreshPhoto(key);
+      return;
+    }
+  }
+  const parts = photoParts.get(key);
+  if (!parts) return;
+  for (const m of [...parts.values()]) {
+    if (m.delivery !== "failed" || !m.rumor) continue;
+    updatePart(m.id, (x) => ({ ...x, delivery: "sending" }));
+    try {
+      await call({ type: "resend", reqId: nextReqId++, rumor: m.rumor });
+      updatePart(m.id, partDelivered);
+    } catch {
+      updatePart(m.id, (x) => ({ ...x, delivery: "failed" }));
+    }
+  }
+  if (local && !local.failed && parts.size === local.n && ![...parts.values()].some((m) => m.delivery)) {
+    outgoingPhotos.delete(key);
+    refreshPhoto(key);
+  }
+  announcePhotoDelivered(key);
 }
 
 export function sendPayload(peer: string, payload: Payload): Promise<void> {

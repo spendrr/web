@@ -24,7 +24,28 @@ type Holder = { type: "action"; id: string };
 export interface RefreshSubmitWallet {
   lockVtxos(args: { vtxoIds: string[]; holder: Holder }): Promise<void>;
   unlockVtxos(args: { vtxoIds: string[]; expectedHolder: Holder }): Promise<void>;
-  refreshVtxosDelegated(vtxoIds: string[]): Promise<{ id: number; state?: string } | undefined>;
+  refreshVtxosScheduled(
+    vtxoIds: string[],
+    scheduledHeight: number,
+  ): Promise<{ id: number; state?: string; scheduledHeight?: number } | undefined>;
+  pendingRoundStates(): Promise<{ id: number; state?: string; scheduledHeight?: number }[]>;
+}
+
+// Delegated refresh of exactly these coins in the next round. Not refreshVtxosDelegated(): since bark 0.9.1
+// it adds every other coin bark considers due, so the fee paid is more than the one estimated and shown, and
+// coins the engine holds back go in too. A height at or below the tip means the next round and adds none.
+export async function submitNextRound(
+  wallet: Pick<RefreshSubmitWallet, "refreshVtxosScheduled" | "pendingRoundStates">,
+  ids: string[],
+) {
+  const before = new Set((await wallet.pendingRoundStates()).map((r) => r.id));
+  const round = await wallet.refreshVtxosScheduled(ids, 0);
+  if (round?.scheduledHeight == null) return round;
+  // bark answers with the state holding the FIRST coin. That one is about to run its scheduled refresh
+  // and stays there, but the others may still have gone into a new next-round participation.
+  const submitted = (await wallet.pendingRoundStates()).find((r) => r.scheduledHeight == null && !before.has(r.id));
+  if (!submitted) throw new Error("vtxo in flight in another operation");
+  return submitted;
 }
 
 export async function refreshAndRelease(
@@ -53,6 +74,6 @@ export async function refreshAndRelease(
   const allowed = tryCharge();
   await release();
   if (!allowed) throw new Error(REFRESH_LIMIT_EXCEEDED);
-  const round = await wallet.refreshVtxosDelegated(ids);
+  const round = await submitNextRound(wallet, ids);
   return { round: round ? { id: round.id, state: round.state } : undefined };
 }

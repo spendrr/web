@@ -77,6 +77,15 @@ export function isBetaChangelogItem(item: ChangelogItem): boolean {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "20. 12. 2026",
+    title: "Otevře se offline",
+    codename: "Honest Hedgehog",
+    items: [
+      "Peněženka se teď otevře i bez internetu.",
+      "Pokladna je samostatná stránka, odkaz na ni najdeš v Nastavení.",
+    ],
+  },
+  {
     date: "6. 12. 2026",
     title: "Limity a rychlá platba",
     codename: "Gentle Gecko",

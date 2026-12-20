@@ -25,9 +25,12 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 
-// bark 0.7.1 / SDK 0.25.0: store `bark.v1.<partition>`, 5 = round state, 14 = wallet action checkpoints. A test pins
-// the names; an SDK bump re-checks them (docs: bump checklist).
-export const SEALED_STORES: readonly string[] = ["bark.v1.5", "bark.v1.14"];
+// bark 0.9.3 / SDK 0.30.1: store `bark.v1.<partition>`. 5 = round state, 14 = wallet action checkpoints, 18 = boards
+// of the board service (the funding PSBT bark broadcasts, the exit signature, the VTXO it stores), 19 = HTLC preimages
+// (since bark 0.9.1). Records in 18 and 19 written before they were sealed carry no MAC: like any unverified record
+// they are held back until the user confirms them with the password (RecordSealSheet). A test pins the names; an SDK
+// bump re-checks them (docs: bump checklist).
+export const SEALED_STORES: readonly string[] = ["bark.v1.5", "bark.v1.14", "bark.v1.18", "bark.v1.19"];
 export const RECORD_UNVERIFIED = "BARK_RECORDS_UNVERIFIED";
 
 const SEAL_HKDF_INFO = "spendrr-bark-record-seal-v1";

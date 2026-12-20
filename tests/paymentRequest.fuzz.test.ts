@@ -23,7 +23,10 @@ const addressArb = fc
 
 const invoiceArb = fc
   .array(fc.constantFrom(...BECH32), { minLength: 40, maxLength: 300 })
-  .map((c) => "lnbc2500u1" + c.join(""));
+  .map((c) => c.join(""));
+
+// "n" is a tenth of a sat.
+const invoiceFor = (sats: number, data: string) => `lnbc${sats * 10}n1${data}`;
 
 const paramsArb = fc.record({
   address: fc.option(addressArb, { nil: undefined }),
@@ -32,7 +35,9 @@ const paramsArb = fc.record({
   note: fc.option(fc.string({ maxLength: 300 }), { nil: undefined }),
   id: fc.constant(null).map(() => generateRequestId()),
   // At least one payable field, or the link is deliberately rejected.
-}).filter((p) => !!(p.address || p.invoice));
+})
+  .filter((p) => !!(p.address || p.invoice))
+  .map((p) => ({ ...p, invoice: p.invoice && invoiceFor(p.amountSats, p.invoice) }));
 
 describe("decodeRequestFragment", () => {
   it("never throws for arbitrary strings", () => {
@@ -145,5 +150,26 @@ describe("buildRequestUrl / isRequestPath", () => {
     expect(isRequestPath("/g")).toBe(false);
     expect(isRequestPath("/receive")).toBe(false);
     expect(isRequestPath("/r/")).toBe(true);
+  });
+});
+
+describe("decodeRequestFragment, invoice amount", () => {
+  const link = (ln: string) => `#v=1&a=1000&id=ab&ln=${ln}`;
+
+  it("takes an invoice for the shown amount", () => {
+    expect(decodeRequestFragment(link("lnbc10u1qqqq")).ok).toBe(true);
+  });
+
+  it("rejects one for another amount, or without any", () => {
+    expect(decodeRequestFragment(link("lnbc25m1qqqq")).ok).toBe(false);
+    expect(decodeRequestFragment(link("lnbc1qqqq")).ok).toBe(false);
+  });
+});
+
+describe("decodeRequestFragment, large invoice amounts", () => {
+  it("reads them to the sat", () => {
+    for (const sats of [20_000_001, 123_456_789, 2_099_999_999_999]) {
+      expect(decodeRequestFragment(`#v=1&a=${sats}&id=ab&ln=lnbc${sats * 10}n1qqqq`).ok).toBe(true);
+    }
   });
 });

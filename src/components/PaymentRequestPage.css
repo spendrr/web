@@ -72,18 +72,6 @@
   }
 }
 
-.prq-ln-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.prq-ln-label {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-h);
-}
-
 .prq-ln-expired {
   font-size: 12px;
   font-weight: 600;
@@ -100,17 +88,6 @@
   background: white;
   border: 2.5px solid transparent;
   box-shadow: 2px 2px 0 #8a8a8a;
-}
-
-.prq-ln-actions {
-  display: flex;
-  gap: 10px;
-  width: 100%;
-}
-
-.prq-ln-actions > * {
-  flex: 1;
-  margin: 0;
 }
 
 /* An <a>, not a <button>: the tap has to be a real navigation for the OS to

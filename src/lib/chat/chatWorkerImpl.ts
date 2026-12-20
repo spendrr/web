@@ -8,6 +8,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import type { ChatEvent, ChatRequest } from "./chatProtocol";
 import {
   KIND_CHAT,
+  KIND_PHOTO_PART,
   KIND_DM_RELAYS,
   KIND_EPHEMERAL_WRAP,
   KIND_PROFILE,
@@ -31,6 +32,7 @@ import {
 import { MAX_PROFILE_JSON_CHARS } from "./profile";
 import { CHAT_BIND_PREFIX, CHAT_EXTRA_RELAYS, CHAT_INDEX_RELAYS, CHAT_RELAYS, dmRelaysFromTags } from "./relays";
 import { KIND_SIGNAL } from "./signals";
+import { parsePhotoPart } from "./photo";
 import { KIND_PUSH_CONTROL } from "./pushFormat";
 
 const SUB_ID = "spendrr-dm";
@@ -358,7 +360,7 @@ function onWrap(event: unknown): void {
       if (rumor.pubkey !== myPubkey) post({ type: "control", from: rumor.pubkey, content: rumor.content, createdAt: rumor.created_at });
       return;
     }
-    if (rumor.kind !== KIND_CHAT && rumor.kind !== KIND_REACTION) return;
+    if (rumor.kind !== KIND_CHAT && rumor.kind !== KIND_REACTION && rumor.kind !== KIND_PHOTO_PART) return;
     post({ type: "rumor", rumor });
   } catch {
     // Not for us, or forged: dropped silently, there is nobody to tell.
@@ -510,7 +512,10 @@ async function deliver(rumor: Rumor): Promise<unknown> {
 function send(reqId: number, to: string, kind: number, content: string, tags: string[][]): Promise<unknown> {
   if (!secretKey) return Promise.reject(new Error("locked"));
   if (!isPublicKeyHex(to)) return Promise.reject(new Error("bad recipient"));
-  if (kind !== KIND_CHAT && kind !== KIND_REACTION) return Promise.reject(new Error("bad kind"));
+  if (kind !== KIND_CHAT && kind !== KIND_REACTION && kind !== KIND_PHOTO_PART) return Promise.reject(new Error("bad kind"));
+  // A photo part is only what photo.ts builds: the main thread cannot get a
+  // different payload wrapped under our name through this kind.
+  if (kind === KIND_PHOTO_PART && parsePhotoPart(tags) === null) return Promise.reject(new Error("bad photo part"));
   const rumor = makeRumor(myPubkey, kind, content, [["p", to], ...tags]);
   post({ type: "rumor", rumor, sendReq: reqId });
   return deliver(rumor);
@@ -531,7 +536,11 @@ async function sendControl(to: string, content: string): Promise<unknown> {
 // Only our own chat rumors, intact: the main thread could otherwise get this
 // realm to wrap and sign anything under our name.
 function resend(rumor: unknown): Promise<unknown> {
-  const kindOk = isRumorShape(rumor) && (rumor.kind === KIND_CHAT || rumor.kind === KIND_REACTION);
+  const kindOk =
+    isRumorShape(rumor) &&
+    (rumor.kind === KIND_CHAT ||
+      rumor.kind === KIND_REACTION ||
+      (rumor.kind === KIND_PHOTO_PART && parsePhotoPart(rumor.tags) !== null));
   if (!kindOk || rumor.pubkey !== myPubkey || eventId(rumor) !== rumor.id) {
     return Promise.reject(new Error("bad rumor"));
   }
@@ -569,7 +578,7 @@ async function deriveStoreKey(secret: Uint8Array): Promise<CryptoKey> {
   );
 }
 
-async function start(key: Uint8Array): Promise<void> {
+async function start(key: Uint8Array, nostrApps: boolean): Promise<void> {
   secretKey = key;
   myPubkey = publicKeyOf(key);
   let storeKey: CryptoKey;
@@ -582,21 +591,32 @@ async function start(key: Uint8Array): Promise<void> {
   post({ type: "ready", pubkey: myPubkey, storeKey });
   for (const r of relays) r.connect();
   setTimeout(() => maybeSelfSynced(true), SELF_SYNC_FALLBACK_MS);
-  // NIP-17: where other clients should deliver our DMs.
+  if (nostrApps) void publishInbox(true);
+}
+
+// NIP-17: where other clients should deliver our DMs. Empty takes an earlier list back (the kind is replaceable).
+function publishInbox(on: boolean): Promise<number> {
+  if (!secretKey) return Promise.reject(new Error("locked"));
   for (const u of CHAT_INDEX_RELAYS) void connectionFor(u)?.opened(OPEN_TIMEOUT_MS);
-  void publish(
+  return publish(
     signEvent(
       {
         kind: KIND_DM_RELAYS,
         created_at: Math.floor(Date.now() / 1000),
-        tags: CHAT_RELAYS.map((r) => ["relay", r]),
+        tags: on ? CHAT_RELAYS.map((r) => ["relay", r]) : [],
         content: "",
       },
-      key,
+      secretKey,
     ),
     [...coreUrls, ...CHAT_INDEX_RELAYS],
     coreUrls,
   );
+}
+
+async function setNostrApps(on: boolean): Promise<unknown> {
+  const accepted = await publishInbox(on);
+  if (accepted === 0) throw new Error("no relay accepted the relay list");
+  return { relays: accepted };
 }
 
 export function handleChatRequest(req: ChatRequest): void {
@@ -606,11 +626,14 @@ export function handleChatRequest(req: ChatRequest): void {
       req.keyPort.onmessage = (e: MessageEvent<unknown>) => {
         req.keyPort.close();
         if (secretKey) return;
-        if (e.data instanceof Uint8Array && e.data.length === 32) void start(e.data);
+        if (e.data instanceof Uint8Array && e.data.length === 32) void start(e.data, req.nostrApps);
         else post({ type: "error", error: "bad key" });
       };
       return;
     }
+    case "nostrApps":
+      settle(req.reqId, setNostrApps(req.on));
+      return;
     case "send":
       settle(req.reqId, send(req.reqId, req.to, req.kind, req.content, req.tags));
       return;

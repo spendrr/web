@@ -9,7 +9,7 @@
 import { PUBLIC_DATA_ORIGIN } from "../publicData";
 
 export const TIP_MIN_SATS = 100; // mirrors MIN_SENDABLE_MSAT in worker/lnurl.ts
-export const TIP_MAX_SATS = 1_000_000; // mirrors MAX_SENDABLE_MSAT
+export const TIP_MAX_SATS = 7_000_000; // mirrors MAX_SENDABLE_MSAT
 
 export type TipInvoice = { pr: string; verify: string | null };
 export type TipResult = { ok: true; invoice: TipInvoice } | { ok: false; reason: string | null };

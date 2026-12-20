@@ -118,8 +118,8 @@ New files: `worker/lnurl.ts` (pure logic, testable without a network, modelled o
 
 **`payRequest`**:
 - `tag: "payRequest"`, `callback: https://spendrr.app/api/lnurlp/<name>/cb`
-- `minSendable: 100_000` msat (100 sats), `maxSendable`: in the beta `1_000_000_000` msat (1M sats),
-  later up to `max_vtxo_amount`.
+- `minSendable: 100_000` msat (100 sats), `maxSendable`: `7_000_000_000` msat (7M sats), the Ark
+  server's Lightning receive limit (not in its ArkInfo; it names it when it refuses a larger amount).
 - `metadata`: `[["text/plain","Payment for @pavel (Spendrr)"],["text/identifier","pavel@spendrr.app"]]`;
   the same text goes into the invoice memo.
 - `commentAllowed: 140` (LUD-12), the comment is stored only in `LnLedger`, it does not go into the

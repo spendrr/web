@@ -55,7 +55,10 @@ export function decodeBolt11Amount(invoice: string): number | null {
   if (!match || !match[1]) return null;
   const amount = Number(match[1]);
   const divisor = match[2] ? BOLT11_MULTIPLIER_DIVISOR[match[2]] : 1;
-  const msat = (amount * 100_000_000_000) / divisor;
+  // One msat factor per unit, never amount * 1e11 first: that product leaves
+  // the exact integers and the rounding up below then adds a sat.
+  const perBtc = 100_000_000_000;
+  const msat = divisor > perBtc ? amount / (divisor / perBtc) : amount * (perBtc / divisor);
   // Rounded UP: 1400 msat is not "1 sat" to anything that prices a send by
   // it (the password threshold, walletSpendPolicy's cap), and a gate that
   // guesses low is the expensive mistake.

@@ -351,5 +351,18 @@ crons = ["* * * * *"]
 pattern = "spendrr.app"
 custom_domain = true
 
+# The till is its own static Worker (pos/wrangler.toml); only these paths of its host come here (worker/posHost.ts).
+[[routes]]
+pattern = "pos.spendrr.app/api/names/*"
+zone_name = "spendrr.app"
+
+[[routes]]
+pattern = "pos.spendrr.app/api/lnurlp/*"
+zone_name = "spendrr.app"
+
+[[routes]]
+pattern = "pos.spendrr.app/api/price/simple"
+zone_name = "spendrr.app"
+
 # The previous domain was removed on 2026-09-20. Its data was origin-scoped, so
 # anyone still on it would see an empty wallet: restore from the seed instead.

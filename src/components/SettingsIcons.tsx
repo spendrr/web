@@ -89,6 +89,27 @@ export function CoinsIcon() {
   );
 }
 
+// A shopfront: the till.
+export function TillIcon() {
+  return (
+    <Icon>
+      <path d="M4 9.5 5.5 4h13L20 9.5" />
+      <path d="M4 9.5c0 1.4 1.2 2.5 2.7 2.5s2.6-1.1 2.6-2.5c0 1.4 1.2 2.5 2.7 2.5s2.7-1.1 2.7-2.5c0 1.4 1.1 2.5 2.6 2.5S20 10.9 20 9.5" />
+      <path d="M5.5 12v8h13v-8" />
+      <path d="M10 20v-4.5h4V20" />
+    </Icon>
+  );
+}
+
+// A row that leaves the app.
+export function ExternalIcon() {
+  return (
+    <Icon>
+      <path d="M7 17 17 7M8 7h9v9" />
+    </Icon>
+  );
+}
+
 // A block: what "on-chain" means.
 export function BlockIcon() {
   return (

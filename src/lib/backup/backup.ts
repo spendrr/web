@@ -12,9 +12,8 @@
 // by design; restore is the one path that does propagate failure, since the
 // caller needs to know whether it got real data back).
 import { decryptBackupBlob, type BackupKeys } from "./backupCrypto";
-import { getDesignVersion } from "../ui/designVersion";
 import { decompressBackup } from "./backupCompress";
-import { ARK_DB_NAME, ONCHAIN_DB_NAME, hasAnyLocalWalletData, restoreDatabase } from "./backupStore";
+import { ARK_DB_NAME, ONCHAIN_DB_NAME, hasAnyLocalWalletData, restoreDatabase, untagValue } from "./backupStore";
 import { VOUCHERS_DB_NAME, dumpAllDatabases, stringifyDump, type BundledDump } from "./backupCycle";
 import {
   BackupJob,
@@ -478,13 +477,9 @@ async function cycleSteps(keys: BackupKeys, job: BackupJob, engine: BackupEngine
   // expectedHash when the dump has none, in which case the check above already decided.
   if (fingerprintUnchanged(keys.lookupKey, fingerprint)) return;
 
-  // Beta (V2) uploads in one request (uploadByPut); V1 keeps the four-request flow until put has run on real R2
-  // with real wallets. Both write the same object with the same version CAS, so devices on either path share one
-  // backup safely. Read once per cycle; cycles never overlap.
-  const committedVersion =
-    getDesignVersion() === "v2"
-      ? await uploadByPut(keys, job, engine, expectedHash)
-      : await uploadByTmpCommit(keys, job, engine, expectedHash);
+  // One request (uploadByPut). The server keeps the older meta, upload-tmp, fetch-tmp and commit endpoints for
+  // clients still on a cached bundle; both write the same object with the same version CAS.
+  const committedVersion = await uploadByPut(keys, job, engine, expectedHash);
   if (committedVersion === null) return; // A lost commit of ours already holds this state.
   setKnownVersion(keys.lookupKey, committedVersion);
   // Removed only here: a failed reply (5xx) may still have committed. A marker
@@ -561,87 +556,6 @@ async function uploadByPut(keys: BackupKeys, job: BackupJob, engine: BackupEngin
     if (!putRes.ok) throw new Error(`put failed: ${putRes.status} ${await readErrorBody(putRes)}`);
     return ((await putRes.json()) as { version: number }).version;
   }
-}
-
-// The four-request flow (V1): meta, upload-tmp, fetch-tmp, commit. Returns the committed version, or null when a lost
-// commit of ours already holds exactly this state.
-async function uploadByTmpCommit(keys: BackupKeys, job: BackupJob, engine: BackupEngine, expectedHash: string): Promise<number | null> {
-  // Optimistic-concurrency guard against a stale device silently overwriting a
-  // newer backup from elsewhere (see backupVersion.ts). Learn the server's
-  // actual current version right now, not whatever this device last saw, and
-  // refuse to proceed if it does not match what this device believes is
-  // current. serverVersion === 0 ("no backup yet") always passes, see
-  // resolveCommitVersion for why that one-time exception is safe.
-  const metaRes = await postJson("/api/backup/meta", authBody(keys));
-  if (!metaRes.ok) throw new Error(`meta check failed: ${metaRes.status} ${await readErrorBody(metaRes)}`);
-  const { version: serverVersion, sha256: serverSha256 } = (await metaRes.json()) as {
-    version: number;
-    sha256?: string | null;
-  };
-  let baseVersion = getKnownVersion(keys.lookupKey);
-  if (
-    serverVersion !== 0 &&
-    baseVersion !== serverVersion &&
-    adoptOwnLostCommit(keys.lookupKey, serverVersion, serverSha256)
-  ) {
-    baseVersion = serverVersion;
-    if (serverSha256 === expectedHash) return null;
-  }
-  if (serverVersion !== 0 && baseVersion !== serverVersion) {
-    throw new BackupVersionConflictError(
-      `refusing to upload: server backup is at version ${serverVersion}, this device last knew ${baseVersion}`,
-    );
-  }
-
-  // Compressed before encryption (backupCompress.ts); the hash above and the
-  // verify below stay on the uncompressed JSON.
-  const { ivHex, cipherB64 } = await engine.encrypt();
-  job.assertLive();
-
-  const uploadRes = await postJson("/api/backup/upload-tmp", {
-    ...authBody(keys),
-    iv: ivHex,
-    ciphertext: cipherB64,
-    sha256: expectedHash,
-  });
-  if (!uploadRes.ok) throw new Error(`upload-tmp failed: ${uploadRes.status} ${await readErrorBody(uploadRes)}`);
-
-  // Read back exactly what the server stored and decrypt+hash it before ever
-  // promoting it: a transit or storage corruption is caught here, before
-  // commit, so it can never clobber the last good backup. Never call commit
-  // speculatively.
-  const readBackRes = await postJson("/api/backup/fetch-tmp", authBody(keys));
-  if (!readBackRes.ok) {
-    throw new Error(`fetch-tmp verify failed: ${readBackRes.status} ${await readErrorBody(readBackRes)}`);
-  }
-  const { iv: readBackIv, ciphertext: readBackCipher } = (await readBackRes.json()) as {
-    iv: string;
-    ciphertext: string;
-  };
-  const actualHash = await engine.verify(readBackIv, readBackCipher);
-  job.assertLive();
-  if (actualHash !== expectedHash) {
-    throw new Error("backup verify failed: hash mismatch after round-trip");
-  }
-
-  // sha256 lets the server refuse to promote a tmp object it never verified
-  // (handleBackupCommit); baseVersion is the independent check that the
-  // promoted content is newer than what is already there (resolveCommitVersion).
-  // The marker is written in the same list format put uses, so a lost reply is
-  // recognised whichever path the next cycle takes.
-  job.assertLive();
-  rememberPendingCommit(keys.lookupKey, serverVersion, expectedHash);
-  const commitRes = await postJson("/api/backup/commit", {
-    ...authBody(keys),
-    sha256: expectedHash,
-    baseVersion: serverVersion,
-  });
-  if (commitRes.status === 409) {
-    // Someone else committed between the meta check above and this call.
-    throw new BackupVersionConflictError("commit rejected: server backup changed since the meta check");
-  }
-  if (!commitRes.ok) throw new Error(`commit failed: ${commitRes.status} ${await readErrorBody(commitRes)}`);
-  return ((await commitRes.json()) as { version: number }).version;
 }
 
 // Takes already-derived keys, never the mnemonic itself. Nothing on the
@@ -906,11 +820,35 @@ async function fetchServerDump(keys: BackupKeys): Promise<{ dump: BundledDump; v
 
 // Names what the server backup holds that this device lacks, by primary key,
 // store by store, or returns null when nothing is missing. Overwriting a
-// backup that returns null here loses no record, which is what the version
-// check exists to prevent (the gap-limit loss: VTXOs that only the backup
+// backup that returns null here loses no record that matters (see
+// isReplaceableRecord), which is what the version check exists to prevent (the gap-limit loss: VTXOs that only the backup
 // still knows about). Values are not compared: local state is the one being
 // kept either way. A store or database the server has and this device lacks
 // counts as missing.
+// A delegated refresh bark scheduled for a later height and the server has not run: no new coin, no forfeit sent.
+// bark keeps one for every coin and replaces it under a new key whenever its coins change, then submits it again by
+// itself, so an old one in the server backup is not something this device lacks. Counted as missing, the latch would
+// never lift. Anything unreadable counts as missing.
+const ROUND_STATE_STORE = "bark.v1.5";
+function isReplaceableRecord(dbName: string, storeName: string, value: unknown): boolean {
+  if (dbName !== "ark" || storeName !== ROUND_STATE_STORE) return false;
+  try {
+    const { data } = untagValue(value) as { data: ArrayLike<number> };
+    const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(data))) as {
+      flow?: { NonInteractivePending?: { scheduled_height?: unknown } };
+      new_vtxos?: unknown[];
+      sent_forfeit_sigs?: unknown;
+    };
+    return (
+      typeof state.flow?.NonInteractivePending?.scheduled_height === "number" &&
+      state.new_vtxos?.length === 0 &&
+      state.sent_forfeit_sigs === false
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function findMissingLocally(server: BundledDump, local: BundledDump): string | null {
   for (const name of ["ark", "onchain", "gifts", "vouchers"] as const) {
     const serverDb = server[name];
@@ -921,7 +859,9 @@ export function findMissingLocally(server: BundledDump, local: BundledDump): str
       const localStore = localDb.stores[storeName];
       if (!localStore) return `${name}/${storeName}`;
       const localKeys = new Set(localStore.records.map((r) => JSON.stringify(r.key)));
-      const missing = serverStore.records.filter((r) => !localKeys.has(JSON.stringify(r.key))).length;
+      const missing = serverStore.records.filter(
+        (r) => !localKeys.has(JSON.stringify(r.key)) && !isReplaceableRecord(name, storeName, r.value),
+      ).length;
       if (missing > 0) return `${name}/${storeName} (${missing})`;
     }
   }

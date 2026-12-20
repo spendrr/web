@@ -23,10 +23,12 @@ import {
   totalSats,
   type PosDraft,
 } from "../lib/pos/posSale";
+import { loadReceipt, saveReceipt } from "../lib/pos/posStore";
 import { dismissErrorToast, reportError } from "../lib/appErrors";
 import { swapStage } from "../lib/pos/posSwap";
 import { TIP_PERCENTS, addTip, describeWithTip, loadTipsEnabled, saveTipsEnabled, tipAmount, tipFits } from "../lib/pos/posTip";
 import { BooleanSwitch } from "./BooleanSwitch";
+import { GearIcon } from "./dashboard/icons";
 import { setTillSale } from "../lib/pos/tillSale";
 import { withTimeout } from "../lib/wallet/walletCall";
 import { WaitingDots } from "./sheet/PaySheet";
@@ -107,6 +109,7 @@ export default function PosPanel({
   onCancelLightningWatch,
   onInvoiceCopied,
   managing,
+  standalone,
   onManagingChange,
   onCheckoutChange,
   wide,
@@ -121,6 +124,10 @@ export default function PosPanel({
   onInvoiceCopied: () => void;
   // Lifted to UtilityHub so its own header can host the "Upravit ceník" button.
   managing: boolean;
+  // The till as its own page (src/pos/): there is no header around it, so the price list pencil sits beside the view
+  // chips and the page's own settings sit in the editor. Absent inside the wallet.
+  // `expired`: the payment hash of an invoice the page has given up on.
+  standalone?: { settings: ReactNode; owner: string; expired: string | null };
   onManagingChange: (managing: boolean) => void;
   // True while the customer-facing checkout is up, so UtilityHub can drop
   // its wallet chrome (back button, tabs, "Upravit ceník") from that screen.
@@ -132,8 +139,15 @@ export default function PosPanel({
   const lang = useLang();
 
   const [items, setItems] = useState<PosItem[]>(() => loadPosItems(currency));
-  const [draft, setDraft] = useState<PosDraft>(savedDraft);
-  const [sale, setSale] = useState<ActiveSale | null>(savedSale);
+  // The till page keeps both over a reload (posStore.ts); inside the wallet they live in memory only.
+  const [stored] = useState(() => (standalone ? loadReceipt() : null));
+  const [draft, setDraft] = useState<PosDraft>(() => (standalone ? (stored?.draft ?? EMPTY_DRAFT) : savedDraft));
+  // A restored sale without its invoice would lock the receipt with nothing on screen to end it.
+  const [sale, setSale] = useState<ActiveSale | null>(() => {
+    if (!standalone) return savedSale;
+    const invoice = pendingReceive?.kind === "lightning" ? pendingReceive.invoice : null;
+    return stored?.sale && invoice?.paymentHash === stored.sale.paymentHash ? stored.sale : null;
+  });
   const [view, setView] = useState<View>(() => (items.length > 0 ? "catalog" : "keypad"));
   const [busy, setBusy] = useState(false);
   const [tipsOn, setTipsOn] = useState(loadTipsEnabled);
@@ -148,6 +162,10 @@ export default function PosPanel({
   useEffect(() => {
     savedSale = sale;
   }, [sale]);
+  const persist = !!standalone;
+  useEffect(() => {
+    if (persist) saveReceipt(draft, sale);
+  }, [persist, draft, sale]);
   // The first moments after the tab opens: the whole panel rises in, so the
   // receipt lines and badges must not play their own "just added" entrance
   // on top of it (PosPanel.css, .pos--fresh).
@@ -367,12 +385,25 @@ export default function PosPanel({
 
   // Not paid yet: cancel the invoice but keep the receipt, since the usual
   // reason is fixing it (wrong item, customer adds something).
+  // On the till page a shown QR outlives the checkout: it stays payable and nobody watches it, so say so.
+  const endCheckout = useCallback(
+    (warning: string | null) => {
+      swapStage(() => {
+        onCancelLightningWatch();
+        setSale(null);
+      }, "checkout");
+      if (warning) reportError(warning);
+    },
+    [onCancelLightningWatch],
+  );
   const cancelCheckout = useCallback(() => {
-    swapStage(() => {
-      onCancelLightningWatch();
-      setSale(null);
-    }, "checkout");
-  }, [onCancelLightningWatch]);
+    endCheckout(persist ? t("Zrušeno. Starý QR už ať nikdo neplatí.") : null);
+  }, [endCheckout, persist, t]);
+  const expired = standalone?.expired ?? null;
+  const waitingHash = pending?.status === "waiting" ? pending.invoice.paymentHash : null;
+  useEffect(() => {
+    if (expired !== null && expired === waitingHash) endCheckout(t("Faktura vypršela."));
+  }, [expired, waitingHash, endCheckout, t]);
 
   const saveItem = (id: string | null, name: string, price: number) => {
     setItems((prev) => (id ? updatePosItem(prev, id, name, price, currency) : addPosItem(prev, name, price, currency)));
@@ -496,6 +527,7 @@ export default function PosPanel({
         onSave={saveItem}
         onDelete={deleteItem}
         tipsOn={tipsOn}
+        extra={standalone?.settings}
         onTipsChange={(on) => {
           setTipsOn(on);
           saveTipsEnabled(on);
@@ -532,11 +564,31 @@ export default function PosPanel({
       {count ? <span className="pos-chip-count">{count}</span> : null}
     </button>
   );
-  const chips = (
+  const chipRow = (
     <div ref={chipsRef} className="pos-chips" role="group" aria-label={t("Pohled")}>
       {chip("catalog", t("Ceník"), <GridIcon />)}
       {chip("keypad", t("Částka"), <KeypadIcon />)}
       {!wide && chip("receipt", t("Účtenka"), <ListIcon />, lineCount)}
+    </div>
+  );
+
+  const settingsButton = (
+    <button
+      type="button"
+      className="pos-chip pos-toolbar-edit"
+      onClick={() => swapStage(() => onManagingChange(true), "manage")}
+      aria-label={t("Nastavení")}
+      title={t("Nastavení")}
+    >
+      <GearIcon />
+    </button>
+  );
+  const chips = !standalone ? (
+    chipRow
+  ) : (
+    <div className="pos-toolbar">
+      {chipRow}
+      {settingsButton}
     </div>
   );
 
@@ -597,6 +649,7 @@ export default function PosPanel({
           aria-hidden={entryAmount > 0 ? undefined : true}
           onClick={() => update(commitEntry)}
         >
+          <PlusIcon />
           {t("Přidat částku")}
         </button>
       </div>
@@ -732,13 +785,20 @@ export default function PosPanel({
   if (wide) {
     const mainView = shownView === "receipt" ? (items.length > 0 ? "catalog" : "keypad") : shownView;
     return (
-      <div className={`utility-hub-panel pos pos--wide${fresh ? " pos--fresh" : ""}`}>
+      <div className={`utility-hub-panel pos pos--wide${standalone ? " pos--standalone pos--page" : ""}${fresh ? " pos--fresh" : ""}`}>
         <section className="pos-main">
           <div className="pos-main-head">
-            {chips}
+            {standalone ? chipRow : chips}
           </div>
           <div key={mainView} className={`pos-body pos-body--${mainView}`}>{mainView === "catalog" ? catalog : keypad}</div>
         </section>
+        {/* The till page: whose till it is and its settings, one row with the chips, above the receipt. */}
+        {standalone && (
+          <div className="pos-side-bar">
+            <span className="pos-owner">{standalone.owner}</span>
+            {settingsButton}
+          </div>
+        )}
         <aside className="pos-side" aria-label={t("Účtenka")}>
           <div className="pos-side-head">
             <span className="pos-side-title">
@@ -756,13 +816,16 @@ export default function PosPanel({
               receiptList(true)
             )}
           </div>
-          <div className="pos-total pos-total--side">
-            <div className="pos-total-row">
-              <span className="pos-total-label">{t("Celkem")}</span>
-              {totalAmount}
+          {/* On the till page an empty receipt has no total: "Celkem 0 Kč" says nothing. */}
+          {!(standalone && lines.length === 0 && entryAmount <= 0) && (
+            <div className="pos-total pos-total--side">
+              <div className="pos-total-row">
+                <span className="pos-total-label">{t("Celkem")}</span>
+                {totalAmount}
+              </div>
+              {totalSatsLine}
             </div>
-            {totalSatsLine}
-          </div>
+          )}
           {chargeButton}
         </aside>
       </div>
@@ -770,8 +833,10 @@ export default function PosPanel({
   }
 
   return (
-    <div className={`utility-hub-panel pos${fresh ? " pos--fresh" : ""}`}>
+    <div className={`utility-hub-panel pos${standalone ? " pos--page" : ""}${fresh ? " pos--fresh" : ""}`}>
       {chips}
+      {/* The till page on a phone: whose till it is, always in sight, as above the receipt on a wide screen. */}
+      {standalone && <div className="pos-owner pos-owner--narrow">{standalone.owner}</div>}
 
       <div key={shownView} className={`pos-body pos-body--${shownView}`}>
         {shownView === "catalog" && catalog}
@@ -1044,8 +1109,10 @@ function ManageItems({
   onDone,
   tipsOn,
   onTipsChange,
+  extra,
 }: {
   wide: boolean;
+  extra?: ReactNode;
   items: PosItem[];
   currency: FiatCurrency;
   onSave: (id: string | null, name: string, price: number) => void;
@@ -1096,6 +1163,105 @@ function ManageItems({
     resetForm();
   };
 
+  const form = (
+    <form className="utility-hub-card pos-manage-form" onSubmit={submit}>
+      <div className="utility-hub-card-title">{editingId ? t("Upravit položku") : t("Nová položka")}</div>
+      <input
+        ref={nameRef}
+        className="utility-hub-input"
+        type="text"
+        placeholder={t("Název položky")}
+        value={name}
+        maxLength={40}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <input
+        className="utility-hub-input"
+        type="text"
+        inputMode={fractionDigits(currency) === 0 ? "numeric" : "decimal"}
+        maxLength={12}
+        placeholder={tf(t("Cena ({symbol})"), { symbol: CURRENCY_SYMBOLS[currency] })}
+        value={price}
+        onChange={(e) => setPrice(e.target.value)}
+      />
+      {error && <p className="utility-hub-error">{error}</p>}
+      <div className="pos-manage-actions">
+        {editingId && (
+          <button type="button" className="secondary" onClick={resetForm}>
+            {t("Zrušit")}
+          </button>
+        )}
+        <button type="submit" className="utility-hub-submit">
+          {editingId ? t("Uložit") : t("Přidat položku")}
+        </button>
+      </div>
+    </form>
+  );
+  const list =
+    items.length === 0 ? (
+      <p className="pos-manage-empty">{t("Zatím žádné položky.")}</p>
+    ) : (
+      <ul className="pos-manage-list">
+        {items.map((item) => (
+          <li key={item.id} className={`pos-manage-row${editingId === item.id ? " pos-manage-row--editing" : ""}`}>
+            <button type="button" className="pos-manage-row-text" onClick={() => startEdit(item)}>
+              <span className="pos-manage-name">{item.name}</span>
+              <span className="pos-manage-price">{formatFiat(item.price, item.currency)}</span>
+            </button>
+            <button
+              type="button"
+              className={confirmDeleteId === item.id ? "pos-manage-delete pos-manage-delete--confirm" : "pos-manage-delete"}
+              onClick={() => {
+                if (confirmDeleteId !== item.id) {
+                  setConfirmDeleteId(item.id);
+                  return;
+                }
+                setConfirmDeleteId(null);
+                if (editingId === item.id) resetForm();
+                onDelete(item.id);
+              }}
+              aria-label={confirmDeleteId === item.id ? undefined : t("Smazat položku")}
+            >
+              {confirmDeleteId === item.id ? t("Smazat") : <CrossIcon />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+
+  // The till page (pos.spendrr.app): its price list on one side, the till's own settings as rows of one card on the
+  // other. Inside the wallet the editor holds only the price list and the tip switch.
+  if (extra) {
+    return (
+      <div className={`utility-hub-panel pos-manage pos-manage--page${wide ? " pos-manage--wide" : ""}`}>
+        <div className="pos-manage-header">
+          <h2 className="pos-manage-title">{t("Nastavení")}</h2>
+          <button type="button" className="secondary small" onClick={onDone}>
+            {t("Hotovo")}
+          </button>
+        </div>
+        <section className="pos-manage-section" aria-labelledby="pos-manage-items">
+          <h3 id="pos-manage-items" className="pos-manage-section-title">{t("Ceník")}</h3>
+          {form}
+          {list}
+        </section>
+        <section className="pos-manage-section" aria-labelledby="pos-manage-till">
+          <h3 id="pos-manage-till" className="pos-manage-section-title">{t("Pokladna")}</h3>
+          <div className="utility-hub-card pos-manage-group">
+            <div className="pos-manage-group-row">
+              <div className="pos-manage-tips-copy">
+                <div className="boolean-switch-copy">{t("Dýško")}</div>
+                <div className="pos-manage-tips-hint">{t("Nabídnout před platbou")}</div>
+              </div>
+              <BooleanSwitch checked={tipsOn} onChange={onTipsChange} label={t("Dýško")} />
+            </div>
+            {extra}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className={`utility-hub-panel pos-manage${wide ? " pos-manage--wide" : ""}`}>
       <div className="pos-manage-header">
@@ -1106,38 +1272,7 @@ function ManageItems({
       </div>
 
       <div className="pos-manage-side">
-        <form className="utility-hub-card pos-manage-form" onSubmit={submit}>
-          <div className="utility-hub-card-title">{editingId ? t("Upravit položku") : t("Nová položka")}</div>
-          <input
-            ref={nameRef}
-            className="utility-hub-input"
-            type="text"
-            placeholder={t("Název položky")}
-            value={name}
-            maxLength={40}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <input
-            className="utility-hub-input"
-            type="text"
-            inputMode={fractionDigits(currency) === 0 ? "numeric" : "decimal"}
-            maxLength={12}
-            placeholder={tf(t("Cena ({symbol})"), { symbol: CURRENCY_SYMBOLS[currency] })}
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-          />
-          {error && <p className="utility-hub-error">{error}</p>}
-          <div className="pos-manage-actions">
-            {editingId && (
-              <button type="button" className="secondary" onClick={resetForm}>
-                {t("Zrušit")}
-              </button>
-            )}
-            <button type="submit" className="utility-hub-submit">
-              {editingId ? t("Uložit") : t("Přidat položku")}
-            </button>
-          </div>
-        </form>
+        {form}
 
         <div className="utility-hub-card pos-manage-tips">
           <div className="pos-manage-tips-copy">
@@ -1148,36 +1283,7 @@ function ManageItems({
         </div>
       </div>
 
-      {items.length === 0 ? (
-        <p className="muted">{t("Zatím žádné položky.")}</p>
-      ) : (
-        <ul className="pos-manage-list">
-          {items.map((item) => (
-            <li key={item.id} className={`pos-manage-row${editingId === item.id ? " pos-manage-row--editing" : ""}`}>
-              <button type="button" className="pos-manage-row-text" onClick={() => startEdit(item)}>
-                <span className="pos-manage-name">{item.name}</span>
-                <span className="pos-manage-price">{formatFiat(item.price, item.currency)}</span>
-              </button>
-              <button
-                type="button"
-                className={confirmDeleteId === item.id ? "pos-manage-delete pos-manage-delete--confirm" : "pos-manage-delete"}
-                onClick={() => {
-                  if (confirmDeleteId !== item.id) {
-                    setConfirmDeleteId(item.id);
-                    return;
-                  }
-                  setConfirmDeleteId(null);
-                  if (editingId === item.id) resetForm();
-                  onDelete(item.id);
-                }}
-                aria-label={confirmDeleteId === item.id ? undefined : t("Smazat položku")}
-              >
-                {confirmDeleteId === item.id ? t("Smazat") : <CrossIcon />}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {list}
     </div>
   );
 }

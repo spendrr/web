@@ -64,36 +64,60 @@ The build must stay reproducible (no timestamps or machine values).
   `data.spendrr.app`, GET only (the public price, fees, last block, charts and the registered-name hashes: `fetch-guard.js`, `src/lib/publicData.ts`);
   never widen that to a host or a prefix. One agreed exception: the tip page realm (`/tip*`, `/donate`) may GET
   `data.spendrr.app/paid/<64 hex>` (paid markers, `worker/lnPaid.ts`), decided once at load in `fetch-guard.js`;
-  the wallet page never gets it. New arbitrary-domain methods go in `ARBITRARY_DOMAIN_METHODS`, not
-  the host allowlist. Derive the checked URL via `new Request(input, init).url`.
+  the wallet page never gets it. A request to a host someone else chose belongs in the lnurl worker, never in
+  the wallet worker's allowlist. Derive the checked URL via `new Request(input, init).url`.
+- The till (`pos.spendrr.app`, `pos/`) is a separate static Worker with its own guard and CSP and nothing of the wallet.
+  The main Worker answers only the read paths in `worker/posHost.ts` on that host; never add a write there.
 - CSP is per realm (`public/_headers`, `tests/cspRealms.test.ts`) and is the only network boundary the browser
   enforces; the JS guards are a second layer. A worker takes its policy from its OWN script's response, never from
   the page, and a worker script without the header is unrestricted. Page and everything under `/*`: same origin +
-  the exact `data.spendrr.app` files of `fetch-guard.js`. Wallet worker: `https:` (LNURL) and the only
-  `'wasm-unsafe-eval'`. Chat worker: exactly `ALL_CHAT_RELAYS`. Cloudflare sends two headers when two rules set one
+  the exact `data.spendrr.app` files of `fetch-guard.js`. Wallet worker: the Ark and esplora hosts and the only
+  `'wasm-unsafe-eval'`. Lnurl worker: `https:`. Chat worker: exactly `ALL_CHAT_RELAYS`. Cloudflare sends two headers when two rules set one
   and the browser enforces both, so a worker rule detaches the one from `/*` (`! Content-Security-Policy`) and must
   sit BELOW it. A new worker bundle or off-origin host needs its rule; a `_headers` line is capped at 2000
   characters. CSP does not cover navigation, WebRTC or same-origin writes (`/api/backup/*`).
+- LNURL (`src/lib/lnurl/`): the lnurl worker is seedless, one request long, and answers only "invoice for this
+  destination and amount" and "send this signed login"; never add a request that fetches a given URL. The wallet
+  worker pays the invoice and never talks to a recipient's or website's host.
 - BIP 353 send (`src/lib/bip353/`, `worker/bip353.ts`): `/api/bip353` is untrusted transport, ALL DNSSEC validation
   is in the client against `ROOT_ANCHORS` (take values only from IANA root-anchors; keep both KSKs during a rollover).
   A record that fails validation never falls back to another destination (not to a Lightning address); only "no
   record" or "could not ask" may. Only the explicit `₿user@domain` form is resolved. Positive answers only (absence is
   not proven), no wildcard expansion, no SHA-1, and the Worker stays dumb (a miss is at most 36 DoH subrequests: 18 queries, each retried once on the fallback; limit 50).
+- Chat photos (`src/lib/chat/photo*.ts`): parts of a JPEG in `KIND_PHOTO_PART` rumors (a part must fit the smallest relay cap measured, 32 KiB per wrap). A received image is decoded ONLY by `jpeg-js` (pure JS, size limits) and drawn from pixels; decoded in `photoDecode.worker.ts` with a deadline (`photoDecodeClient.ts`: terminated on timeout, never decoded on the main thread; its CSP rule and the `fetch-guard.js` allowlist entry are tested); a sender has a capped number of photos here (`photoQuotaFull`); never hand a stranger's bytes to the browser's native decoder (`<img>`, `createImageBitmap`, `Image`). `createImageBitmap` is fine on the user's own picked file (`photoEncode.ts`).
 - Dependencies are pinned exactly, `.npmrc` has `ignore-scripts=true`; read diffs on bumps. An SDK bump means
   rebuilding the E2E server from the matching bark tag (`e2e/README.md`).
 - bark locks an issued delegated round's inputs itself (checked lock): never leave a lock of ours on a
   submitted coin. A name proof (31 d) must outlive any push authorization a shard accepts (30 d), or a push
   one would pass as a fresh name proof (`worker/names.ts`, `PUSH_AUTH_MAX_LIFETIME_SECONDS`).
 
+**Offline start (`public/sw.js`, `swBuild.ts`, `src/lib/offlineCache.ts`)**
+- An older build never runs after a newer one touched the wallet: the worker drops its build when a navigation
+  returns other HTML, and retires it when a page reports files it does not have (reported as the page starts, only
+  to the controlling worker). Only a navigation answered with the build's own shell lifts a retirement, never a report.
+  Navigations and the guard are fetched with `no-cache`: a restored tab would otherwise pass old HTML for the server's.
+- A new worker never takes a usable build from under a running page: it downloads its own in `install` and waits until
+  a page of its build runs or no page is left. It calls `skipWaiting` at once only when there is nothing to take away.
+- Cache Storage is untrusted: every file is checked against the SHA-256 in `sw.js` on download and on read, and
+  answered with the headers baked from `_headers` (headers set only in the dashboard do not reach it). A new file
+  type in `dist/assets` needs `CONTENT_TYPES`. Turn it off with `OFFLINE_CACHE_ALLOWED = false`, never an older `sw.js`.
+
 **Refresh engine, exit, backup**
+- Refresh fee ceiling (`refreshFeeCeiling.ts`, applied in the wallet worker's fetch guard, so it also covers bark's own
+  scheduling): 1 % of the inputs, never under 300 sats, no override. A fee table over it reaches bark as "rounds
+  disabled" (no key is derived); a participation over it, or unreadable, is never sent. It reads the protobuf requests
+  and bark's `bark.v1.2` store by hand: re-check both on an SDK bump. Recovery from seed rebuilds a participation
+  without a submit request, so it is not covered (bark has its own 5 % cap there). A refused submit is retried by bark
+  on every sync, one key each, so the table check must catch everything the request check would.
 - Refresh engine thresholds were agreed with the maintainers: do not change one without asking
   (`src/lib/refreshEngine/`). Locks, submit and completion semantics are in the full notes.
 - Exit: one model (`exitModel.ts`), locks via `exitLocks.ts`, coins in pending rounds stay out of a new exit,
   claim needs the destination tag. An exit that is still partly off-chain at VTXO expiry loses the coin.
-- Cloud backup: V1 two-phase upload (tmp, read-back verify, commit); beta (V2) one `/api/backup/put` (local
-  decrypt-verify, R2 checksum, etag CAS). Both share one object and version CAS. sha256 of the UNCOMPRESSED JSON,
+- Cloud backup: one `/api/backup/put` (local decrypt-verify, R2 checksum, etag CAS). The tmp/commit endpoints stay
+  server-side for clients on an old bundle; both write one object under one version CAS. sha256 of the UNCOMPRESSED JSON,
   write token, serialized uploads. A failed restore latches uploads off; `liftConflictLatchIfCovered` lifts it (also for failed
-  restores) only when nothing on the server is missing locally. Test with realistic data volume.
+  restores) only when nothing on the server is missing locally (a not-yet-run scheduled refresh does not count:
+  bark replaces it by itself). Test with realistic data volume.
 - Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a note, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
 
 **Worker**

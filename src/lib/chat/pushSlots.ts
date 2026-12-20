@@ -126,10 +126,9 @@ async function closeNotifications(slot: string): Promise<void> {
   try {
     const reg = await navigator.serviceWorker?.getRegistration("/sw.js");
     if (!reg) return;
-    for (const tag of [`spendrr-chat-${slot}`, "spendrr-payment"]) {
-      for (const n of await reg.getNotifications({ tag })) {
-        if (tag !== "spendrr-payment" || (n.data as { chatSlot?: unknown } | null)?.chatSlot === slot) n.close();
-      }
+    // By the slot, not the tag: a payment's tag carries its amount.
+    for (const n of await reg.getNotifications()) {
+      if ((n.data as { chatSlot?: unknown } | null)?.chatSlot === slot) n.close();
     }
   } catch {
     // Nothing to close, or no Service Worker.

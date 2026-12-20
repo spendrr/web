@@ -148,9 +148,10 @@ const FALLBACK_INVOICE_LIFETIME_MS = 48 * 60 * 60 * 1000;
 const MIN_TRACKING_MS = 60 * 60 * 1000;
 
 export function invoiceExpiresAt(record: Pick<ReceiveRecord, "expiresAt" | "pr" | "createdAt">): number {
-  if (record.expiresAt !== undefined) return record.expiresAt;
-  const decoded = decodeBolt11Expiry(record.pr) ?? record.createdAt + FALLBACK_INVOICE_LIFETIME_MS;
-  return Math.max(decoded, record.createdAt + MIN_TRACKING_MS);
+  if (typeof record.expiresAt === "number") return record.expiresAt;
+  const decoded = typeof record.pr === "string" ? decodeBolt11Expiry(record.pr) : null;
+  const base = decoded ?? record.createdAt + FALLBACK_INVOICE_LIFETIME_MS;
+  return Math.max(base, record.createdAt + MIN_TRACKING_MS);
 }
 
 // How long the cron waits before asking about an unpaid invoice again. A payer
@@ -187,6 +188,19 @@ const SALT_KEY = "s:salt";
 const SCRUB_DONE_KEY = "s:scrubbedSources";
 const SCRUB_CURSOR_KEY = "s:scrubCursor";
 const SCRUB_PAGE = 100;
+// Retention for old ledger records, swept incrementally by pruneRecords() on
+// /tick so one global DO does not grow without bound:
+// - expired unpaid invoices are deleted (along with their w: receipt index)
+//   once they have been unpayable for EXPIRED_RECORD_RETENTION_MS;
+// - settled receipts stay forever, but their bulky BOLT11 `pr` string (only
+//   needed for LUD-21 /verify right after payment) is cleared after
+//   SETTLED_PR_RETENTION_MS.
+export const EXPIRED_RECORD_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const SETTLED_PR_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const PRUNE_RESTART_COOLDOWN_MS = 60 * 60 * 1000;
+export const PRUNE_PAGE = 50;
+const PRUNE_CURSOR_KEY = "s:pruneCursor";
+const PRUNE_NEXT_AT_KEY = "s:pruneNextAt";
 const KILL_KEY = "s:kill";
 const AUTO_KILL_KEY = "s:autoKill";
 const HEALTH_KEY = "s:health";
@@ -294,6 +308,57 @@ export class LnLedgerCore {
     if (page.size < SCRUB_PAGE) await this.storage.put(SCRUB_DONE_KEY, true);
     else if (last !== undefined) await this.storage.put(SCRUB_CURSOR_KEY, last);
     return scrubbed;
+  }
+
+  // Cron: bounds the global DO's storage by walking `r:` PRUNE_PAGE records at
+  // a time. Deletes expired unpaid invoices (and their w: receipt index entry)
+  // past EXPIRED_RECORD_RETENTION_MS after expiry, and clears the bulky BOLT11
+  // `pr` string from settled receipts past SETTLED_PR_RETENTION_MS after
+  // settlement. Once a full pass finishes, rests for PRUNE_RESTART_COOLDOWN_MS
+  // so an idle ledger costs one read per tick instead of re-listing all keys.
+  async pruneRecords(): Promise<{ deleted: number; stripped: number }> {
+    const now = this.now();
+    const nextAt = await this.storage.get<number>(PRUNE_NEXT_AT_KEY);
+    if (nextAt !== undefined && now < nextAt) return { deleted: 0, stripped: 0 };
+
+    const after = await this.storage.get<string>(PRUNE_CURSOR_KEY);
+    const page = await this.storage.list<ReceiveRecord>({ prefix: "r:", startAfter: after, limit: PRUNE_PAGE });
+    let deleted = 0;
+    let stripped = 0;
+    let last = after;
+    for (const [key, record] of page) {
+      last = key;
+      if (!record || typeof record !== "object") continue;
+      if (record.state === "expired" && now - invoiceExpiresAt(record) >= EXPIRED_RECORD_RETENTION_MS) {
+        const hash = record.hash || key.slice(2);
+        const deletes: Promise<boolean>[] = [this.storage.delete(key)];
+        if (typeof record.mailboxId === "string" && typeof record.createdAt === "number") {
+          deletes.push(this.storage.delete(receiptKey(record.mailboxId, record.createdAt, hash)));
+        }
+        await Promise.all(deletes);
+        deleted++;
+      } else if (
+        record.state === "settled" &&
+        typeof record.pr === "string" &&
+        record.pr.length > 0 &&
+        now - (record.settledAt ?? record.createdAt) >= SETTLED_PR_RETENTION_MS
+      ) {
+        const trimmed: ReceiveRecord = {
+          ...withoutSource(record),
+          expiresAt: invoiceExpiresAt(record),
+          pr: "",
+        };
+        await this.storage.put(key, trimmed);
+        stripped++;
+      }
+    }
+    if (page.size < PRUNE_PAGE) {
+      await this.storage.delete(PRUNE_CURSOR_KEY);
+      await this.storage.put(PRUNE_NEXT_AT_KEY, now + PRUNE_RESTART_COOLDOWN_MS);
+    } else if (last !== undefined) {
+      await this.storage.put(PRUNE_CURSOR_KEY, last);
+    }
+    return { deleted, stripped };
   }
 
   // The caps, read-only. Stale slots are skipped here and deleted by reserve.
@@ -663,6 +728,7 @@ export class LnLedger {
       if (body.node !== "ok" && body.node !== "down") return json({ error: "Invalid body" }, 400);
       const pruned = await this.core.pruneSlots();
       await this.core.scrubLegacySources();
+      await this.core.pruneRecords();
       const health = body.node === "ok" ? await this.core.reportHealthy() : await this.core.reportUnreachable();
       const refusing = await this.core.isKilled();
       const work =

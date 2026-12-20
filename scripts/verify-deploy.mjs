@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Checks that what spendrr.app actually serves is byte-for-byte the build of a
-// commit that exists in git. The threat: someone with access to the Cloudflare
+// commit that exists in git, with the security headers that commit declares in
+// _headers. The threat: someone with access to the Cloudflare
 // account (or a leaked deploy token) swaps in modified JS, which would read
 // every user's seed on their next unlock. Nothing inside the app can detect
 // that, since the attacker writes the app. Run hourly by
 // .github/workflows/deploy-watch.yml, which builds the deployed commit itself.
 //
 //   node scripts/verify-deploy.mjs commit [origin]          prints the deployed commit
-//   node scripts/verify-deploy.mjs manifest <dist> <commit>  prints {commit, files: {path: sha256}}
+//   node scripts/verify-deploy.mjs manifest <dist> <commit>  prints {commit, headers, files: {path: sha256}}
 //   node scripts/verify-deploy.mjs verify <manifest.json> [origin]
 //
 // Limits: only static assets are checked, not the Worker's own code or the
@@ -17,22 +18,27 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { headerProblems, parseHeaders } from "./deploy-headers.mjs";
 
 const DEFAULT_ORIGIN = "https://spendrr.app";
 
 // In dist/ but not served as-is: _headers and _redirects are Cloudflare config.
 const NOT_SERVED_AS_IS = new Set(["_headers", "_redirects"]);
 
+// Rules of _headers that no file in dist/ is served under: header check only.
+const ROUTES = ["donate", "tip/verify"];
+
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
-async function fetchBytes(origin, path) {
+async function fetchServed(origin, path) {
   // The query string only defeats intermediate caches; the asset layer ignores it.
   const res = await fetch(`${origin}/${path}?verify=${Date.now()}`, {
     cache: "no-store",
     redirect: "follow",
   });
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  // The path after redirects: that is the one whose _headers rules applied.
+  return { body: Buffer.from(await res.arrayBuffer()), headers: res.headers, path: new URL(res.url).pathname };
 }
 
 function listFiles(dir) {
@@ -46,7 +52,7 @@ function listFiles(dir) {
 }
 
 async function deployedCommit(origin) {
-  const info = JSON.parse((await fetchBytes(origin, "build-info.json")).toString("utf8"));
+  const info = JSON.parse((await fetchServed(origin, "build-info.json")).body.toString("utf8"));
   if (info.dirty) {
     throw new Error(
       `Deployed build of ${info.commit} was made from a tree with uncommitted changes, so no commit reproduces it.`,
@@ -65,11 +71,13 @@ function manifest(dist, commit) {
     if (NOT_SERVED_AS_IS.has(path)) continue;
     files[path] = sha256(readFileSync(file));
   }
-  return { commit, files };
+  return { commit, headers: readFileSync(join(dist, "_headers"), "utf8"), files };
 }
 
 async function verify(expected, origin) {
   const problems = [];
+  if (typeof expected.headers !== "string") throw new Error("The manifest has no _headers, build it again.");
+  const rules = parseHeaders(expected.headers);
   const paths = Object.keys(expected.files).sort();
   // A handful at a time: the WASM is ~7.7 MB and there is no hurry.
   for (let i = 0; i < paths.length; i += 8) {
@@ -78,13 +86,23 @@ async function verify(expected, origin) {
         // index.html is what "/" serves; asking for /index.html gets a redirect there anyway.
         const served = path === "index.html" ? "" : path;
         try {
-          const actual = sha256(await fetchBytes(origin, served));
+          const res = await fetchServed(origin, served);
+          problems.push(...headerProblems(rules, res.path, res.headers));
+          const actual = sha256(res.body);
           if (actual !== expected.files[path]) problems.push(`${path}: served ${actual}, built ${expected.files[path]}`);
         } catch (e) {
           problems.push(`${path}: ${e.message}`);
         }
       }),
     );
+  }
+  for (const route of ROUTES) {
+    try {
+      const res = await fetchServed(origin, route);
+      problems.push(...headerProblems(rules, res.path, res.headers));
+    } catch (e) {
+      problems.push(`${route}: ${e.message}`);
+    }
   }
   return { checked: paths.length, problems };
 }
@@ -107,7 +125,7 @@ try {
       for (const p of problems) console.error(`  ${p}`);
       process.exit(1);
     }
-    console.log(`OK: all ${checked} files on ${origin} match the build of ${expected.commit}`);
+    console.log(`OK: all ${checked} files on ${origin} match the build of ${expected.commit}, security headers too`);
   } else {
     console.error("usage: verify-deploy.mjs commit [origin] | manifest <dist> <commit> | verify <manifest.json> [origin]");
     process.exit(2);

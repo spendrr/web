@@ -140,15 +140,20 @@ describe("recorded handling doesn't pair", () => {
       .filter((x) => x.gesture === gesture)
       .reduce((n, r) => n + pairs(hitsOf(r), hitsOf(r).map((h) => ({ ...h }))).length, 0);
 
-  it("put-downs are tap-shaped, but vetoed as vertical", () => {
-    expect(recordings.filter((x) => x.gesture === "putdown").some((r) => hitsOf(r).length > 0)).toBe(true);
+  it("put-downs never leave the phone at all (dropped locally as flat vertical handling)", () => {
+    for (const r of recordings.filter((x) => x.gesture === "putdown")) expect(hitsOf(r)).toEqual([]);
     expect(againstTwin("putdown")).toBe(0);
   });
 
-  // The known residue: 3 of 12 lift-offs were tap-shaped and not vertical
-  // enough for the veto (+0.53, +0.31, and +0.88, which is exactly as
-  // vertical as the most vertical recorded real tap).
+  // The known residue: 3 of 12 lift-offs were tap-shaped and not flat-vertical
+  // enough to drop locally (+0.53, +0.31, and +0.88, which is exactly as
+  // vertical as the most vertical recorded real tap). All 7 purely vertical
+  // flat lift-offs are now dropped locally before leaving the phone.
   it("pickups, at most the known residue", () => {
+    const totalPickupHits = recordings
+      .filter((x) => x.gesture === "pickup-both")
+      .reduce((n, r) => n + hitsOf(r).length, 0);
+    expect(totalPickupHits).toBeLessThanOrEqual(3);
     expect(againstTwin("pickup-both")).toBeLessThanOrEqual(3);
   });
 });

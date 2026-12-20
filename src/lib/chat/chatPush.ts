@@ -259,6 +259,7 @@ async function turnedOff(): Promise<void> {
 // ---- sender: pokes ------------------------------------------------------------
 
 function previewOf(m: StoredMessage): Preview {
+  if (m.photo) return { k: "text", x: "📷", c: 1 };
   const p = m.payload;
   if (p?.t === "payment") return { k: "payment", s: p.sats, ...(p.note ? { o: p.note } : {}), c: 1 };
   if (p?.t === "request") return { k: "request", s: p.sats, ...(p.note ? { o: p.note } : {}), c: 1 };

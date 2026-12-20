@@ -2,8 +2,6 @@
 // and then end to end: real key derivation and AES-GCM, real gzip, a fake
 // in-memory server behind the real upload/verify/commit/fetch code in backup.ts.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-// The single-request upload (put) is the beta (V2) path; the V1 flow is in tests/backupCompress.v1.test.ts.
-vi.mock("../src/lib/ui/designVersion", () => ({ getDesignVersion: () => "v2" }));
 import { compressBackup, decompressBackup, isGzip } from "../src/lib/backup/backupCompress";
 
 const enc = (s: string) => new TextEncoder().encode(s);

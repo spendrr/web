@@ -1,0 +1,13 @@
+# The till on pos.spendrr.app: static files only, no script and nothing of the wallet.
+# The few API paths it needs are routed to the main Worker (../wrangler.toml, worker/posHost.ts).
+name = "spendrr-pos"
+compatibility_date = "2026-08-29"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "../dist-pos"
+
+[[routes]]
+pattern = "pos.spendrr.app"
+custom_domain = true

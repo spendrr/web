@@ -34,19 +34,32 @@ import type { BumpOutcome } from "../src/lib/bump/bump";
 import { BumpLab, BUMP_MATCHING, bumpCommitment as workerBumpCommitment } from "../worker/bump";
 
 // Bare EventTarget-based fake — real enough for addEventListener/
-// removeEventListener bookkeeping, which is all BumpSession's leak touches.
+// removeEventListener bookkeeping (including capture phase matching) and
+// dispatching synthetic click/scroll events in tests.
 function makeFakeWindow() {
   const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+  const captureOf = (opts?: boolean | AddEventListenerOptions): boolean =>
+    typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+  const key = (type: string, capture: boolean) => `${type}:${capture ? "1" : "0"}`;
   return {
-    addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type)!.add(fn);
+    addEventListener(type: string, fn: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) {
+      const k = key(type, captureOf(opts));
+      if (!listeners.has(k)) listeners.set(k, new Set());
+      listeners.get(k)!.add(fn);
     },
-    removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
-      listeners.get(type)?.delete(fn);
+    removeEventListener(type: string, fn: EventListenerOrEventListenerObject, opts?: boolean | EventListenerOptions) {
+      listeners.get(key(type, captureOf(opts)))?.delete(fn);
+    },
+    dispatch(type: string, event: Event) {
+      for (const cap of [true, false]) {
+        for (const fn of listeners.get(key(type, cap)) ?? []) {
+          if (typeof fn === "function") fn(event);
+          else fn.handleEvent(event);
+        }
+      }
     },
     countFor(type: string): number {
-      return listeners.get(type)?.size ?? 0;
+      return (listeners.get(key(type, false))?.size ?? 0) + (listeners.get(key(type, true))?.size ?? 0);
     },
     totalCount(): number {
       let n = 0;
@@ -103,7 +116,7 @@ describe("BumpSession start()/stop() listener lifecycle", () => {
     // should be live at the end — never a number that grows with the
     // cycle count.
     expect(fakeWindow.countFor("devicemotion")).toBe(1);
-    expect(fakeWindow.totalCount()).toBe(3);
+    expect(fakeWindow.totalCount()).toBe(8);
   });
 
   it("the pre-fix pattern (new session without stopping the old one) really did leak — sanity check", async () => {
@@ -116,7 +129,7 @@ describe("BumpSession start()/stop() listener lifecycle", () => {
       await last.start();
     }
     expect(fakeWindow.countFor("devicemotion")).toBe(5);
-    expect(fakeWindow.totalCount()).toBe(15);
+    expect(fakeWindow.totalCount()).toBe(40);
   });
 
   it("a lone sensor candidate is silent and listening never pauses (the old 'deaf for ~11s after a false positive' bug)", async () => {
@@ -677,14 +690,25 @@ describe("BumpSession tap request timing", () => {
     expect(outcomes).toEqual(["armed"]);
   });
 
-  it("reuses one clock sync across restarted sessions instead of re-measuring each time", async () => {
+  it("spends zero /api/bump/sync requests on idle sessions and reuses one sync across restarted sessions after a tap", async () => {
     const calls = stubFetch(0);
     for (let i = 0; i < 4; i++) {
       const session = new BumpSession("ark1test", () => {});
       await session.start();
       session.stop();
     }
-    // A fast stub: two samples are already tight enough.
+    // Idle open/close cycles never hit the Worker at all.
+    expect(calls.filter((u) => u.includes("/api/bump/sync"))).toHaveLength(0);
+
+    // First tap measures the clock once (two tight samples) and subsequent
+    // sessions reuse the cached offset without re-measuring.
+    for (let i = 0; i < 2; i++) {
+      const session = new BumpSession("ark1test", () => {});
+      await session.start();
+      hardTap(session);
+      await vi.waitFor(() => expect(tapBodies).toHaveLength(i + 1));
+      session.stop();
+    }
     expect(calls.filter((u) => u.includes("/api/bump/sync"))).toHaveLength(2);
   });
 
@@ -700,27 +724,19 @@ describe("BumpSession tap request timing", () => {
     expect(sync!.uncertaintyMs).toBeGreaterThan(15);
   });
 
-  it("the periodic resync skips a hidden page", async () => {
+  it("does not run background periodic /api/bump/sync polling while sitting idle on Home", async () => {
     const calls = stubFetch(0);
-    const doc = { visibilityState: "hidden", addEventListener() {}, removeEventListener() {} };
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    (globalThis as { document?: unknown }).document = doc;
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     try {
       const session = new BumpSession("ark1test", () => {});
       await session.start();
-      calls.length = 0;
-      vi.setSystemTime(Date.now() + 11 * 60_000); // the cached offset is now stale
-      vi.advanceTimersByTime(10 * 60_000);
+      vi.setSystemTime(Date.now() + 90 * 60_000);
+      vi.advanceTimersByTime(90 * 60_000);
       await Promise.resolve();
       expect(calls).toEqual([]);
-      doc.visibilityState = "visible";
-      vi.advanceTimersByTime(10 * 60_000);
-      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
       session.stop();
     } finally {
       vi.useRealTimers();
-      (globalThis as { document?: unknown }).document = originalDocument;
     }
   });
 
@@ -788,6 +804,7 @@ describe("BumpSession tap request timing", () => {
     const calls = stubFetch(0);
     const session = new BumpSession("ark1test", () => {});
     await session.start();
+    await ensureClockSync();
     calls.length = 0;
     warmUp(session); // the clock sync just ran: connection still warm
     expect(calls).toEqual([]);
@@ -810,25 +827,170 @@ describe("BumpSession tap request timing", () => {
     expect(tapBodies[1].warmSkipped).toBeUndefined();
   });
 
-  it("starts listening before the clock sync finishes", async () => {
-    let releaseSync: () => void = () => {};
-    globalThis.fetch = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          releaseSync = () => resolve(new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 }));
-        }),
-    ) as typeof fetch;
+  it("caps cold-start clock sync on a slow 200ms-RTT link so the first tap stays well under MAX_ARRIVAL_LAG_MS", async () => {
+    const syncCalls: string[] = [];
+    let syncCallsAtTap = -1;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/bump/sync")) {
+        syncCalls.push(url);
+        await new Promise((r) => setTimeout(r, 200));
+        return new Response(JSON.stringify({ serverTime: Date.now() }), { status: 200 });
+      }
+      if (url.includes("/api/bump/tap")) {
+        syncCallsAtTap = syncCalls.length;
+        tapBodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ id: "t1", state: "expired" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ state: "expired" }), { status: 200 });
+    }) as typeof fetch;
+
     const session = new BumpSession("ark1test", () => {});
-    const started = session.start();
-    expect(fakeWindow.countFor("devicemotion")).toBe(1);
+    await session.start();
+    const started = performance.now();
+    hardTap(session);
+    await vi.waitFor(() => expect(tapBodies).toHaveLength(1), { timeout: 2000 });
+    const elapsedMs = performance.now() - started;
     session.stop();
-    for (let i = 0; i < 5; i++) {
-      releaseSync();
-      await Promise.resolve();
-      await new Promise((r) => setTimeout(r, 0));
+
+    // Budget caps sequential 200ms probes (<= 3 instead of all 5 = 1000ms)
+    // so the tap leaves well before MAX_ARRIVAL_LAG_MS (1500ms).
+    expect(syncCallsAtTap).toBeLessThanOrEqual(3);
+    expect(elapsedMs).toBeLessThan(900);
+
+    // The coarse cold offset (100ms uncertainty) is then re-measured in full
+    // in the background instead of living in the cache for the whole TTL.
+    await vi.waitFor(() => expect(syncCalls.length).toBeGreaterThan(syncCallsAtTap), { timeout: 2000 });
+  });
+
+  it("does not trust an offset older than the hard cap: the tap waits for a fresh measurement", async () => {
+    const calls = stubFetch(0);
+    const session = new BumpSession("ark1test", () => {});
+    await session.start();
+    hardTap(session);
+    await vi.waitFor(() => expect(tapBodies).toHaveLength(1));
+    calls.length = 0;
+
+    const staleNow = Date.now() + 7 * 60 * 60_000;
+    const dateSpy = vi.spyOn(Date, "now").mockImplementation(() => staleNow);
+    try {
+      hardTap(session);
+      await vi.waitFor(() => expect(tapBodies).toHaveLength(2));
+      const firstSync = calls.findIndex((u) => u.includes("/api/bump/sync"));
+      const secondTap = calls.findIndex((u) => u.includes("/api/bump/tap"));
+      expect(firstSync).toBeGreaterThanOrEqual(0);
+      expect(firstSync).toBeLessThan(secondTap);
+    } finally {
+      dateSpy.mockRestore();
+      session.stop();
     }
-    await started;
+  });
+
+  it("uses a stale clock sync immediately without delaying a live tap, and refreshes in the background", async () => {
+    const calls = stubFetch(0);
+    const session = new BumpSession("ark1test", () => {});
+    await session.start();
+    hardTap(session);
+    await vi.waitFor(() => expect(tapBodies).toHaveLength(1));
+    calls.length = 0;
+
+    // Age the cached sync past the 60-minute TTL and make the next sync hang.
+    const realDateNow = Date.now;
+    const staleNow = realDateNow() + 65 * 60_000;
+    const dateSpy = vi.spyOn(Date, "now").mockImplementation(() => staleNow);
+    let releaseRefresh: () => void = () => {};
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("/api/bump/sync")) {
+        return new Promise<Response>((resolve) => {
+          releaseRefresh = () => resolve(new Response(JSON.stringify({ serverTime: staleNow }), { status: 200 }));
+        });
+      }
+      if (url.includes("/api/bump/tap")) {
+        tapBodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ id: "t2", state: "expired" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ state: "expired" }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      hardTap(session);
+      // Tap goes out immediately even though the background refresh is still hung.
+      await vi.waitFor(() => expect(tapBodies).toHaveLength(2));
+      expect(calls.some((u) => u.includes("/api/bump/sync"))).toBe(true);
+    } finally {
+      releaseRefresh();
+      dateSpy.mockRestore();
+      session.stop();
+    }
+  });
+
+  it("starts listening immediately with zero network calls and cleans up all listeners on stop()", async () => {
+    const calls = stubFetch(0);
+    const session = new BumpSession("ark1test", () => {});
+    await session.start();
+    expect(fakeWindow.countFor("devicemotion")).toBe(1);
+    expect(calls).toEqual([]);
+    session.stop();
     expect(fakeWindow.totalCount()).toBe(0);
+  });
+
+  it("drops a spike preceded by a trusted click or a finger-driven scroll, but ignores scroll without user intent and post-bump clicks", async () => {
+    stubFetch(0);
+    await ensureClockSync();
+    let now = 5_000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const session = new BumpSession("ark1test", () => {});
+    await session.start();
+    const fireMotion = (t: number, x: number) => {
+      now = t;
+      fakeWindow.dispatch("devicemotion", {
+        timeStamp: t,
+        acceleration: { x, y: 0, z: 0 },
+        accelerationIncludingGravity: { x, y: 0, z: 9.81 },
+      } as unknown as Event);
+    };
+    const feedBump = (t0: number, afterPeak?: () => void) => {
+      for (let t = t0; t < t0 + 200; t += 16) fireMotion(t, 0.2);
+      fireMotion(t0 + 200, 12);
+      fireMotion(t0 + 216, 0.2);
+      if (afterPeak) {
+        now = t0 + 350;
+        afterPeak();
+      }
+      for (let t = t0 + 232; t <= t0 + 620; t += 16) fireMotion(t, 0.2);
+    };
+    try {
+      // 1. Trusted click right before the spike: dropped locally (0 /tap calls).
+      now = 5_150;
+      fakeWindow.dispatch("click", { isTrusted: true } as unknown as Event);
+      feedBump(5_000);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tapBodies).toHaveLength(0);
+
+      // 2. Scroll event with no touch/wheel behind it (a script or animation
+      // scrolled; the browser still marks the event trusted): NOT dropped.
+      now = 7_150;
+      fakeWindow.dispatch("scroll", { isTrusted: true } as unknown as Event);
+      feedBump(7_000);
+      await vi.waitFor(() => expect(tapBodies).toHaveLength(1));
+
+      // 3. Trusted click 150ms AFTER the peak (during POST_WINDOW_END_MS): NOT dropped.
+      feedBump(9_000, () => fakeWindow.dispatch("click", { isTrusted: true } as unknown as Event));
+      await vi.waitFor(() => expect(tapBodies).toHaveLength(2));
+
+      // 4. Scroll that follows a touchmove (fling momentum): dropped.
+      now = 11_000;
+      fakeWindow.dispatch("touchmove", { isTrusted: true } as unknown as Event);
+      now = 11_150;
+      fakeWindow.dispatch("scroll", { isTrusted: true } as unknown as Event);
+      feedBump(11_000);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tapBodies).toHaveLength(2);
+    } finally {
+      perfSpy.mockRestore();
+      session.stop();
+    }
   });
 });
 
@@ -1028,13 +1190,35 @@ describe("motion context: rest and direction", () => {
     expect(verticalShare({ x: 0, y: 0, z: 0 }, UP)).toBeUndefined();
   });
 
-  it("picking a phone up off a table: rested, sharply upward, sent only as soft", () => {
+  it("picking a phone up straight off a flat table is dropped locally (flat + purely vertical)", () => {
     const { d, got } = collect();
     run(d, { tremor: 0.01, impulse: { x: 0, y: 0, z: 10 } });
+    expect(got).toHaveLength(0);
+  });
+
+  it("picking a phone up off a table at an angle (not purely vertical): rested, sent only as soft", () => {
+    const { d, got } = collect();
+    run(d, { tremor: 0.01, impulse: { x: 6, y: 0, z: 8 } });
     expect(got).toHaveLength(1);
     expect(got[0].strength).toBe("soft");
     expect(got[0].rested).toBe(true);
-    expect(got[0].vertical).toBeGreaterThan(0.9);
+    expect(got[0].vertical).toBeCloseTo(0.8, 1);
+  });
+
+  it("a UI click or scroll drops the spike locally instead of sending a soft tap", () => {
+    const got: unknown[] = [];
+    let dropped = 0;
+    const d = new TapDetector(
+      6,
+      (_p, _t, strength) => got.push(strength),
+      () => true,
+      () => {},
+      () => dropped++,
+      () => true,
+    );
+    run(d, { tremor: 0.3, impulse: { x: 10, y: 0, z: 0 } });
+    expect(got).toHaveLength(0);
+    expect(dropped).toBe(1);
   });
 
   it("a sideways bump in the hand: not rested, hard, horizontal", () => {

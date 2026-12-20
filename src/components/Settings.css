@@ -24,16 +24,6 @@
   text-align: center;
 }
 
-/* Lead-in line on a section page whose rows need a sentence of context
-   before them (Nebezpečná zóna). Sits outside the card on the page
-   background, so it reads as page copy rather than as a row. */
-.settings-intro {
-  margin: 0 4px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text);
-}
-
 .settings-group {
   background: var(--surface);
   border: var(--border-w) solid var(--border);
@@ -139,6 +129,12 @@
   border-bottom: none;
 }
 
+/* A row that leaves the app is an anchor: no underline, the same box as the buttons. */
+a.settings-item {
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
 @media (hover: hover) {
   .settings-item:hover:not(:disabled) {
     transform: none;
@@ -182,17 +178,6 @@
 }
 .settings-group--inline-switch > .theme-toggle-wrap {
   padding: 18px 16px 18px 0;
-}
-
-.version-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 16px;
-}
-.version-switch-row > .settings-label {
-  padding: 0;
 }
 
 /* One labelled control inside a multi-control card. Cards used to be one
@@ -380,62 +365,6 @@
 
 .color-swatch--teal {
   background: #2d7f78;
-}
-
-/* ---- "Poplatky v síti" widget (NetworkFeesWidget, Settings.tsx) ---- */
-.fee-tiers {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-}
-.fee-tier {
-  padding: 10px 8px 14px;
-  border-left: 2px solid var(--border-soft);
-  text-align: center;
-}
-.fee-tier:first-child {
-  border-left: none;
-}
-.fee-tier-label {
-  font-size: 14.55px;
-  font-weight: 700;
-  color: var(--text);
-}
-.fee-tier-label.reco {
-  color: var(--fee-medium);
-}
-.fee-tier-value {
-  font-family: var(--mono);
-  font-weight: 700;
-  font-size: 26.45px;
-  color: var(--text-h);
-  margin-top: 4px;
-}
-.fee-tier-value span {
-  font-family: var(--sans);
-  font-size: 13.9px;
-  font-weight: 700;
-  color: var(--text);
-  margin-left: 2px;
-}
-.fee-tier-eta {
-  font-size: 14.55px;
-  color: var(--text);
-  margin-top: 2px;
-}
-
-.fee-bar-wrap {
-  padding: 12px 16px 11px;
-  border-top: 2px solid var(--border-soft);
-}
-.fee-bar {
-  display: flex;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  border: 1.5px solid var(--border);
-}
-.fee-bar span {
-  height: 100%;
 }
 
 /* v2 "Poplatky v síti": mempool.space-style isometric blocks. The strip is
@@ -687,10 +616,6 @@
   padding-left: 0;
   padding-right: 0;
 }
-.engine-hint {
-  margin: -6px 0 0;
-  text-align: right;
-}
 .engine-batch {
   display: flex;
   flex-direction: column;
@@ -698,10 +623,6 @@
   padding: 10px 12px;
   border: var(--border-w) solid var(--border);
   border-radius: 10px;
-}
-.engine-tag {
-  align-self: flex-start;
-  font-size: 11px;
 }
 .engine-coinlist {
   display: flex;
@@ -730,10 +651,6 @@
   justify-content: space-between;
   gap: 12px;
   font-size: 14px;
-}
-.engine-totals {
-  border-top: var(--border-w) dashed var(--border);
-  padding-top: 4px;
 }
 .engine-log-head {
   display: flex;
@@ -764,59 +681,6 @@
   margin: 0 0 4px;
   font-size: 13px;
   color: var(--text);
-}
-
-.gift-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.gift-head .settings-subhead {
-  margin: 0;
-}
-.gift-head button {
-  margin: 0;
-}
-/* Status is plain text, colour only where it means something. No pills or
-   badges: they were tried and dropped app-wide. */
-.gift-status {
-  font-weight: 600;
-  text-align: right;
-  color: var(--text-h);
-}
-.gift-status--claimed {
-  color: var(--success);
-}
-.gift-status--creating {
-  color: var(--danger);
-}
-.gift-status--reclaimed,
-.gift-status--unverified,
-.gift-status--likely-claimed {
-  color: var(--text);
-}
-.gift-row-actions {
-  display: flex;
-  gap: 10px;
-  /* Match .info-row's 16px side inset and give it equal top/bottom room so
-     the buttons sit centred in the strip, not pinned to the edge. */
-  padding: 12px 16px;
-}
-.gift-row-actions button {
-  flex: 1 1 0;
-  min-width: 0;
-  margin: 0;
-}
-.gift-done {
-  margin-top: 4px;
-}
-.gift-done > summary {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-h);
-  padding: 8px 0 10px;
 }
 
 /* Automatická obnova in a sheet (Detail, Deník, Obnovit teď): the sheet's
@@ -915,8 +779,7 @@
   border-bottom: none;
 }
 /* Inside a batch box the box's own edge closes the last row. */
-.engine-batch .info-row:last-child,
-.engine-totals .info-row:last-child {
+.engine-batch .info-row:last-child {
   border-bottom: none;
 }
 

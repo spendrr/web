@@ -107,10 +107,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.st-round-time--late {
-  color: var(--st-warn);
-}
-
 .st-mark {
   flex: none;
   width: 34px;

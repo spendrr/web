@@ -44,20 +44,20 @@ const NEITHER = 29_000_003 * 60_000; // odd, and 3 mod 5
 
 const BLOCKS = [{ height: 900_000, timestamp: 1_800_000_000, tx_count: 3000, weight: 3_990_000, extra: "dropped" }];
 
-function stubUpstreams(opts: { feesFallback?: () => Response; feesPrimary?: () => Response; blocks?: () => Response } = {}) {
+function stubUpstreams(opts: { fees?: () => Response; estimates?: () => Response; blocks?: () => Response } = {}) {
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
     if (url === "https://mempool.space/api/v1/fees/recommended")
-      return (opts.feesFallback ?? (() => Response.json({ fastestFee: 12, halfHourFee: 8, economyFee: 3, minimumFee: 1 })))();
-    if (url === "https://mempool.second.tech/api/v1/fees/recommended")
-      return (opts.feesPrimary ?? (() => new Response("nope", { status: 404 })))();
+      return (opts.fees ?? (() => Response.json({ fastestFee: 12, halfHourFee: 8, economyFee: 3, minimumFee: 1 })))();
+    if (url === "https://mempool.second.tech/api/fee-estimates")
+      return (opts.estimates ?? (() => new Response("nope", { status: 404 })))();
     if (url.endsWith("/api/blocks")) return (opts.blocks ?? (() => Response.json(BLOCKS)))();
     return new Response("unexpected", { status: 500 });
   });
 }
 
 describe("publishPublicChainData", () => {
-  it("writes the three fee numbers with a timestamp, asking the host that has the route first", async () => {
+  it("writes the three fee numbers with a timestamp, asking mempool.space only", async () => {
     stubUpstreams();
     await publishPublicChainData(env(), FEES_ONLY);
     expect(fetched).toEqual(["https://mempool.space/api/v1/fees/recommended"]);
@@ -68,21 +68,18 @@ describe("publishPublicChainData", () => {
     expect(puts.has("tip.json")).toBe(false);
   });
 
-  it("falls through to the other host on a bad body or an error status", async () => {
+  it("uses the esplora estimates on a bad body or an error status", async () => {
     stubUpstreams({
-      feesFallback: () => new Response("<html>bad gateway</html>", { status: 200 }),
-      feesPrimary: () => Response.json({ fastestFee: 7, halfHourFee: 5, economyFee: 2 }),
+      fees: () => new Response("<html>bad gateway</html>", { status: 200 }),
+      estimates: () => Response.json({ "1": 6.2, "3": 4.5, "6": 1.07, "144": 0.12, "1008": 0.1 }),
     });
     await publishPublicChainData(env(), FEES_ONLY);
     expect(fetched.length).toBe(2);
-    expect(JSON.parse(puts.get("fees.json")?.body ?? "null")).toMatchObject({ fastestFee: 7 });
+    expect(JSON.parse(puts.get("fees.json")?.body ?? "null")).toMatchObject({ fastestFee: 7, halfHourFee: 5, economyFee: 1 });
   });
 
-  it("writes nothing when no host gives usable numbers", async () => {
-    stubUpstreams({
-      feesFallback: () => Response.json({ fastestFee: 0, halfHourFee: 8, economyFee: 3 }),
-      feesPrimary: () => new Response("nope", { status: 404 }),
-    });
+  it("writes nothing when no source gives usable numbers", async () => {
+    stubUpstreams({ fees: () => Response.json({ fastestFee: 0, halfHourFee: 8, economyFee: 3 }) });
     await publishPublicChainData(env(), FEES_ONLY);
     expect(puts.size).toBe(0);
   });

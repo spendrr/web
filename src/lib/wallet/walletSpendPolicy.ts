@@ -42,7 +42,6 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "balance",
   "sync",
   "maintenance",
-  "maintenanceDelegated",
   "history",
   "allVtxos",
   "vtxos",
@@ -73,7 +72,7 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "mailboxIdentifier",
   "mailboxAuthorization",
   "getFirstExpiringVtxoBlockheight",
-  "refreshServer",
+  "reconnectServer",
 ]);
 
 // Move the user's OWN funds only — board on-chain coins into the Ark
@@ -120,9 +119,7 @@ export const WALLET_SEND_METHODS: ReadonlySet<string> = new Set([
   "sendArkoorPayment",
   "sendOnchain",
   "payLightningInvoice",
-  "payLightningAddress",
   "payLightningOffer",
-  "payLnurl",
 ]);
 
 // Always require a SpendAuth, whatever the arguments say:
@@ -198,8 +195,15 @@ export type CallVerdict =
   | { kind: "capped"; amountSats: number } // sub-threshold send — apply the rolling cap
   | { kind: "denied" }; // not on the allowlist — refuse
 
+// A gift claim opens a throwaway database of its own. The names come from the
+// main thread, so anything outside that prefix (the wallet's own databases
+// above all) is refused.
+export function isGiftDbName(name: unknown): boolean {
+  return typeof name === "string" && name.startsWith("btc-wallet-gift-");
+}
+
 function positiveNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
 // How many sats a send call moves, read out of its own arguments, or null
@@ -212,8 +216,6 @@ export function sendAmountSats(method: string, args: unknown[]): number | null {
     case "sendOnchain":
     case "sendArkoorPayment":
       return positiveNumber(args[1]);
-    case "payLightningAddress":
-    case "payLnurl":
     case "payLightningOffer":
       return positiveNumber(first?.amountSats);
     case "payLightningInvoice": {

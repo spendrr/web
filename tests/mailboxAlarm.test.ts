@@ -451,3 +451,30 @@ describe("MailboxWatcher: payment pushes switched off", () => {
     expect((w.data.get(`record:${MAILBOX}`) as { payments?: boolean }).payments).toBeUndefined();
   });
 });
+
+describe("MailboxWatcher: subscribe and unsubscribe of one mailbox", () => {
+  // 105 bytes, the expiry little endian at offset 33 (mailboxProto.ts).
+  const authorization = () => {
+    const bytes = Buffer.alloc(105);
+    bytes.writeBigUInt64LE(BigInt(NOW_S() + 3600), 33);
+    return bytes.toString("hex");
+  };
+  const post = (path: string, body: unknown) => new Request(`https://do${path}`, { method: "POST", body: JSON.stringify(body) });
+
+  it("a renewal overtaken by an unsubscribe leaves the mailbox watched", async () => {
+    const w = makeWatcher([1]);
+    const { endpoint, keys } = record().subscription;
+    let release!: (ok: boolean) => void;
+    verifyAuth.mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)));
+    const renewal = w.watcher.fetch(
+      post("/subscribe", { mailboxId: id(1), mailboxAuthorization: authorization(), subscription: { endpoint, keys } }),
+    );
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await w.watcher.fetch(post("/unsubscribe", { mailboxId: id(1), endpoint }));
+    expect(w.data.get("ids")).toEqual([]);
+    release(true);
+    expect((await renewal).ok).toBe(true);
+    expect(w.data.get(`record:${id(1)}`)).toBeDefined();
+    expect(w.data.get("ids")).toEqual([id(1)]);
+  });
+});

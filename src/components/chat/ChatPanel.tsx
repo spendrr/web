@@ -24,6 +24,7 @@ import {
   removeSchedule,
   retryMessage,
   sendPayload,
+  sendPhoto,
   markPeerRead,
   peerLastRead,
   sendRead,
@@ -33,6 +34,8 @@ import {
   sendTypingStop,
   useChat,
   loadContactProfile,
+  getPhotoData,
+  deleteOwnMessage,
   verifyContactName,
   type Contact,
   type Schedule,
@@ -51,9 +54,15 @@ import { detectRecurrence } from "../../lib/chat/recurrence";
 import type { FiatCurrency } from "../../lib/currency";
 import { localeFor, tf, useLang, useT } from "../../lib/i18n";
 import { recentPinnedNames } from "../../lib/names/namePins";
-import { parseLinks, shortDestination, splitHost, type LinkSegment } from "../../lib/chat/links";
+import { maskLinks, parseLinks, shortDestination, splitHost, type LinkSegment } from "../../lib/chat/links";
 import type { GiftLinkParams } from "../../lib/gift/giftLink";
 import { hapticNotify, hapticTap } from "../../lib/ui/haptics";
+import { useDesignVersion } from "../../lib/ui/designVersion";
+import { encodePhoto } from "../../lib/chat/photoEncode";
+import { decodePhotoSafe } from "../../lib/chat/photoDecodeClient";
+import PhotoViewer from "./PhotoViewer";
+import { photoBubbleEdge, type PhotoView } from "../../lib/chat/photo";
+import { EASE, isMotionOn } from "../../lib/ui/motion";
 import { useBackLayer } from "../../lib/ui/backLayers";
 import Avatar from "../Avatar";
 import { Screen, Sheet, useBodyScrollLock, useKeyboardInset, useSheetClose } from "../sheet/PaySheet";
@@ -203,6 +212,17 @@ function RepeatGlyph() {
 }
 
 // Tabler's "copy" (MIT).
+function TrashGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
 function CopyGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -245,8 +265,8 @@ function SendGlyph() {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="18"
-      height="18"
+      width="20"
+      height="20"
       fill="none"
       stroke="currentColor"
       strokeWidth="2.2"
@@ -431,11 +451,11 @@ export default function ChatPanel({
     [byPeer, chat.contacts],
   );
 
-  const links = useMemo(() => noteMovements(chat.messages, history), [chat.messages, history]);
+  const links = useMemo(() => noteMovements(chat.messages, history, chat.contacts), [chat.messages, chat.contacts, history]);
   const peerAddress = peer ? chat.contacts[peer]?.address : undefined;
   const localSends = useMemo(
-    () => (peerAddress ? unannouncedSends(peerAddress, chat.messages, history) : []),
-    [peerAddress, chat.messages, history],
+    () => (peerAddress ? unannouncedSends(peerAddress, chat.messages, history, chat.contacts) : []),
+    [peerAddress, chat.messages, chat.contacts, history],
   );
   const openLinked = renderMovement
     ? (noteId: string) => {
@@ -627,6 +647,7 @@ export default function ChatPanel({
           me={chat.pubkey}
           peer={peer}
           contact={chat.contacts[peer]}
+          contacts={chat.contacts}
           messages={chat.messages}
           history={history}
           schedules={chat.schedules.filter((s) => s.peer === peer)}
@@ -686,6 +707,7 @@ function previewOf(m: StoredMessage, t: (s: string) => string, sats: (n: number)
   if (p?.t === "payment") return `${m.outgoing ? t("Posláno") : t("Platba")} ${sats(p.sats)} sats`;
   if (p?.t === "request") return `${t("Žádost")} ${sats(p.sats)} sats`;
   if (p) return m.text;
+  if (m.photo) return m.outgoing ? `${t("Ty")}: ${t("Fotka")}` : t("Fotka");
   return m.outgoing ? `${t("Ty")}: ${m.text}` : m.text;
 }
 
@@ -713,7 +735,9 @@ function Row({
       ? t("zadává částku…")
       : t("píše…")
     : last
-      ? previewOf(last, t, fmt.sats)
+      ? contact?.accepted || last.outgoing
+        ? previewOf(last, t, fmt.sats)
+        : maskLinks(previewOf(last, t, fmt.sats), t("[odkaz skrytý]"))
       : t("Napiš první zprávu");
   const tone = activity ? " is-live" : last?.delivery === "failed" ? " is-error" : "";
   return (
@@ -868,6 +892,10 @@ function Conversation({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  // Sending photos is a beta feature (V2); showing a received one is not.
+  const photosOn = useDesignVersion() === "v2";
+  const [photoBusy, setPhotoBusy] = useState(false);
   const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
   // A horizontal drag on a bubble: once it is clearly sideways it is a swipe
   // to reply, not a press or a scroll.
@@ -915,7 +943,14 @@ function Conversation({
       const mine = per.get(true)?.text || undefined;
       if (theirs || mine) out.set(target, { theirs, mine });
     }
-    return { bubbles: shown, reactions: out, byId: new Map(shown.map((m) => [m.id, m])) };
+    // A photo answers to two ids: its own, and its first part's, which is what
+    // reactions and replies point at.
+    const ids = new Map<string, StoredMessage>();
+    for (const m of shown) {
+      ids.set(m.id, m);
+      if (m.refId) ids.set(m.refId, m);
+    }
+    return { bubbles: shown, reactions: out, byId: ids };
   }, [messages]);
 
   // The field grows with the text, up to a few lines, then scrolls.
@@ -940,10 +975,20 @@ function Conversation({
 
   const openMenu = (m: StoredMessage, el: HTMLElement) => {
     const list = listRef.current;
-    if (!list) return;
+    // Nothing can point at a photo before its first part is here.
+    if (!list || (m.photo && !m.refId)) return;
+    const seenTop = list.scrollTop + 4;
+    const seenBottom = list.scrollTop + list.clientHeight - 4;
     let top = el.offsetTop - MENU_HEIGHT_PX - 8;
-    const below = top < list.scrollTop + 4;
+    let below = top < seenTop;
     if (below) top = el.offsetTop + el.offsetHeight + 8;
+    // A bubble taller than the screen (a phone screenshot) has both its edges
+    // out of view: the picker then sits on the visible part of it, instead of
+    // off screen behind its scrim.
+    if (top < seenTop || top + MENU_HEIGHT_PX > seenBottom) {
+      top = Math.max(seenTop, Math.min(top, seenBottom - MENU_HEIGHT_PX));
+      below = top > el.offsetTop;
+    }
     const edge = m.outgoing ? list.clientWidth - (el.offsetLeft + el.offsetWidth) : el.offsetLeft;
     setMenu({ id: m.id, outgoing: m.outgoing, top, edge: Math.max(0, edge), below });
     hapticTap();
@@ -1037,7 +1082,7 @@ function Conversation({
   const quoteFor = (m: StoredMessage) => {
     const target = m.replyTo ? byId.get(m.replyTo) : undefined;
     if (!target) return null;
-    return { who: target.outgoing ? t("Ty") : displayName(contact, peer), text: target.text };
+    return { who: target.outgoing ? t("Ty") : displayName(contact, peer), text: target.photo ? t("Fotka") : target.text };
   };
 
   // A stranger's claimed @name is checked only now that the user opened it; a
@@ -1183,7 +1228,7 @@ function Conversation({
   const send = () => {
     const body = text.trim();
     if (!body) return;
-    const answering = replyTo?.id;
+    const answering = replyTo ? (replyTo.photo ? replyTo.refId : replyTo.id) : undefined;
     setText("");
     sendTypingStop(peer);
     setError(null);
@@ -1194,6 +1239,24 @@ function Conversation({
       setText(body);
       setError(t("Zprávu se nepodařilo odeslat."));
     });
+  };
+
+  // Several pictures go one after another, in the order picked.
+  const pickPhotos = (files: File[]) => {
+    if (files.length === 0 || photoBusy) return;
+    setError(null);
+    // A photo is not a reply: a reply panel left open would look like it was.
+    setReplyTo(null);
+    setPhotoBusy(true);
+    void (async () => {
+      try {
+        for (const file of files.slice(0, PHOTOS_AT_ONCE)) await sendPhoto(peer, await encodePhoto(file));
+      } catch {
+        setError(t("Fotka neodeslána"));
+      } finally {
+        setPhotoBusy(false);
+      }
+    })();
   };
 
   const reply = async (m: StoredMessage, accept: boolean) => {
@@ -1335,7 +1398,7 @@ function Conversation({
                 onOpen={onOpenPayment && links.has(m.id) ? () => onOpenPayment(m.id) : undefined}
                 canAct={accepted}
                 answered={replied.has(m.id)}
-                reacts={[reactions.get(m.id)?.theirs, reactions.get(m.id)?.mine].filter((r): r is string => !!r)}
+                reacts={[reactions.get(m.refId ?? m.id)?.theirs, reactions.get(m.refId ?? m.id)?.mine].filter((r): r is string => !!r)}
                 quote={quoteFor(m)}
                 press={pressFor(m)}
                 pressed={menu?.id === m.id}
@@ -1367,12 +1430,35 @@ function Conversation({
         {menu && (
           <ReactionMenu
             at={menu}
-            mine={reactions.get(menu.id)?.mine}
+            mine={reactions.get(byId.get(menu.id)?.refId ?? menu.id)?.mine}
+            canCopy={!byId.get(menu.id)?.photo}
+            onDelete={
+              byId.get(menu.id)?.outgoing && byId.get(menu.id)?.delivery !== "sending"
+                ? () => {
+                    const target = byId.get(menu.id);
+                    setMenu(null);
+                    if (!target) return;
+                    // The bubble shrinks away, then the message goes.
+                    const el = listRef.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(target.id)}"]`);
+                    if (!el || !isMotionOn()) {
+                      deleteOwnMessage(target.id);
+                      return;
+                    }
+                    el.animate(
+                      [
+                        { opacity: 1, transform: "scale(1)" },
+                        { opacity: 0, transform: "scale(0.88)" },
+                      ],
+                      { duration: 180, easing: EASE.in, fill: "forwards" },
+                    ).finished.then(() => deleteOwnMessage(target.id), () => deleteOwnMessage(target.id));
+                  }
+                : undefined
+            }
             onClose={() => setMenu(null)}
             onPick={(emoji) => {
-              const id = menu.id;
+              const target = byId.get(menu.id);
               setMenu(null);
-              void sendReaction(peer, id, emoji);
+              void sendReaction(peer, target?.refId ?? menu.id, emoji);
             }}
             onReply={() => {
               const target = byId.get(menu.id);
@@ -1382,8 +1468,8 @@ function Conversation({
             copied={menuCopied}
             onCopy={() => {
               const target = byId.get(menu.id);
-              if (!target) return;
-              navigator.clipboard.writeText(target.text).then(
+              if (!target || target.photo) return;
+              navigator.clipboard.writeText(accepted || target.outgoing ? target.text : maskLinks(target.text, t("[odkaz skrytý]"))).then(
                 () => {
                   hapticTap();
                   setMenuCopied(true);
@@ -1449,7 +1535,7 @@ function Conversation({
             <div className="cht-replying">
               <ReplyGlyph />
               <span className="cht-replying-text">
-                <b>{replyTo.outgoing ? t("Ty") : displayName(contact, peer)}</b> {replyTo.text}
+                <b>{replyTo.outgoing ? t("Ty") : displayName(contact, peer)}</b> {replyTo.photo ? t("Fotka") : replyTo.text}
               </span>
               <button type="button" className="cht-schedule-x" onClick={() => setReplyTo(null)} aria-label={t("Zrušit")}>
                 <CloseGlyph />
@@ -1493,6 +1579,30 @@ function Conversation({
               aria-label={t("Zpráva")}
               enterKeyHint="send"
             />
+            {photosOn && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    pickPhotos([...(e.target.files ?? [])]);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="cht-photo-btn"
+                  aria-label={t("Poslat fotku")}
+                  disabled={photoBusy || offline}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <PhotoGlyph />
+                </button>
+              </>
+            )}
             <button
               type="submit"
               className="cht-send"
@@ -1613,15 +1723,19 @@ function Bubble({
         )}
       </>
     );
+  } else if (m.photo) {
+    // A stranger's photo is only drawn after a tap; a contact's right away.
+    body = <PhotoBody messageId={m.id} photo={m.photo} trusted={canAct || m.outgoing} at={m.createdAt} />;
   } else {
     // Links are live only in an accepted conversation; a stranger's message
     // is plain text until the user accepts them.
-    body = canAct ? <MessageText m={m} fmt={fmt} onLink={onLink} /> : m.text;
+    body = canAct ? <MessageText m={m} fmt={fmt} onLink={onLink} /> : m.outgoing ? m.text : maskLinks(m.text, t("[odkaz skrytý]"));
   }
   const cls =
     `cht-bubble ${m.outgoing ? "is-out" : "is-in"}${joined ? " is-joined" : ""}${isNew ? " is-new" : ""}` +
     (m.delivery ? ` is-${m.delivery}` : "") +
     (money ? ` cht-money${p?.t === "payment" ? " is-payment" : ""}` : "") +
+    (m.photo ? " cht-photo" : "") +
     (onOpen ? " is-link" : "") +
     (reacts.length > 0 ? " has-reacts" : "") +
     (pressed ? " is-pressed" : "");
@@ -1639,7 +1753,7 @@ function Bubble({
       }
     : {};
   return (
-    <div className={cls} {...press} {...link}>
+    <div className={cls} data-mid={m.id} {...press} {...link}>
       {quote && (
         <span className="cht-quote">
           <b>{quote.who}</b>
@@ -1653,6 +1767,181 @@ function Bubble({
         </span>
       )}
     </div>
+  );
+}
+
+// Lucide's "image" (ISC).
+function PhotoGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+      <circle cx="9" cy="9" r="2" />
+      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </svg>
+  );
+}
+
+// One received or sent photo. The JPEG is decoded by jpeg-js (photoDecode.ts)
+// and drawn from pixels, so no native image decoder ever sees a stranger's file.
+// The frame has the photo's shape from the first part on (its JPEG header), and
+// a skeleton fills it until the pixels are there.
+//
+// Only a bubble near the screen holds pixels: the parts are joined and decoded
+// when it comes near, and the canvas is released again when it is far away, so
+// a long conversation costs what is in view, not what it ever received.
+// Pixels are made well before a bubble is in view and given back only when it
+// is far away, so a fast scroll never shows an empty frame again.
+// The widest or tallest a bubble is drawn: 1:3 to 3:1.
+const PHOTO_MAX_RATIO = 3;
+// A photo that has not completed after this is shown as incomplete, not as loading.
+const PHOTO_STALLED_S = 600;
+const PHOTOS_AT_ONCE = 10;
+const PHOTO_LOAD_MARGIN = "1500px 0px";
+const PHOTO_RELEASE_MARGIN = "4000px 0px";
+
+// The nearest scrolling ancestor: rootMargin only reaches past a scroller when
+// it is the observer's root.
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === "auto" || o === "scroll") return p;
+  }
+  return null;
+}
+
+function PhotoBody({ messageId, photo, trusted, at }: { messageId: string; photo: PhotoView; trusted: boolean; at: number }) {
+  const t = useT();
+  const frame = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [near, setNear] = useState(false);
+  const [tapped, setTapped] = useState(false);
+  const [failed, setFailed] = useState<false | "bad" | "timeout">(false);
+  const [attempt, setAttempt] = useState(0);
+  const [big, setBig] = useState(false);
+  // The picture's own size, known once a decode answered.
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [painted, setPainted] = useState(false);
+  const show = trusted || tapped;
+  const complete = photo.complete === true;
+  // Parts that stopped coming are a state, not a load: no animation after this.
+  // Decided once, so a bubble does not change state while it is looked at; a
+  // part that arrives later still completes the photo.
+  const [stalledAtMount] = useState(() => !complete && Date.now() / 1000 - at > PHOTO_STALLED_S);
+  const stalled = stalledAtMount && !complete;
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const root = scrollParent(el);
+    const load = new IntersectionObserver(
+      (entries) => {
+        if (entries[entries.length - 1].isIntersecting) setNear(true);
+      },
+      { root, rootMargin: PHOTO_LOAD_MARGIN },
+    );
+    const release = new IntersectionObserver(
+      (entries) => {
+        if (!entries[entries.length - 1].isIntersecting) setNear(false);
+      },
+      { root, rootMargin: PHOTO_RELEASE_MARGIN },
+    );
+    load.observe(el);
+    release.observe(el);
+    return () => {
+      load.disconnect();
+      release.disconnect();
+    };
+  }, []);
+  useEffect(() => {
+    if (!show || !near || !complete) return;
+    // After paint, so a bubble appearing does not wait for the decoding.
+    const el = canvas.current;
+    const abort = new AbortController();
+    // In a worker with a deadline, so a crafted file cannot freeze the page.
+    void getPhotoData(messageId)
+      .then((data) => (data && !abort.signal.aborted ? decodePhotoSafe(data, abort.signal, photoBubbleEdge(frame.current?.clientWidth ?? 0, window.devicePixelRatio, photo.w ?? 0, photo.h ?? 0, PHOTO_MAX_RATIO)) : null))
+      .then((img) => {
+        if (abort.signal.aborted) return;
+        if (img === "timeout") {
+          setFailed("timeout");
+          return;
+        }
+        const ctx = el?.getContext("2d");
+        if (!img || !el || !ctx) {
+          setFailed("bad");
+          return;
+        }
+        el.width = img.width;
+        el.height = img.height;
+        ctx.putImageData(new ImageData(img.rgba as Uint8ClampedArray<ArrayBuffer>, img.width, img.height), 0, 0);
+        setSize({ w: img.fullWidth, h: img.fullHeight });
+        setPainted(true);
+      });
+    return () => {
+      abort.abort();
+      // Out of range (or gone): give the pixels back.
+      if (el) {
+        el.width = 0;
+        el.height = 0;
+      }
+      setPainted(false);
+    };
+  }, [show, near, complete, messageId, attempt, photo.w, photo.h]);
+  if (failed === "bad") return <span className="cht-photo-note">{t("Fotku nejde zobrazit")}</span>;
+  if (failed === "timeout") {
+    return (
+      <button
+        type="button"
+        className="secondary small cht-photo-show-inline"
+        onClick={() => {
+          setFailed(false);
+          setAttempt((n) => n + 1);
+        }}
+      >
+        {t("Zobrazit fotku")}
+      </button>
+    );
+  }
+  // A stranger sets the shape in the header (1 by 16384 passes the size limits):
+  // the frame keeps a sane ratio and the picture sits inside it.
+  const w = size?.w ?? photo.w ?? 4;
+  const h = size?.h ?? photo.h ?? 3;
+  const ratio = Math.min(PHOTO_MAX_RATIO, Math.max(1 / PHOTO_MAX_RATIO, w / h));
+  return (
+    <>
+      <div ref={frame} className="cht-photo-frame" style={{ aspectRatio: `${ratio}` }} aria-busy={!painted}>
+        {!painted && !stalled && <span className="cht-photo-skel" aria-hidden="true" />}
+        {stalled && <span className="cht-photo-state">{t("Neúplná fotka")}</span>}
+        {complete && !show && (
+          <button type="button" className="secondary small cht-photo-show" onClick={() => setTapped(true)}>
+            {t("Zobrazit fotku")}
+          </button>
+        )}
+        {complete && show && (
+          <canvas
+            ref={canvas}
+            className={`cht-photo-img${painted ? " is-ready" : ""}`}
+            role="img"
+            aria-label={t("Fotka")}
+            onClick={() => painted && setBig(true)}
+          />
+        )}
+      </div>
+      {big && size && (
+        <PhotoViewer
+          source={canvas}
+          size={size}
+          id={photo.id}
+          load={async (signal) => {
+            const data = await getPhotoData(messageId);
+            return data && !signal.aborted ? decodePhotoSafe(data, signal) : null;
+          }}
+          onClose={() => setBig(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -1842,11 +2131,16 @@ function ReactionMenu({
   onReply,
   onCopy,
   copied,
+  canCopy = true,
+  onDelete,
   onClose,
 }: {
   at: MenuState;
   mine: string | undefined;
   copied: boolean;
+  canCopy?: boolean;
+  // Our own message, not still being sent: removes it from this device.
+  onDelete?: () => void;
   onPick: (emoji: string) => void;
   onReply: () => void;
   onCopy: () => void;
@@ -1885,59 +2179,23 @@ function ReactionMenu({
         <button type="button" role="menuitem" className="cht-menu-act" onClick={onReply} aria-label={t("Odpovědět")}>
           <ReplyGlyph />
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          className={`cht-menu-act${copied ? " is-done" : ""}`}
-          onClick={onCopy}
-          aria-label={copied ? t("Zkopírováno") : t("Kopírovat")}
-        >
-          {copied ? <CheckGlyph /> : <CopyGlyph />}
-        </button>
+        {canCopy && (
+          <button
+            type="button"
+            role="menuitem"
+            className={`cht-menu-act${copied ? " is-done" : ""}`}
+            onClick={onCopy}
+            aria-label={copied ? t("Zkopírováno") : t("Kopírovat")}
+          >
+            {copied ? <CheckGlyph /> : <CopyGlyph />}
+          </button>
+        )}
+        {onDelete && (
+          <button type="button" role="menuitem" className="cht-menu-act" onClick={onDelete} aria-label={t("Smazat u mě")}>
+            <TrashGlyph />
+          </button>
+        )}
       </div>
     </>
-  );
-}
-
-// The header entry point. Its own component so a new message re-renders only
-// this button, not the whole Dashboard.
-export function ChatButton({
-  onOpen,
-  label,
-  className = "secondary small icon-btn icon-btn-chat",
-  caption,
-}: {
-  onOpen: () => void;
-  label: string;
-  className?: string;
-  caption?: ReactNode;
-}) {
-  const t = useT();
-  const chat = useChat();
-  const lastRead = chatLastRead();
-  const unread = chat.messages.filter(
-    (m) => !m.outgoing && !m.reactTo && m.createdAt > lastRead && !chat.contacts[m.peer]?.blocked,
-  ).length;
-  return (
-    caption ? (
-      // Captioned (the home dock): the badge sits on the icon, and the name carries the unread count.
-      <button
-        className={className}
-        onClick={onOpen}
-        aria-haspopup="dialog"
-        aria-label={unread > 0 ? `${label}, ${tf(t("{n} nepřečtené"), { n: unread })}` : undefined}
-      >
-        <span className="cht-btn-icon">
-          <ChatGlyph />
-          {unread > 0 && <span className="cht-badge" aria-hidden="true">{unread > 9 ? "9+" : unread}</span>}
-        </span>
-        {caption}
-      </button>
-    ) : (
-      <button className={className} onClick={onOpen} aria-label={label}>
-        <ChatGlyph />
-        {unread > 0 && <span className="cht-badge">{unread > 9 ? "9+" : unread}</span>}
-      </button>
-    )
   );
 }

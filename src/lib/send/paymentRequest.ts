@@ -21,6 +21,7 @@
 // made for a Lightning-only audience still needs an address to be payable
 // in-app); at least one must be present for the link to be usable.
 import { fromB64, toB64 } from "../vault/vaultCrypto";
+import { decodeBolt11Amount } from "./destination";
 
 // A real path (not just a query on "/") so the request screen can
 // special-case it before booting the full app state machine, exactly like
@@ -148,6 +149,9 @@ export function decodeRequestFragment(hash: string): PaymentRequestDecode {
     if (!ln || ln.length > MAX_INVOICE_CHARS || !/^lnbc[0-9a-z]+$/.test(ln)) {
       return { ok: false, reason: "malformed" };
     }
+    // The page shows `a` while another wallet pays the invoice's own amount:
+    // the two must agree, and an invoice without an amount does not.
+    if (decodeBolt11Amount(ln) !== amountSats) return { ok: false, reason: "malformed" };
     invoice = ln;
   }
 

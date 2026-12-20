@@ -36,20 +36,12 @@ export default function ActionMenuButton({
   children,
   /** Which edge the menu lines up with — the side its own button is on. */
   align,
-  innerRef,
-  /** Fires the moment the menu actually opens — e.g. to dismiss a coachmark
-   * teaching this exact gesture, which has nothing left to teach once the
-   * hold has already worked once, and would otherwise sit uselessly behind
-   * whatever the picked item opens. */
-  onOpen,
 }: {
   className: string;
   items: ActionMenuItem[];
   onClick: () => void;
   children: ReactNode;
   align: "left" | "right";
-  innerRef?: React.Ref<HTMLButtonElement>;
-  onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -83,13 +75,11 @@ export default function ActionMenuButton({
     cancelHold();
     hapticTap();
     setOpen(true);
-    onOpen?.();
   };
 
   return (
     <div className={`amenu-host amenu-host--${align}`}>
       <button
-        ref={innerRef}
         type="button"
         className={`${className} amenu-anchor${holding ? " is-holding" : ""}${open ? " is-menu-open" : ""}`}
         aria-haspopup="menu"

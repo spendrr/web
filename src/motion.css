@@ -19,12 +19,6 @@
   view-transition-name: dash-balance;
 }
 
-/* The "Chybí záloha" line belongs to the balance block, so it stays put with it
-   instead of sliding with the page (which read as the line jumping sideways). */
-:root[data-nav-dir] .gift-seed-banner {
-  view-transition-name: dash-banner;
-}
-
 :root[data-nav-morph="send"] .big-action-btn--send,
 :root[data-nav-morph="send"] .subview .destination-row input,
 :root[data-nav-morph="receive"] .big-action-btn--receive,

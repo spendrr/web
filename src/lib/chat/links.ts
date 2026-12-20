@@ -145,3 +145,11 @@ export function splitHost(host: string): { sub: string; main: string } {
 export function shortDestination(raw: string): string {
   return raw.length > 22 ? `${raw.slice(0, 12)}…${raw.slice(-6)}` : raw;
 }
+
+// A stranger's message is shown with its addresses taken out, so there is nothing to copy into a browser. Catches
+// bare domains too, which parseLinks leaves as text.
+const ADDRESS = /\b(?:https?:\/\/|www\.)\S+|(?<![@\p{L}\p{N}_.-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:\/\S*)?(?![\p{L}\p{N}_@])/giu;
+
+export function maskLinks(text: string, label: string): string {
+  return text.replace(ADDRESS, label);
+}

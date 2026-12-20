@@ -73,7 +73,9 @@ function fadeThemeChange(): void {
   fadeTimer = setTimeout(() => root.classList.remove("theme-fading"), FADE_MS);
 }
 
-export function setThemePreference(pref: ThemePreference): void {
+// `crossfade: false` for a screen whose control has to stay live and move while the colours change: a view
+// transition blocks every tap until it ends.
+export function setThemePreference(pref: ThemePreference, { crossfade = true } = {}): void {
   if (pref === "system") {
     localStorage.removeItem(STORAGE_KEY);
   } else {
@@ -81,7 +83,7 @@ export function setThemePreference(pref: ThemePreference): void {
   }
   // One crossfade of the whole screen (crossfade.ts). The per-element colour
   // transitions of fadeThemeChange repaint every element and shadow each frame.
-  if (crossfadeScreen(() => applyTheme(pref))) return;
+  if (crossfade && crossfadeScreen(() => applyTheme(pref))) return;
   fadeThemeChange();
   applyTheme(pref);
 }

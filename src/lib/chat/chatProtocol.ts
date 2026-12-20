@@ -5,7 +5,10 @@ import type { Rumor } from "./nostr";
 export type ChatRequest =
   // keyPort receives the chat key from the wallet worker (bark.ts's
   // deliverChatKey); `since` is the unix time to resubscribe from.
-  | { type: "init"; keyPort: MessagePort; since: number }
+  // nostrApps: announce the DM relay list at start (chatEnabled.ts).
+  | { type: "init"; keyPort: MessagePort; since: number; nostrApps: boolean }
+  // Publishes the DM relay list, or an empty one to take it back.
+  | { type: "nostrApps"; reqId: number; on: boolean }
   // kind is 14 (a message) or 7 (a reaction).
   | { type: "send"; reqId: number; to: string; kind: number; content: string; tags: string[][] }
   // Publishes an already built rumor of ours again (a failed send). The same

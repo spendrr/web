@@ -195,10 +195,6 @@
   color: var(--text-dim);
 }
 
-.rcv-dot {
-  margin: 0 6px;
-}
-
 .rcv-format {
   padding: 6px 4px;
   margin: 0;

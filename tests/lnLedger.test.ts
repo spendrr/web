@@ -8,11 +8,16 @@ import {
   OPEN_SLOT_MS,
 } from "../worker/lnurl";
 import {
+  EXPIRED_RECORD_RETENTION_MS,
   INVOICES_FAILING_STREAK,
   INVOICES_FAILING_WINDOW_MS,
   invoiceExpiresAt,
+  LnLedger,
   LnLedgerCore,
   NODE_DOWN_AUTO_KILL_MS,
+  PRUNE_PAGE,
+  PRUNE_RESTART_COOLDOWN_MS,
+  SETTLED_PR_RETENTION_MS,
   VERIFY_CHECK_GAP_MS,
   VERIFY_CHECKS_PER_MINUTE,
   type LedgerStorage,
@@ -688,5 +693,146 @@ describe("LnLedgerCore.claimVerifyCheck", () => {
     storage.data.set(`r:${hashOf(1)}`, { ...legacy, source: "203.0.113.7" });
     const { record } = await core.claimVerifyCheck(hashOf(1), GRACE);
     expect(JSON.stringify(record)).not.toContain("203.0.113.7");
+  });
+});
+
+describe("LnLedgerCore.pruneRecords", () => {
+  it("deletes expired records and their mailbox receipt index once past retention after expiry", async () => {
+    const { core, storage, advance, now } = setup();
+    const res = await core.reserve(invoice(hashOf(1), "alice"));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    await core.expire(hashOf(1));
+    const expiresAt = res.record.expiresAt!;
+
+    // Just before the retention boundary (measured from expiresAt, not createdAt): kept.
+    advance(expiresAt - now() + EXPIRED_RECORD_RETENTION_MS - 1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 0 });
+    expect(await core.status(hashOf(1))).not.toBeNull();
+    expect(await core.receiptsForMailbox("mb-alice")).toHaveLength(1);
+
+    // Wait out the cooldown and cross the retention boundary: deleted from both r: and w:.
+    advance(PRUNE_RESTART_COOLDOWN_MS + 1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 1, stripped: 0 });
+    expect(await core.status(hashOf(1))).toBeNull();
+    expect(await core.receiptsForMailbox("mb-alice")).toEqual([]);
+    expect([...storage.data.keys()].filter((k) => k.startsWith("w:mb-alice:"))).toEqual([]);
+  });
+
+  it("clears bulky BOLT11 pr from settled receipts after retention while keeping receipt metadata", async () => {
+    const { core, storage, advance } = setup();
+    await core.reserve({ ...invoice(hashOf(1), "alice"), comment: "coffee", pr: "lnbc100n1pretendinvoice" });
+    await core.settle(hashOf(1), "a".repeat(64));
+
+    // Before retention: pr stays intact for LUD-21 /verify.
+    advance(SETTLED_PR_RETENTION_MS - 1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 0 });
+    expect((await core.status(hashOf(1)))?.pr).toBe("lnbc100n1pretendinvoice");
+
+    // Simulate a legacy settled record without expiresAt/settledAt and with legacy source.
+    const stored = storage.data.get(`r:${hashOf(1)}`) as Record<string, unknown>;
+    const { expiresAt: _dropExp, settledAt: _dropSettled, ...legacy } = stored;
+    storage.data.set(`r:${hashOf(1)}`, { ...legacy, source: "198.51.100.1" });
+
+    advance(PRUNE_RESTART_COOLDOWN_MS + 1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 1 });
+    const after = await core.status(hashOf(1));
+    expect(after).not.toBeNull();
+    expect(after?.pr).toBe("");
+    expect(after?.state).toBe("settled");
+    expect(after?.comment).toBe("coffee");
+    expect(after?.preimage).toBe("a".repeat(64));
+    expect(after?.expiresAt).toBeTypeOf("number");
+    expect(JSON.stringify(storage.data.get(`r:${hashOf(1)}`))).not.toContain("198.51.100.1");
+    // Owner receipts still return the trimmed settled record.
+    const receipts = await core.receiptsForMailbox("mb-alice");
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0].comment).toBe("coffee");
+    expect(receipts[0].pr).toBe("");
+
+    // Second pass after cooldown is a no-op (pr is already empty).
+    advance(PRUNE_RESTART_COOLDOWN_MS);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 0 });
+  });
+
+  it("never deletes or strips pending invoices regardless of age", async () => {
+    const { core, advance } = setup();
+    await core.reserve({ ...invoice(hashOf(1), "alice"), pr: "lnbc100n1stillpending" });
+    advance(30 * 24 * HOUR);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 0 });
+    const rec = await core.status(hashOf(1));
+    expect(rec?.state).toBe("pending");
+    expect(rec?.pr).toBe("lnbc100n1stillpending");
+  });
+
+  it("walks more than PRUNE_PAGE records across ticks and then rests for the cooldown", async () => {
+    const { core, storage, advance, now } = setup();
+    const total = PRUNE_PAGE + 12;
+    let latestExpiry = 0;
+    for (let i = 1; i <= total; i++) {
+      const res = await core.reserve(invoice(hashOf(i), `u${i}`));
+      expect(res.ok).toBe(true);
+      if (res.ok) latestExpiry = Math.max(latestExpiry, res.record.expiresAt!);
+      await core.expire(hashOf(i));
+    }
+    advance(latestExpiry - now() + EXPIRED_RECORD_RETENTION_MS + 1);
+
+    // First tick processes exactly PRUNE_PAGE records; no cooldown yet.
+    expect(await core.pruneRecords()).toEqual({ deleted: PRUNE_PAGE, stripped: 0 });
+    // Second tick finishes the remaining 12 and starts the cooldown.
+    expect(await core.pruneRecords()).toEqual({ deleted: 12, stripped: 0 });
+
+    // Seed an already-eligible expired record (legacy: no mailboxId, missing pr)
+    // to prove the cooldown actually suppresses scanning until it expires.
+    const lateHash = hashOf(total + 1);
+    storage.data.set(`r:${lateHash}`, {
+      hash: lateHash,
+      name: "late",
+      address: "ark1late",
+      amountSats: 1000,
+      comment: null,
+      createdAt: now() - 10 * 24 * HOUR,
+      state: "expired",
+    });
+    advance(PRUNE_RESTART_COOLDOWN_MS - 1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 0, stripped: 0 });
+    expect(storage.data.has(`r:${lateHash}`)).toBe(true);
+
+    // 1 ms later the cooldown ends and the eligible record is deleted cleanly.
+    advance(1);
+    expect(await core.pruneRecords()).toEqual({ deleted: 1, stripped: 0 });
+    expect(storage.data.has(`r:${lateHash}`)).toBe(false);
+  });
+
+  it("runs as part of the LnLedger /tick route", async () => {
+    const storage = new MemoryStorage();
+    const ledger = new LnLedger({ storage });
+    const oldCreatedAt = Date.now() - 10 * 24 * HOUR;
+    const oldExpiresAt = Date.now() - 8 * 24 * HOUR;
+    const hash = hashOf(42);
+    storage.data.set(`r:${hash}`, {
+      hash,
+      name: "alice",
+      mailboxId: "mb-alice",
+      address: "ark1alice",
+      amountSats: 1000,
+      comment: null,
+      createdAt: oldCreatedAt,
+      expiresAt: oldExpiresAt,
+      state: "expired",
+      pr: "lnbc1old",
+    } satisfies ReceiveRecord);
+    storage.data.set(`w:mb-alice:${String(oldCreatedAt).padStart(15, "0")}:${hash}`, 1);
+
+    const res = await ledger.fetch(
+      new Request("https://ledger/tick", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ node: "ok" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(storage.data.has(`r:${hash}`)).toBe(false);
+    expect(storage.data.has(`w:mb-alice:${String(oldCreatedAt).padStart(15, "0")}:${hash}`)).toBe(false);
   });
 });

@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. "(beta)" marks what is behind the beta switch in Settings.
 
+## 2026-12-20: Opens offline
+
+Codename: Honest Hedgehog
+
+- The wallet now opens without a network connection.
+- The till is a page of its own, linked from Settings.
+
 ## 2026-12-06: Limits and quick pay
 
 Codename: Gentle Gecko

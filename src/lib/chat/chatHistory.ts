@@ -2,7 +2,7 @@
 // with (a verified @name) and the note that came with it. Empty while the chat
 // is off, so the history pays nothing for it then.
 import { useMemo } from "react";
-import { noteMovements, type ReceiptLike } from "./arrived";
+import { noteMovements, type NoteSenders, type ReceiptLike } from "./arrived";
 import { useChat, type StoredMessage } from "./chatClient";
 import { formatAddressValue } from "../send/movementAddress";
 
@@ -14,7 +14,7 @@ export function useChatPayments(history: readonly ReceiptLike[]): Map<number, Ch
     const out = new Map<number, ChatPaymentInfo>();
     if (chat.messages.length === 0) return out;
     const byId = new Map(chat.messages.map((m) => [m.id, m]));
-    for (const [noteId, movementId] of noteMovements(chat.messages, history)) {
+    for (const [noteId, movementId] of noteMovements(chat.messages, history, chat.contacts)) {
       const m = byId.get(noteId);
       const p = m?.payload;
       if (!m || p?.t !== "payment") continue;
@@ -36,10 +36,11 @@ export function contactPayments(
   address: string | undefined,
   messages: readonly StoredMessage[],
   history: readonly ReceiptLike[],
+  contacts: NoteSenders,
 ): { sent: number; received: number; items: ContactPayment[] } {
   const notes = new Map<number, StoredMessage>();
   const mine = messages.filter((m) => m.peer === peer && m.payload?.t === "payment");
-  for (const [noteId, movementId] of noteMovements(messages, history)) {
+  for (const [noteId, movementId] of noteMovements(messages, history, contacts)) {
     const m = mine.find((x) => x.id === noteId);
     if (m) notes.set(movementId, m);
   }
@@ -76,8 +77,9 @@ export function unannouncedSends(
   address: string,
   messages: readonly StoredMessage[],
   history: readonly ReceiptLike[],
+  contacts: NoteSenders,
 ): LocalSend[] {
-  const announced = new Set(noteMovements(messages, history).values());
+  const announced = new Set(noteMovements(messages, history, contacts).values());
   const out: LocalSend[] = [];
   for (const mv of history) {
     if (mv.effectiveBalanceSats >= 0 || announced.has(mv.id)) continue;

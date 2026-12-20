@@ -89,7 +89,7 @@ describe("recordSeal", () => {
   });
 
   it("pins the sealed store names (an SDK bump must re-check them)", () => {
-    expect([...SEALED_STORES]).toEqual(["bark.v1.5", "bark.v1.14"]);
+    expect([...SEALED_STORES]).toEqual(["bark.v1.5", "bark.v1.14", "bark.v1.18", "bark.v1.19"]);
   });
 });
 

@@ -115,10 +115,19 @@ describe("/api/price/simple", () => {
 describe("/api/fees/recommended", () => {
   const FEES = '{"fastestFee":5,"halfHourFee":3,"hourFee":2}';
 
-  it("one upstream call for many requests; falls back to the second host", async () => {
-    upstream = (url) => (url.includes("second.tech") ? new Response("nope", { status: 404 }) : new Response(FEES, { status: 200 }));
+  it("one upstream call for many requests", async () => {
+    upstream = () => new Response(FEES, { status: 200 });
     for (let i = 0; i < 50; i++) expect(await (await get("/api/fees/recommended")).text()).toBe(FEES);
-    expect(upstreamCalls).toHaveLength(2); // primary (404) + fallback, once
+    expect(upstreamCalls).toHaveLength(1);
+  });
+
+  it("converts the esplora estimates when mempool.space fails", async () => {
+    upstream = (url) =>
+      url.includes("fee-estimates")
+        ? Response.json({ "1": 6.2, "3": 4.5, "6": 1.07, "144": 0.12, "1008": 0.1 })
+        : new Response("down", { status: 503 });
+    expect(await (await get("/api/fees/recommended")).json()).toEqual({ fastestFee: 7, halfHourFee: 5, hourFee: 2, economyFee: 1, minimumFee: 1 });
+    expect(upstreamCalls).toHaveLength(2);
   });
 
   it("serves the last estimate when both hosts fail", async () => {

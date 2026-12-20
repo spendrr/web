@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLinks, shortDestination, splitHost } from "../src/lib/chat/links";
+import { maskLinks, parseLinks, shortDestination, splitHost } from "../src/lib/chat/links";
 import { buildGiftUrl } from "../src/lib/gift/giftLink";
 import { buildRequestUrl } from "../src/lib/send/paymentRequest";
 
@@ -84,5 +84,18 @@ describe("chat links", () => {
   it("shortens long destinations", () => {
     expect(shortDestination(ARK)).toBe(`${ARK.slice(0, 12)}…${ARK.slice(-6)}`);
     expect(shortDestination("ark1short")).toBe("ark1short");
+  });
+});
+
+describe("links from a stranger", () => {
+  it("takes out web addresses, with or without a scheme", () => {
+    expect(maskLinks("Copy it: https://is.gd/ssuqVk now", "X")).toBe("Copy it: X now");
+    expect(maskLinks("jdi na is.gd/abc nebo www.example.com", "X")).toBe("jdi na X nebo X");
+    expect(maskLinks("český čeština.example/x", "X")).toBe("český X");
+  });
+
+  it("leaves addresses, amounts and names alone", () => {
+    const text = "pošli na anna@spendrr.app 1.5 EUR, @anna. Díky.";
+    expect(maskLinks(text, "X")).toBe(text);
   });
 });

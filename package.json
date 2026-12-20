@@ -8,6 +8,7 @@
     "dev": "vite",
     "typecheck:worker": "mkdir -p .wrangler && wrangler types .wrangler/worker-runtime.d.ts --no-include-env && tsc -p worker/tsconfig.json && wrangler types -c status/wrangler.toml .wrangler/status-runtime.d.ts --no-include-env && tsc -p status/tsconfig.json",
     "build": "npm run typecheck:worker && tsc -b && vite build",
+    "build:pos": "tsc -b && vite build --config vite.pos.config.ts",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
@@ -20,7 +21,8 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "@secondts/bark": "0.28.0",
+    "@secondts/bark": "0.30.1",
+    "jpeg-js": "0.4.4",
     "jsqr": "1.4.0",
     "qrcode.react": "4.2.0",
     "react": "19.2.8",
@@ -38,6 +40,6 @@
     "vite": "8.3.7",
     "vite-plugin-mkcert": "2.1.0",
     "vitest": "4.1.12",
-    "wrangler": "4.159.0"
+    "wrangler": "4.176.0"
   }
 }

@@ -1,8 +1,6 @@
 // One backup cycle end to end with a fake engine: which engine runs, what the fallback repeats, and that a retired
 // uploader never reaches the commit. The engine's own behaviour is in backupEngine.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-// The single-request upload (put) is the beta (V2) path; the V1 flow is in tests/backupPerformUpload.v1.test.ts.
-vi.mock("../src/lib/ui/designVersion", () => ({ getDesignVersion: () => "v2" }));
 import type { BackupEngine } from "../src/lib/backup/backupEngine";
 
 vi.mock("../src/lib/wallet/bark", () => ({ maintenanceWithDeadline: vi.fn() }));

@@ -17,6 +17,7 @@ import {
   createRefreshSubmitBudget,
   createUnauthorizedSpendBudget,
   isCallTarget,
+  isGiftDbName,
   isGiftMethodAllowed,
   sendAmountSats,
   WALLET_ALWAYS_AUTH_METHODS,
@@ -36,7 +37,6 @@ const WALLET_CLIENT_METHODS = [
   "balance",
   "sync",
   "maintenance",
-  "maintenanceDelegated",
   "history",
   "allVtxos",
   "vtxos",
@@ -45,9 +45,7 @@ const WALLET_CLIENT_METHODS = [
   "bolt11Invoice",
   "cancelLightningReceive",
   "payLightningInvoice",
-  "payLightningAddress",
   "payLightningOffer",
-  "payLnurl",
   "validateArkoorAddress",
   "sendArkoorPayment",
   "sendOnchain",
@@ -82,7 +80,7 @@ const WALLET_CLIENT_METHODS = [
   "mailboxIdentifier",
   "mailboxAuthorization",
   "getFirstExpiringVtxoBlockheight",
-  "refreshServer",
+  "reconnectServer",
   "lockVtxos",
   "unlockVtxos",
   "refreshVtxosDelegatedAndLock",
@@ -256,7 +254,7 @@ describe("classifyWalletCall — spend authorization", () => {
   it("requires auth for a send at or above the password threshold", () => {
     expect(classifyWalletCall("sendArkoorPayment", ["ark1x", PASSWORD_REQUIRED_THRESHOLD_SATS]).kind).toBe("needs-auth");
     expect(classifyWalletCall("sendOnchain", ["bc1x", PASSWORD_REQUIRED_THRESHOLD_SATS + 1]).kind).toBe("needs-auth");
-    expect(classifyWalletCall("payLightningAddress", [{ amountSats: 5_000_000 }]).kind).toBe("needs-auth");
+    expect(classifyWalletCall("payLightningOffer", [{ amountSats: 5_000_000 }]).kind).toBe("needs-auth");
   });
 
   it("prices an invoice send at the larger of the invoice amount and amountSats", () => {
@@ -278,7 +276,7 @@ describe("classifyWalletCall — spend authorization", () => {
     // No amountSats and no decodable invoice — treated as large, never as zero.
     expect(classifyWalletCall("sendArkoorPayment", ["ark1x"]).kind).toBe("needs-auth");
     expect(classifyWalletCall("payLightningInvoice", [{}]).kind).toBe("needs-auth");
-    expect(classifyWalletCall("payLnurl", [{}]).kind).toBe("needs-auth");
+    expect(classifyWalletCall("payLightningOffer", [{}]).kind).toBe("needs-auth");
   });
 
   it("caps (does not free-pass) a sub-threshold send", () => {
@@ -379,8 +377,7 @@ describe("sendAmountSats", () => {
   });
 
   it("reads amountSats from the options object for lightning address/lnurl/offer", () => {
-    expect(sendAmountSats("payLightningAddress", [{ amountSats: 999 }])).toBe(999);
-    expect(sendAmountSats("payLnurl", [{ amountSats: 999 }])).toBe(999);
+    expect(sendAmountSats("payLightningOffer", [{ amountSats: 999 }])).toBe(999);
   });
 
   it("returns null (⇒ treated as large) for a non-send method or unreadable args", () => {
@@ -536,3 +533,18 @@ describe("inherited property names never pass an allowlist", () => {
   });
 });
 
+
+describe("a zero amount", () => {
+  it("is unreadable, never free", () => {
+    expect(sendAmountSats("payLightningOffer", [{ offer: "lno1", amountSats: 0 }])).toBeNull();
+    expect(sendAmountSats("sendArkoorPayment", ["ark1", 0])).toBeNull();
+    expect(sendAmountSats("payLightningInvoice", [{ invoice: "lnbc10u1qqqq", amountSats: 0 }])).toBeNull();
+  });
+});
+
+describe("gift database names", () => {
+  it("accepts only the gift prefix", () => {
+    expect(isGiftDbName("btc-wallet-gift-abc-onchain")).toBe(true);
+    for (const name of ["btc-wallet-mainnet", "btc-wallet-gifts", "", undefined]) expect(isGiftDbName(name)).toBe(false);
+  });
+});

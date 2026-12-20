@@ -58,6 +58,15 @@ const cmds = {
   async acceptSnap() { return acceptUnverified(snapped); },
   async acceptBogus() { return acceptUnverified(["00"]); },
   async acceptNone() { return acceptUnverified([]); },
+  async boards() { const before = recordSeal.violationCount(); const r = await race(w.syncPendingBoards().then(() => "returned")); return [r, recordSeal.violationCount() - before]; },
+  async violations() { return recordSeal.violations(); },
+  // A read of the preimage store through the IndexedDB API the hook patches, the way bark's adaptor reads it.
+  async rawGet19() {
+    const d = await new Promise((res, rej) => { const r = indexedDB.open(DB); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    try {
+      return await new Promise((res) => { const q = d.transaction("bark.v1.19").objectStore("bark.v1.19").get("${HASH}"); q.onsuccess = () => res(["ok", q.result && q.result.mac !== undefined]); q.onerror = (e) => { e.preventDefault(); res(["err"]); }; });
+    } finally { d.close(); }
+  },
   async off() { recordSeal.disable(); return "off"; },
   async on() { recordSeal.enable(DB, deriveRecordSealKey(Uint8Array.from({ length: 64 }, (_, i) => i))); return "on"; },
 };
@@ -75,7 +84,17 @@ let n = 0; const waiting = new Map();
 worker.onmessage = (e) => { const r = waiting.get(e.data.id); if (r) { waiting.delete(e.data.id); e.data.ok ? r.res(e.data.result) : r.rej(new Error(e.data.error)); } };
 const call = (cmd) => new Promise((res, rej) => { const id = ++n; waiting.set(id, { res, rej }); worker.postMessage({ id, cmd }); });
 const DB = "seal-check";
-const idb = (v) => new Promise((res, rej) => { const r = v ? indexedDB.open(DB, v) : indexedDB.open(DB); r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains("bark.v1.14")) d.createObjectStore("bark.v1.14").createIndex("sort_key", "sort_key"); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const STORES = ["bark.v1.14", "bark.v1.18", "bark.v1.19"];
+const idb = (v) => new Promise((res, rej) => { const r = v ? indexedDB.open(DB, v) : indexedDB.open(DB); r.onupgradeneeded = () => { const d = r.result; for (const n of STORES) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n).createIndex("sort_key", "sort_key"); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const hexOf = (bytes) => bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
+// Writes a record the way an attacker on the page would: no MAC. Creates the store first if bark has not.
+const plant = async (store, partition, pkBytes, data) => {
+  let d = await idb(); if (!d.objectStoreNames.contains(store)) { const v = d.version; d.close(); d = await idb(v + 1); }
+  await new Promise((res, rej) => { const tx = d.transaction(store, "readwrite"); tx.objectStore(store).put({ partition, pk: pkBytes, data }, hexOf(pkBytes)); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  d.close();
+};
+const wipe = async (store) => { const d = await idb(); await new Promise((res) => { const tx = d.transaction(store, "readwrite"); tx.objectStore(store).clear(); tx.oncomplete = res; }); d.close(); };
+const readStore = async (store) => { const d = await idb(); const r = await new Promise((res) => { const q = d.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); }); d.close(); return r; };
 const readAll = async () => { const d = await idb(); if (!d.objectStoreNames.contains("bark.v1.14")) { d.close(); return []; } const r = await new Promise((res) => { const q = d.transaction("bark.v1.14").objectStore("bark.v1.14").getAll(); q.onsuccess = () => res(q.result); }); d.close(); return r; };
 const forge = async (uncanonicalizable = false) => {
   let d = await idb(); if (!d.objectStoreNames.contains("bark.v1.14")) { const v = d.version; d.close(); d = await idb(v + 1); }
@@ -162,6 +181,37 @@ window.__done = (async () => {
   log("accept of a ref the sheet never showed signs nothing", bogus === 0, bogus);
   const stuck = await call("accept");
   log("an unsignable record is skipped, not signed, and does not throw", stuck === 0 && (await call("list")).length === 1, stuck);
+
+  // bark 0.9.1 stores: 18 = boards of the board service, 19 = HTLC preimages. A board is driven from its (sealed)
+  // checkpoint in 14, which bark then looks up in 18 by the same action id.
+  await wipe("bark.v1.14");
+  const enc = (o) => Array.from(new TextEncoder().encode(JSON.stringify(o)));
+  const boardId = Array.from(new TextEncoder().encode("board.seal-check"));
+  await plant("bark.v1.14", 14, boardId, enc({ BoardV2: { id: "board.seal-check", vtxo_id: "${"ab".repeat(32)}:0", progress: "Broadcasting" } }));
+  const ckpt = await call("list");
+  log("a board checkpoint from before is listed", ckpt.length === 1 && ckpt[0].store === "bark.v1.14", ckpt);
+  log("...and accepting it signs it", (await call("accept")) === 1);
+  // The board row as a page attacker would write it, or as 0.30.1 wrote it before store 18 was sealed.
+  await plant("bark.v1.18", 18, boardId, enc({ action_id: "board.seal-check", forged: true }));
+  const b = await call("boards");
+  const v18 = (await call("violations")).filter((x) => x.store === "bark.v1.18");
+  log("bark's board drive reads store 18 through the seal and is refused", b[0][0] !== "HANG" && b[1] > 0 && v18.length === 1, [b, v18]);
+  log("the board row is left as it was", (await readStore("bark.v1.18")).every((r) => r.mac === undefined));
+  const l18 = await call("list");
+  log("listUnverified names the board row", l18.length === 1 && l18[0].store === "bark.v1.18", l18);
+  log("accepting it signs it (a row from before the update keeps working after the password)", (await call("accept")) === 1);
+  const b2 = await call("boards");
+  log("after accept the board drive raises no violation", b2[0][0] !== "HANG" && b2[1] === 0, b2);
+  log("the board row now carries a mac", (await readStore("bark.v1.18")).every((r) => typeof r.mac === "string" && r.mac.length === 64));
+
+  await plant("bark.v1.19", 19, "${HASH}".match(/../g).map((h) => parseInt(h, 16)), enc("00".repeat(32)));
+  const g = await call("rawGet19");
+  log("a forged preimage row cannot be read through the hooked IndexedDB API", g[0] === "err", g);
+  const l19 = await call("list");
+  log("listUnverified names the preimage row", l19.length === 1 && l19[0].store === "bark.v1.19", l19);
+  log("accepting it signs it", (await call("accept")) === 1);
+  const g2 = await call("rawGet19");
+  log("after accept the preimage row reads with its mac", g2[0] === "ok" && g2[1] === true, g2);
 })().then(() => log("DONE", true), (e) => log("ERROR", false, String(e && e.stack || e)));
 `;
 

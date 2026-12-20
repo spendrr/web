@@ -62,73 +62,6 @@
   }
 }
 
-.onboarding-card {
-  position: relative;
-  z-index: 1;
-  box-shadow: 4px 4px 0 var(--border);
-  opacity: 0;
-  animation: onboarding-card-in 500ms 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes onboarding-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(40px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.onboarding-card h1 {
-  line-height: 1.2;
-}
-
-.onboarding-learn {
-  display: block;
-  margin-top: 14px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text);
-  opacity: 0.7;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.onboarding-badge {
-  position: absolute;
-  top: -14px;
-  right: -10px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 800;
-  font-size: 12px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  padding: 5px 11px;
-  border-radius: 7px;
-  border: var(--border-w) solid var(--border);
-  box-shadow: 2px 2px 0 var(--border);
-  transform: rotate(5deg);
-  /* Wobbles once, 2s after the card has settled — not a continuous idle
-     loop, which read as distracting on a screen showing real-money copy. */
-  animation: onboarding-badge-wobble 2s 2s ease-in-out 1;
-}
-
-@keyframes onboarding-badge-wobble {
-  0%,
-  100% {
-    transform: rotate(5deg);
-  }
-  50% {
-    transform: rotate(9deg);
-  }
-  75% {
-    transform: rotate(2deg);
-  }
-}
-
 /* Two radial glows reusing the app's existing --glow-1/--glow-2 strength
    tokens (0% in light mode, ~15% in dark — see index.css's #root rule) so
    they stay invisible in light mode the same way the rest of the app's
@@ -175,31 +108,6 @@
   }
   50% {
     transform: translate(-16px, 10px);
-  }
-}
-
-.onboarding-bg-icons {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  pointer-events: none;
-}
-
-.onboarding-bg-icon {
-  position: absolute;
-  color: var(--border);
-  animation-name: onboarding-bg-float;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-}
-
-@keyframes onboarding-bg-float {
-  0%,
-  100% {
-    transform: translate(0, 0) rotate(var(--drift-r, 0deg));
-  }
-  50% {
-    transform: translate(var(--drift-x, 10px), var(--drift-y, -14px)) rotate(var(--drift-r, 0deg));
   }
 }
 
@@ -512,11 +420,6 @@ textarea:focus {
   }
 }
 
-.mnemonic-input {
-  font-family: var(--mono);
-  resize: vertical;
-}
-
 .word-count-toggle {
   display: flex;
   gap: 8px;
@@ -662,31 +565,6 @@ textarea:focus {
 .banner-warning {
   background: var(--accent-bg);
   color: var(--text-h);
-}
-
-/* .banner sets font-weight: 600, but the app's self-hosted Space Grotesk
-   only ships 500/700 files (see fonts.css) — the browser rounds 600 up to
-   the nearest available weight, 700, so the banner text was already
-   effectively bold. A bare <strong> inside it (also 700) was therefore
-   indistinguishable from the rest of the sentence. Pin the non-emphasized
-   text to the actually-lighter 500 face so <strong>'s 700 reads as a real
-   step up. */
-.seed-warning-text {
-  font-weight: 500;
-}
-
-.seed-warning-text strong {
-  font-weight: 700;
-  /* Fixed white rather than inheriting --text-h: in light mode --text-h is
-     near-black, which barely contrasts against a saturated red fill —
-     white reads clearly against --danger in both themes. */
-  color: #fff;
-  background: color-mix(in srgb, var(--danger) 75%, transparent);
-  border-radius: 4px;
-  padding: 0 3px;
-  margin: 0 -3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 
 .banner-danger {
@@ -851,50 +729,16 @@ textarea:focus {
 }
 
 /* Working, not unavailable: the generic button:disabled fade made the busy
-   button read as broken. The padlock's progress bar says it is in flight. */
-.unlock-v2 button[aria-busy="true"]:disabled {
+   button read as broken. The padlock's progress bar says it is in flight.
+   :root and both classes: design-v2.css fades every disabled button with a heavier selector. */
+:root .centered-screen.unlock-v2 button[aria-busy="true"]:disabled {
   opacity: 1;
   cursor: progress;
 }
 
-/* Busy: the word plus three dots beside it, like the sheets' .sht-waiting. */
-.unlock-waiting {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.unlock-dots {
-  display: inline-flex;
-  gap: 3px;
-}
-
-.unlock-dots span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: unlock-dot 1.2s ease-in-out infinite;
-}
-
-.unlock-dots span:nth-child(2) {
-  animation-delay: 0.16s;
-}
-
-.unlock-dots span:nth-child(3) {
-  animation-delay: 0.32s;
-}
-
-@keyframes unlock-dot {
-  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
-  30% { transform: translateY(-5px); opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .unlock-dots span {
-    animation: none;
-    opacity: 0.7;
-  }
+/* Disabled only so the screen cannot change mid-unlock: it does not fade with it. */
+:root .centered-screen.unlock-v2 .unlock-text-link:disabled {
+  opacity: 1;
 }
 
 .unlock-password {

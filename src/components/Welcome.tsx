@@ -1,19 +1,7 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useLang, useT } from "../lib/i18n";
+import { words } from "./headlineWords";
 import "./Welcome.css";
-
-// One span per word so the headline can land word by word; `from` keeps the stagger running across both lines.
-function words(text: string, from: number) {
-  const parts = text.split(" ");
-  return parts.map((w, i) => (
-    <Fragment key={i}>
-      <span className="wl-w" style={{ ["--w" as string]: from + i }}>
-        {w}
-      </span>
-      {i < parts.length - 1 ? " " : null}
-    </Fragment>
-  ));
-}
 
 // Onboarding entry. One screen: what this is, what it does for you, and the two ways in.
 //

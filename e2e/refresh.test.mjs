@@ -22,6 +22,8 @@ try {
   await p.getByRole("button", { name: /^Peněženka/ }).click();
   await p.getByRole("button", { name: /VTXO mince/ }).first().click();
   await waitForText(p, /Automatická obnova/, 30_000);
+  // The list comes from a shared read and may predate the board: the screen re-reads once a minute.
+  await waitForText(p, /k dispozici/, 90_000);
   let text = await balanceText(p);
   assert.match(text, /Příští obnova/, "a fresh coin must not be due");
   assert.match(text, /199 888 sats k dispozici · vyprší ~3 dny/);

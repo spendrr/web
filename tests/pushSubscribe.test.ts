@@ -55,8 +55,9 @@ function makeEnv() {
           doCalls.push({ shard, path });
           if (path === "/has") return Response.json({ exists: shardHas.has(shard) });
           if (path === "/subscribe") {
+            const headers: Record<string, string> = shardHas.has(shard) ? {} : { "x-spendrr-new-record": "1" };
             shardHas.add(shard);
-            return new Response(null, { status: 204 });
+            return new Response(null, { status: 204, headers });
           }
           return new Response(null, { status: 204 });
         },
@@ -158,5 +159,33 @@ describe("POST /api/push/subscribe, rate limit bucket", () => {
     const t = makeEnv();
     (t.env as { PUSH_RATE_LIMITER: unknown }).PUSH_RATE_LIMITER = { limit: async () => ({ success: false }) };
     expect((await subscribe(t.env)).status).toBe(429);
+  });
+});
+
+describe("POST /api/push/subscribe, daily cap", () => {
+  const other = { subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/other", keys: { p256dh: "a", auth: "b" } } };
+  const fillCaps = (t: ReturnType<typeof makeEnv>) => {
+    for (const key of t.kvPuts) if (key.startsWith("subscribe-cap:")) t.kvData.set(key, { value: "1000000", metadata: null });
+  };
+
+  it("keeps the record of a known mailbox when a new device is over the cap", async () => {
+    const t = makeEnv();
+    await subscribe(t.env);
+    fillCaps(t);
+    t.doCalls.length = 0;
+    t.kvPuts.length = 0;
+    expect((await subscribe(t.env, other)).status).toBe(202);
+    expect(t.doCalls.map((c) => c.path)).not.toContain("/unsubscribe");
+    expect(t.kvPuts.filter((k) => k.startsWith("endpoint:"))).toEqual([]);
+  });
+
+  it("undoes the record it has just created", async () => {
+    const t = makeEnv();
+    await subscribe(t.env);
+    fillCaps(t);
+    t.shardHas.clear();
+    t.doCalls.length = 0;
+    expect((await subscribe(t.env, other)).status).toBe(429);
+    expect(t.doCalls.map((c) => c.path)).toContain("/unsubscribe");
   });
 });

@@ -8,10 +8,10 @@ describe("parseTipAmount", () => {
   it("accepts whole sats within bounds, with spaces", () => {
     expect(parseTipAmount("1 000")).toBe(1000);
     expect(parseTipAmount("100")).toBe(100);
-    expect(parseTipAmount("1000000")).toBe(1_000_000);
+    expect(parseTipAmount("7000000")).toBe(7_000_000);
   });
   it("rejects out of range and junk", () => {
-    for (const bad of ["", "99", "1000001", "1.5", "-5", "abc", "1e3", "12345678"]) expect(parseTipAmount(bad)).toBeNull();
+    for (const bad of ["", "99", "7000001", "1.5", "-5", "abc", "1e3", "12345678"]) expect(parseTipAmount(bad)).toBeNull();
   });
 });
 

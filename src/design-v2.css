@@ -220,107 +220,6 @@
   }
 }
 
-/* ---- Header cluster.
-   Obnovit / Nastavení are two flat, outlined rounded squares with
-   real air between them — no --pop-sm offset drop-shadow, no joined-capsule
-   shape (two earlier attempts at that: a loud joined pill and a quiet joined
-   pill, both rejected in favor of the plain reference image the user
-   supplied: two flat rounded squares with real air between them).
-
-   There is no lock button in the header: locking is a double-click on the
-   empty area below the history list (.lock-gesture-area in Dashboard.tsx/css).
-
-   Pure CSS — Dashboard.tsx's .header-actions div and its .icon-btn
-   children are untouched. ---- */
-.dashboard-header .header-actions {
-  gap: 7.65px;
-  align-items: center;
-}
-
-.dashboard-header .header-actions .icon-btn {
-  width: 42.56px;
-  height: 42.56px;
-  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
-  border-radius: 13.68px;
-  background: transparent;
-  box-shadow: none;
-  /* button.small (App.css) carries `padding: 7px 14px` at specificity (0,1,1),
-     which actually beats .icon-btn's own `padding: 0` at (0,1,0) — a
-     pre-existing conflict. It shrinks the flex content box asymmetrically
-     (14px eaten off each side vs 7px top/bottom), and since the svg icon is
-     a flex item on the main (horizontal) axis, flex-shrink actually
-     compresses its rendered WIDTH down to fit that narrowed box while its
-     unconstrained HEIGHT just overflows the padding — so every earlier
-     "bigger icon" width bump was silently being squeezed back down, and only
-     the height ever grew. Restated here at this selector's higher
-     specificity to win outright. */
-  padding: 0;
-}
-
-/* Icon size independent of the square's own size — matches the reference
-   image's icons filling roughly half the button regardless of exactly how
-   big that button is. The stroke-width here overrides each icon's own
-   presentation attribute (2 on the refresh arrow, 1.8 on the gear), which
-   CSS always wins against — hence one value rather than a per-icon bump. */
-.dashboard-header .header-actions .icon-btn svg {
-  width: 20.33px;
-  height: 20.33px;
-}
-
-.dashboard-header .header-actions .icon-btn svg :is(path, circle, rect) {
-  stroke-width: 1.8;
-}
-
-/* The gear's <svg> box is centred, but its drawing isn't centred inside that
-   box: the teeth aren't vertically symmetric, so the painted shape spans
-   y 2.5..23.6 of the 24-unit viewBox — centre 13.05, i.e. ~1px low once
-   rendered at 20.33px. (GearIcon in Dashboard.tsx already accounts for this
-   when placing its inner circle; nothing had corrected the shape as a whole.)
-   Measured, not eyeballed: union of every child's stroke-inclusive getBBox().
-   Fixed here rather than in the icon itself. */
-.dashboard-header .header-actions .icon-btn-gear svg {
-  transform: translateY(calc(-1.05 / 24 * 20.33px));
-}
-
-/* Hover/press never bring the generic button's offset shadow back, on any
-   input type. The tint rules below are gated to (hover: hover) because on
-   touch :hover and :active stay matched after the tap, but this one was gated
-   with them: on a phone the sticky :hover then matched App.css's
-   `button.small:hover` (3px 3px 0 shadow, higher specificity than the flat
-   box-shadow above), and once the refresh finished and the button left
-   :disabled it was left wearing a big offset border on its right and bottom. */
-.dashboard-header .header-actions .icon-btn:is(:hover, :active):not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-/* Flat by design — no shadow to collapse on press, so press feedback comes
-   from a background tint instead of the usual translate+shadow-shift.
-   Gated to (hover: hover) devices only: on touch, :hover and :active both
-   commonly stay matched after the tap ends (no real pointer to "leave"
-   with, and iOS/Android don't reliably clear :active on touchend either),
-   which read as Obnovit staying filled in long after the refresh it
-   triggered had finished. Real pointer devices release both correctly, so
-   this doesn't cost them anything. */
-@media (hover: hover) {
-  .dashboard-header .header-actions .icon-btn:is(.icon-btn-gear, .icon-btn-profile):hover:not(:disabled) {
-    transform: none;
-    box-shadow: none;
-    background: var(--surface-2);
-  }
-
-  .dashboard-header .header-actions .icon-btn:is(.icon-btn-gear, .icon-btn-profile):active:not(:disabled) {
-    transform: none;
-    box-shadow: none;
-    background: var(--border-soft);
-  }
-}
-
-.dashboard-header .header-actions .icon-btn:disabled {
-  opacity: 0.45;
-  box-shadow: none;
-}
-
 /* ---- Boolean switch (Haptika, Oznámení o platbách, Zatřesení) — used
    unconditionally by Settings.tsx's BooleanSwitch. ---- */
 .boolean-switch-row {
@@ -821,6 +720,12 @@
   border: 1.9px solid var(--v2-card-border);
   border-radius: 16px;
   overflow: hidden;
+  /* Days far off screen skip layout and paint (a long history is hundreds of
+     rows). Safe with the clip above: paint containment adds none. `auto`
+     remembers the real height once a day has been drawn, so the scrollbar
+     settles; the first guess is one header plus a few rows. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 
 .history-list .history-day-header {

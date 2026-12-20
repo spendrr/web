@@ -115,15 +115,6 @@
   width: 100%;
 }
 
-.prf-name {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.prf-edit,
 .prf-close {
   display: inline-flex;
   align-items: center;
@@ -134,7 +125,7 @@
   padding: 0;
   margin: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--border-soft);
+  border: 1.5px solid var(--border-ring);
   background: transparent;
   box-shadow: none;
   color: var(--text-dim);
@@ -149,8 +140,6 @@
 
 /* Same as .shl-link-btn: the global button:hover shadow does not belong on
    these round icon buttons either. */
-.prf-edit:hover:not(:disabled),
-.prf-edit:active:not(:disabled),
 .prf-close:hover:not(:disabled),
 .prf-close:active:not(:disabled),
 button.prf-close:disabled {
@@ -211,30 +200,6 @@ button.prf-close:disabled {
 .prf-ln-note {
   margin: 0;
   text-align: left;
-}
-
-.prf-ln-copy {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-soft);
-  background: var(--surface);
-  color: var(--text-h);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.prf-ln-copy-state {
-  flex: none;
-  color: var(--text-dim);
-  font-size: 12px;
 }
 
 /* v2: the handle written as the full address. "@spendrr.app" is quieter than

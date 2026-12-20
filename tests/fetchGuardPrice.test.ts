@@ -140,13 +140,15 @@ describe("fetch-guard: paid markers, tip page only", () => {
 });
 
 describe("fetch-guard: which workers may start", () => {
-  it("allows the wallet, chat and backup worker chunks, and nothing else", () => {
+  it("allows the wallet, chat, backup and photo decode worker chunks, and nothing else", () => {
     const { win } = loadGuard();
     const Worker = win.Worker as new (url: string, opts?: unknown) => unknown;
     for (const ok of [
       "https://spendrr.app/assets/wallet.worker-abc.js",
       "https://spendrr.app/assets/chat.worker-abc.js",
       "https://spendrr.app/assets/backup.worker-abc.js",
+      "https://spendrr.app/assets/photoDecode.worker-abc.js",
+      "https://spendrr.app/assets/lnurl.worker-abc.js",
     ]) {
       expect(() => new Worker(ok, { type: "module" }), ok).not.toThrow();
     }

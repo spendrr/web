@@ -338,9 +338,6 @@
   text-align: center;
   padding-top: 26px;
 }
-/* Outside a sheet the global input focus ring would land on the bare amount. */
-.snd-amount .sht-amount-input,
-.snd-amount .sht-amount-input:focus { border: 0; box-shadow: none; outline: 0; }
 .snd-tag {
   margin: 8px 0 0;
   padding: 3px 10px;

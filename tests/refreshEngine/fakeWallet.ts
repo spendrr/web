@@ -66,7 +66,7 @@ export class FakeWallet implements EngineWallet {
     return full;
   }
 
-  async refreshServer() {}
+  async reconnectServer() {}
   async arkLimits() {
     return { maxVtxoExitDepth: this.maxVtxoExitDepth, maxVtxoAmountSats: this.maxVtxoAmountSats };
   }

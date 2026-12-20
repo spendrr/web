@@ -18,7 +18,7 @@ import {
   type EngineOverview,
 } from "../lib/refreshEngine/runner";
 import type { TickResult } from "../lib/refreshEngine/engine";
-import type { Plan } from "../lib/refreshEngine/plan";
+import { POLICY, type Plan } from "../lib/refreshEngine/plan";
 import { rawErrorMessage } from "../lib/appErrors";
 import { CoinList, coinsLabel, EngineLogRow, RefreshEngineDetailSheet, Totals, useEngineSummary } from "./RefreshEngineOverview";
 import type { LogEntry } from "../lib/refreshEngine/engine";
@@ -37,6 +37,7 @@ const OUTCOME_LABEL: Record<TickResult["outcome"], string> = {
   "skip-backoff": "Čeká po chybě",
   "skip-rate": "Denní limit pokusů, čeká",
   "skip-network": "Čeká na síť",
+  "skip-fee": "Poplatek přes 1 %, neodesláno",
   partial: "Odesláno zčásti",
   failed: "Selhalo",
   error: "Chyba při kontrole",
@@ -316,7 +317,11 @@ function ManualRefreshSheet({
       <Screen>
         <h2 className="sht-title">{t("Obnovit všechny mince")}</h2>
         {empty ? (
-          <p className="sht-sub">{t("Není co obnovit.")}</p>
+          <p className="sht-sub">
+            {preview.plan.idleReason === "below-dust"
+              ? tf(t("Pod {n} sats obnovit nejde."), { n: POLICY.DUST_SATS })
+              : t("Není co obnovit.")}
+          </p>
         ) : (
           <div className="engine-detail">
             <p className="muted small engine-facts">

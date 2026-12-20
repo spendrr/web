@@ -77,6 +77,7 @@ const NOTE: Record<string, string> = {
   isolation: "hledání vadné mince",
   "isolation-waits": "hledání čeká na limit",
   "rate-waits": "denní limit 6 pokusů",
+  "fee-too-high": "poplatek přes 1 %",
   "below-dust-after-fee": "po poplatku pod 330 sats",
   "tick-error": "chyba kontroly",
   "manual-plan-changed": "plán se změnil",
@@ -459,6 +460,7 @@ function LoggedCoins({ coins, total }: { coins: readonly LoggedCoin[]; total: nu
 // Short outcome of a check (a "check" log entry's note).
 const CHECK_OUTCOME: Record<string, string> = {
   idle: "nic k obnově",
+  "below-dust": "méně než 330 sats, obnovit nejde",
   submitted: "odesláno",
   resubmitted: "odesláno znovu",
   "plan-changed": "plán se změnil",
@@ -470,6 +472,7 @@ const CHECK_OUTCOME: Record<string, string> = {
   "skip-backoff": "čeká po chybě",
   "skip-rate": "denní limit, čeká",
   "skip-network": "čeká na síť",
+  "skip-fee": "poplatek přes 1 %",
   partial: "zčásti",
   failed: "selhalo",
 };

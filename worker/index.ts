@@ -19,6 +19,7 @@
 // build, so this replaces the previous assets-only Worker without changing
 // how the app itself is served.
 
+import { posHostRefuses } from "./posHost";
 import {
   COINGECKO_BASE,
   PRICE_CACHE_TTL_SECONDS,
@@ -35,7 +36,7 @@ import {
   type RateLimiter,
 } from "./priceCache";
 import type { Currency } from "./priceSeries";
-import { ARK_SERVER, MAX_PLAUSIBLE_BLOCKHEIGHT, SUBSCRIPTION_TTL_SECONDS, isKnownPushEndpoint } from "./mailboxShared";
+import { ARK_SERVER, MAX_PLAUSIBLE_BLOCKHEIGHT, SUBSCRIPTION_TTL_SECONDS, NEW_RECORD_HEADER, isKnownPushEndpoint } from "./mailboxShared";
 import { FCM_ENDPOINT_PREFIX, isValidFcmToken } from "./fcm";
 import { probeMailboxAuthorization } from "./mailbox";
 import { decodeBolt11Amount, decodeBolt11PaymentHash } from "../src/lib/send/destination";
@@ -85,6 +86,7 @@ import { getSliding, putSliding, touchSliding, type SlidingRead } from "./kvSlid
 import { cachedNameLookup, invalidateNameLookup } from "./nameLookupCache";
 import { NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, currentNameSnapshot, invalidateNameSnapshot } from "./nameSnapshot";
 import { wrapNameFile } from "../src/lib/names/nameHashSet";
+import { feesFromEsplora, type RecommendedFees } from "./feeEstimates";
 import { cachedUpstream, type CachedResult } from "./upstreamCache";
 import { upstreamSignal } from "./upstream";
 import { relayConfigured, relayHealthy, verifyHook } from "./pushRelay";
@@ -326,11 +328,10 @@ const ALLOWED_DAYS = new Set(["1", "7", "30", "90", "365"]);
 // mempool.space as its documented fallback) — reused here so Settings'
 // "Poplatky v síti" widget can read fee estimates without going anywhere
 // near the wallet Worker's own request queue (see handleFeesProxy below).
-// mempool.second.tech is a plain esplora and has no /api/v1/fees/recommended
-// (404, checked 2026-09-26), so in practice every fee request falls through
-// to mempool.space; the primary is kept in case it gains the route.
-const FEES_PRIMARY = "https://mempool.second.tech/api/v1/fees/recommended";
-const FEES_FALLBACK = "https://mempool.space/api/v1/fees/recommended";
+// mempool.second.tech is a plain esplora with no /api/v1/fees/recommended, so mempool.space is asked first
+// and the esplora's own /fee-estimates (converted, worker/feeEstimates.ts) stands in when it fails.
+const FEES_PRIMARY = "https://mempool.space/api/v1/fees/recommended";
+const FEES_FALLBACK_ESPLORA = "https://mempool.second.tech/api/fee-estimates";
 // The tip block for the v2 fee widget. Esplora's /api/blocks (newest first)
 // exists on both hosts.
 const TIP_BLOCKS_PRIMARY = "https://mempool.second.tech/api/blocks";
@@ -400,6 +401,7 @@ export interface PushSubscriptionRecord {
 // opaque 1101 page, on the handlers that don't catch it themselves (bump, push).
 async function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  if (posHostRefuses(url, request.method)) return jsonError(404, "Not found.");
   if (request.method === "GET" && url.pathname.startsWith("/api/avatar/")) {
     return handleAvatarPng(request, url, env, ctx);
   }
@@ -919,13 +921,18 @@ async function handleFeesProxy(request: Request, env: Env): Promise<Response> {
     inFlight: feesRequestsInFlight,
     allowMiss: async () => (await env.PRICE_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) })).success,
     fetcher: async () => {
-      let res: Response;
+      let res: Response | null = null;
+      let failure: unknown;
       try {
         res = await fetch(FEES_PRIMARY, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-        if (!res.ok) throw new Error(`primary responded ${res.status}`);
-      } catch {
-        res = await fetch(FEES_FALLBACK, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
+        if (res.ok) return { status: res.status, body: await res.text() };
+      } catch (e) {
+        res = null;
+        failure = e;
       }
+      const estimated = await fetchEsploraFees();
+      if (estimated) return { status: 200, body: JSON.stringify(estimated) };
+      if (!res) throw failure;
       return { status: res.status, body: await res.text() };
     },
   });
@@ -1003,23 +1010,32 @@ async function putPublicChainJson(env: Env, key: string, value: Record<string, u
 
 // Fees every 2nd minute, the block every 5th: one upstream call and one write
 // each, never both in a tick unless the minutes coincide.
-// The first host that answers with usable numbers. The fallback goes first:
-// the primary has no fee route (404, see FEES_PRIMARY), so asking it first
-// costs a subrequest every time.
+// The first source that answers with usable numbers.
 async function fetchPublicFees(): Promise<{ fastestFee: number; halfHourFee: number; economyFee: number } | null> {
   const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
-  for (const source of [FEES_FALLBACK, FEES_PRIMARY]) {
-    try {
-      const res = await fetch(source, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-      if (!res.ok) continue;
+  try {
+    const res = await fetch(FEES_PRIMARY, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
+    if (res.ok) {
       const data = (await res.json()) as Record<string, unknown>;
       const { fastestFee, halfHourFee, economyFee } = data;
       if (ok(fastestFee) && ok(halfHourFee) && ok(economyFee)) return { fastestFee, halfHourFee, economyFee };
-    } catch {
-      // try the next host
     }
+  } catch {
+    // the esplora next
   }
-  return null;
+  const estimated = await fetchEsploraFees();
+  if (!estimated) return null;
+  const { fastestFee, halfHourFee, economyFee } = estimated;
+  return { fastestFee, halfHourFee, economyFee };
+}
+
+async function fetchEsploraFees(): Promise<RecommendedFees | null> {
+  try {
+    const res = await fetch(FEES_FALLBACK_ESPLORA, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
+    return res.ok ? feesFromEsplora(await res.json()) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function publishPublicChainData(env: Env, scheduledTime: number): Promise<void> {
@@ -1617,10 +1633,12 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
   }
 
   // Only reachable once the DO has actually verified+stored this pair — see
-  // isNewPair's own comment above. A cap hit here means the subscription was
-  // just written for a *new* mailboxId; undo it rather than leave a stored
-  // record the caller was told to treat as rejected.
+  // isNewPair's own comment above. Over the cap, a record this call created is
+  // undone. One that existed (a new device for a known mailbox) stays, since
+  // removing it would end the pushes altogether; only the endpoint mapping
+  // waits, and 202 makes the app subscribe again.
   if (isNewPair && !(await allowNewUnderCaps(env, request, "subscribe", DAILY_NEW_SUBSCRIBE_CAP, DAILY_NEW_SUBSCRIBE_CAP_PER_SOURCE))) {
+    if (!doResponse.headers.has(NEW_RECORD_HEADER)) return new Response(null, { status: 202 });
     await mailboxWatcherStub(env, shardId).fetch("https://mailbox-watcher.internal/unsubscribe", {
       method: "POST",
       body: JSON.stringify({ mailboxId, endpoint }),

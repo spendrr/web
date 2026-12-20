@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { btcRatesUpdatedAt, fetchBtcPriceHistory, fetchBtcRates, formatFiat, type PriceRange, type PricePoint } from "../lib/price";
 import type { FiatCurrency } from "../lib/currency";
-import { tf, useT } from "../lib/i18n";
+import { getLang, localeFor, tf, useT } from "../lib/i18n";
 import { BTC_PATH } from "./BitcoinMark";
+import { ConverterRow } from "./ConverterRow";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
+import "./ProfileSheet.css"; // .prf-close, the corner close button
 
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 90;
@@ -37,9 +39,9 @@ function buildChart(points: PricePoint[]): { line: string; area: string; coords:
   return { line, area, coords };
 }
 
-// Short form for the chart's high/low labels: "1,82 mil. Kč", "72,3 tis. €".
+// Short form for the chart's high/low labels, in the app's language: "72,3 tis. €" or "€72.3K".
 function formatFiatCompact(amount: number, currency: FiatCurrency): string {
-  return new Intl.NumberFormat("cs-CZ", {
+  return new Intl.NumberFormat(localeFor(getLang()), {
     style: "currency",
     currency: currency.toUpperCase(),
     currencyDisplay: "narrowSymbol",
@@ -53,9 +55,9 @@ function formatFiatCompact(amount: number, currency: FiatCurrency): string {
 function formatScrubDate(t: number, range: PriceRange): string {
   const d = new Date(t);
   if (range === "1d" || range === "7d") {
-    return d.toLocaleString("cs-CZ", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleString(localeFor(getLang()), { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
   }
-  return d.toLocaleDateString("cs-CZ", { day: "numeric", month: "long", year: range === "1y" ? "numeric" : undefined });
+  return d.toLocaleDateString(localeFor(getLang()), { day: "numeric", month: "long", year: range === "1y" ? "numeric" : undefined });
 }
 
 interface Props {
@@ -322,8 +324,8 @@ function usePriceWidget(currency: FiatCurrency) {
       <div className="btc-chart-axis" aria-hidden="true">
         <span>
           {range === "1d"
-            ? new Date(history[0].t).toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" })
-            : new Date(history[0].t).toLocaleDateString("cs-CZ", {
+            ? new Date(history[0].t).toLocaleTimeString(localeFor(getLang()), { hour: "2-digit", minute: "2-digit" })
+            : new Date(history[0].t).toLocaleDateString(localeFor(getLang()), {
                 day: "numeric",
                 month: "numeric",
                 year: range === "1y" ? "numeric" : undefined,
@@ -417,8 +419,13 @@ function PriceSheet({ currency, onClose }: Props) {
   const sincePct = w.scrubPoint && w.price !== null ? ((w.price - w.scrubPoint.v) / w.scrubPoint.v) * 100 : null;
 
   return (
-    <Sheet closing={closing} onBackdrop={close} screenKey="price">
-      <Screen>
+    <Sheet closing={closing} onBackdrop={close} screenKey="price" className="btc-sheet">
+      <Screen className="btc-sheet-stack">
+        <button type="button" className="prf-close" onClick={close} aria-label={t("Zavřít")}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
         <h2 className="sht-title btc-sheet-title">
           <BitcoinLogo />
           Bitcoin
@@ -477,11 +484,9 @@ function PriceSheet({ currency, onClose }: Props) {
               {w.timeAxis}
             </div>
             {w.rangeToggle}
+            <ConverterRow rate={w.price} currency={currency} />
           </>
         )}
-        <button type="button" className="secondary sht-wide" onClick={close}>
-          {t("Zavřít")}
-        </button>
       </Screen>
     </Sheet>
   );

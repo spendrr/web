@@ -111,10 +111,3 @@
   color: var(--text-dim);
   text-align: center;
 }
-
-.pfp-report {
-  padding: 4px;
-  font-size: 12px;
-  color: var(--text-dim);
-  text-decoration: underline;
-}

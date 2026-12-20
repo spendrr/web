@@ -2,8 +2,6 @@
 // (src/lib/backup/backupFingerprint.ts, performUpload in backup.ts).
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-// The single-request upload (put) is the beta (V2) path; the V1 flow is in tests/backupFingerprint.v1.test.ts.
-vi.mock("../src/lib/ui/designVersion", () => ({ getDesignVersion: () => "v2" }));
 
 vi.mock("../src/lib/wallet/bark", () => ({ maintenanceWithDeadline: vi.fn() }));
 vi.mock("../src/lib/maintenance/maintenanceSuppress", () => ({ isMaintenanceSuppressed: () => false }));

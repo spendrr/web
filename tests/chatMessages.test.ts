@@ -118,39 +118,48 @@ describe("payment note attribution", () => {
     payload: { t: "payment" as const, sats: 5000, to: addr },
   });
 
+  const known = { p: { accepted: true }, petr: { accepted: true }, mallory: { accepted: true }, m: { accepted: true } };
+
+  it("a stranger's note takes no receipt and does not spoil a contact's", () => {
+    const notes = [note("a".repeat(64), "p"), note("b".repeat(64), "stranger")];
+    expect(arrivedNotes(notes, [receipt], known)).toEqual(new Set(["a".repeat(64)]));
+    expect(arrivedNotes([note("b".repeat(64), "stranger")], [receipt], known).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [receipt], { p: { accepted: false } }).size).toBe(0);
+  });
+
   it("confirms a note with a unique matching receipt", () => {
-    expect(arrivedNotes([note("a".repeat(64), "p")], [receipt])).toEqual(new Set(["a".repeat(64)]));
+    expect(arrivedNotes([note("a".repeat(64), "p")], [receipt], known)).toEqual(new Set(["a".repeat(64)]));
   });
 
   it("confirms neither when two notes claim the same receipt", () => {
-    expect(arrivedNotes([note("a".repeat(64), "petr"), note("b".repeat(64), "mallory")], [receipt]).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "petr"), note("b".repeat(64), "mallory")], [receipt], known).size).toBe(0);
   });
 
   it("needs amount, address and time to match", () => {
-    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, effectiveBalanceSats: 4999 }]).size).toBe(0);
-    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, receivedOnAddresses: ["ark1other"] }]).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, effectiveBalanceSats: 4999 }], known).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, receivedOnAddresses: ["ark1other"] }], known).size).toBe(0);
     const late = { ...receipt, createdAt: new Date((at + 7200) * 1000).toISOString() };
-    expect(arrivedNotes([note("a".repeat(64), "p")], [late]).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [late], known).size).toBe(0);
   });
 
   it("reads addresses the SDK returns as tagged JSON", () => {
     const tagged = { ...receipt, receivedOnAddresses: [JSON.stringify({ type: "ark", address: addr })] };
-    expect(arrivedNotes([note("a".repeat(64), "p")], [tagged]).size).toBe(1);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [tagged], known).size).toBe(1);
   });
 
   it("falls back to amount and time when the receipt has no readable address", () => {
-    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, receivedOnAddresses: [] }]).size).toBe(1);
-    expect(arrivedNotes([note("a".repeat(64), "p"), note("b".repeat(64), "m")], [{ ...receipt, receivedOnAddresses: [] }]).size).toBe(0);
+    expect(arrivedNotes([note("a".repeat(64), "p")], [{ ...receipt, receivedOnAddresses: [] }], known).size).toBe(1);
+    expect(arrivedNotes([note("a".repeat(64), "p"), note("b".repeat(64), "m")], [{ ...receipt, receivedOnAddresses: [] }], known).size).toBe(0);
   });
 
   it("ties our own note to what we sent, fee included", () => {
     const sent = { ...receipt, id: 9, effectiveBalanceSats: -5010, receivedOnAddresses: [], sentToAddresses: [addr] };
     const ours = { ...note("c".repeat(64), "p"), outgoing: true };
-    expect(noteMovements([ours], [sent])).toEqual(new Map([["c".repeat(64), 9]]));
-    expect(noteMovements([ours], [{ ...sent, sentToAddresses: ["ark1else"] }]).size).toBe(0);
+    expect(noteMovements([ours], [sent], known)).toEqual(new Map([["c".repeat(64), 9]]));
+    expect(noteMovements([ours], [{ ...sent, sentToAddresses: ["ark1else"] }], known).size).toBe(0);
     // An incoming note never claims an outgoing movement and vice versa.
-    expect(noteMovements([note("a".repeat(64), "p")], [sent]).size).toBe(0);
-    expect(noteMovements([ours], [receipt]).size).toBe(0);
+    expect(noteMovements([note("a".repeat(64), "p")], [sent], known).size).toBe(0);
+    expect(noteMovements([ours], [receipt], known).size).toBe(0);
   });
 });
 
@@ -188,7 +197,7 @@ describe("contact payments", () => {
     const messages = [
       { id: "f".repeat(64), peer, from: peer, createdAt: at + 110, text: "", outgoing: false, payload: { t: "payment" as const, sats: 700, to: "ark1me", note: "pivo" } },
     ];
-    const r = contactPayments(peer, "ark1them", messages, history);
+    const r = contactPayments(peer, "ark1them", messages, history, { [peer]: { accepted: true } });
     expect(r.sent).toBe(1000);
     expect(r.received).toBe(700);
     expect(r.items.map((i) => [i.movementId, i.note])).toEqual([
@@ -212,7 +221,7 @@ describe("sends outside the chat", () => {
     const noted = [
       { id: "f".repeat(64), peer, from: "me", createdAt: at + 55, text: "", outgoing: true, payload: { t: "payment" as const, sats: 2000, to: "ark1them" } },
     ];
-    expect(unannouncedSends("ark1them", noted, history)).toEqual([{ movementId: 1, sats: 1000, at }]);
+    expect(unannouncedSends("ark1them", noted, history, { [peer]: { accepted: true } })).toEqual([{ movementId: 1, sats: 1000, at }]);
   });
 });
 

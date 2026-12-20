@@ -1,13 +1,16 @@
 // Which payment notes in the chat belong to which movement in the wallet's own
 // history. Pure, so the attribution rule is unit-tested (tests/chatMessages.test.ts).
 import type { Movement } from "@secondts/bark";
-import type { StoredMessage } from "./chatClient";
+import type { Contact, StoredMessage } from "./chatClient";
 import { formatAddressValue } from "../send/movementAddress";
 
 export type ReceiptLike = Pick<
   Movement,
   "id" | "effectiveBalanceSats" | "receivedOnAddresses" | "sentToAddresses" | "createdAt"
 >;
+
+// Who may claim a received payment: only contacts the user has accepted.
+export type NoteSenders = Readonly<Record<string, Pick<Contact, "accepted"> | undefined>>;
 
 const MATCH_WINDOW_S = 3600;
 
@@ -29,16 +32,20 @@ function paidWithFee(spent: number, sats: number): boolean {
 // addresses as tagged JSON and sometimes none at all; an unreadable or empty
 // list falls back to amount and time, still under the same uniqueness rule.
 // Our own notes are matched the same way against what we sent, so the history
-// can show the note and the chat can open the payment.
+// can show the note and the chat can open the payment. A note from someone not
+// accepted is left out altogether, so it can neither take a receipt nor spoil
+// another note's uniqueness.
 export function noteMovements(
   messages: readonly StoredMessage[],
   history: readonly ReceiptLike[],
+  contacts: NoteSenders,
 ): Map<string, number> {
   const matches = new Map<string, number[]>();
   const claims = new Map<number, number>();
   for (const m of messages) {
     const p = m.payload;
     if (!p || p.t !== "payment") continue;
+    if (!m.outgoing && !contacts[m.peer]?.accepted) continue;
     const hits = history
       .filter((mv) => {
         if (m.outgoing ? !paidWithFee(-mv.effectiveBalanceSats, p.sats) : mv.effectiveBalanceSats !== p.sats) return false;
@@ -59,7 +66,11 @@ export function noteMovements(
   return out;
 }
 
-export function arrivedNotes(messages: readonly StoredMessage[], history: readonly ReceiptLike[]): Set<string> {
+export function arrivedNotes(
+  messages: readonly StoredMessage[],
+  history: readonly ReceiptLike[],
+  contacts: NoteSenders,
+): Set<string> {
   const incoming = new Map(messages.map((m) => [m.id, m.outgoing]));
-  return new Set([...noteMovements(messages, history).keys()].filter((id) => incoming.get(id) === false));
+  return new Set([...noteMovements(messages, history, contacts).keys()].filter((id) => incoming.get(id) === false));
 }

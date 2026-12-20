@@ -1,0 +1,105 @@
+/* POC till page (PosWeb.tsx). The till itself is styled by PosPanel.css and UtilityHub.css. */
+/* Start screen: the .wl column of Welcome.css plus the name entry. */
+.posw-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.posw-entry label {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+.posw-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 16px;
+  border: var(--border-w) solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-dim);
+}
+
+:root .posw-field input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.posw-field:focus-within {
+  border-color: var(--accent);
+}
+
+.posw-error {
+  margin: 0;
+  color: var(--danger);
+}
+
+/* Currency and appearance in the editor: the app's segmented toggle, one width for both, so they end level. */
+.posw-toggle {
+  width: 216px;
+  flex: none;
+}
+
+.posw-toggle button {
+  padding: 6px 0;
+}
+
+.posw-demo {
+  position: fixed;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 50;
+  white-space: nowrap;
+}
+
+/* Logo lockup "Spendrr | POS": only the wordmark keeps its tilt. */
+.posw-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.posw-logo-rule {
+  width: 2px;
+  height: 34px;
+  background: var(--border);
+}
+
+.posw-logo-pos {
+  font-family: var(--sans);
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--text-h);
+}
+
+/* While the colours fade (.theme-fading, App.css, which overrides every transition) the pill keeps sliding. */
+:root.theme-fading .posw-toggle::before {
+  transition:
+    transform 0.38s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.4s ease !important;
+}
+
+.posw-confirm-label {
+  font-size: 15px;
+  color: var(--text-dim);
+}
+
+.posw-confirm-name {
+  margin-bottom: 8px;
+  font-size: 22px;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.pos-owner--narrow {
+  text-align: center;
+}

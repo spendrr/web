@@ -75,14 +75,18 @@ import {
   useChatPushOn,
   useChatPushPreview,
   useReadReceiptsOn,
-  type ChatPushPreview,
-} from "../lib/chat/chatEnabled";
+  type ChatPushPreview, setNostrAppsOn, useNostrAppsOn } from "../lib/chat/chatEnabled";
+import { applyNostrApps } from "../lib/chat/chatClient";
 import { isBumpPayEnabled, isBumpPayKillSwitchActive, isBumpPaySupported, setBumpPayEnabled, requestMotionPermission } from "../lib/bump/bump";
 import { isAutoLockEnabled, setAutoLockEnabled } from "../lib/vault/autoLock";
 import NotificationsSheet from "./NotificationsSheet";
 import { getLang, localeFor, setLang, tf, useLang, useT, type Lang } from "../lib/i18n";
 import { isPasswordStrong, passwordProblem } from "../lib/vault/password";
 import ChangelogSheet from "./ChangelogSheet";
+import GuideSheet from "./GuideSheet";
+import { isGuideRead, markGuideRead } from "../lib/ui/guideRead";
+import SettingsPriceCard from "./SettingsPriceCard";
+import BtcPriceModal from "./BtcPriceModal";
 import {
   withTimeout,
   WALLET_CALL_TIMEOUT_MS,
@@ -111,9 +115,12 @@ import { rawErrorMessage, reportNotice, surfaceError } from "../lib/appErrors";
 import RefreshEnginePanel from "./RefreshEnginePanel";
 import { approxTime } from "./RefreshEngineOverview";
 import { effectiveEngineMode } from "../lib/refreshEngine/mode";
+import { isScheduledRound } from "../lib/wallet/roundInputs";
 import { dropVtxoSnapshot } from "../lib/wallet/vtxoSnapshot";
 import {
   CoinsIcon,
+  TillIcon,
+  ExternalIcon,
   ExitIcon,
   FingerprintIcon,
   GiftIcon,
@@ -656,10 +663,13 @@ function StorageProtectionCard({ onShowSeed }: { onShowSeed: () => void }) {
 
 // The root of Settings: a signpost, not a settings page. Fee widget on top
 // (a live readout people open Settings to glance at — burying it a level down
-// would kill it), then the four section rows, then the About card.
+// would kill it), then the card with the price and the guide row, the four section rows and the About card.
 function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
   const t = useT();
   const [showChangelog, setShowChangelog] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [guideRead, setGuideRead] = useState(isGuideRead);
+  const [showPrice, setShowPrice] = useState(false);
   // Hidden toggle: triple-click "Verze" to flip the background glow on/off
   // (src/lib/ui/bgGlow.ts) — always keeps a way back to the plain flat
   // background without needing a code change.
@@ -679,6 +689,15 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
   return (
     <div className="settings-body">
       <NetworkFeesWidget />
+
+      <SettingsPriceCard key={getFiatCurrency()} currency={getFiatCurrency()} onOpen={() => setShowPrice(true)}>
+        {!guideRead && (
+          <button className="settings-item" onClick={() => setShowGuide(true)}>
+            <span>{t("Poznej Spendrr")}</span>
+            <span className="chevron">›</span>
+          </button>
+        )}
+      </SettingsPriceCard>
 
       <div className="settings-group">
         <NavRow
@@ -702,6 +721,20 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
           sub={t("Nouzový exit, smazání peněženky")}
           onClick={() => onNavigate("danger")}
         />
+      </div>
+
+      {/* The till is a site of its own, without the wallet: a plain link out. */}
+      <div className="settings-group">
+        <a className="settings-item settings-item--stacked" href="https://pos.spendrr.app" target="_blank" rel="noopener noreferrer">
+          <span className="settings-lead">
+            <TillIcon />
+            <span className="settings-item-text">
+              <span>{t("Pokladna")}</span>
+              <span className="settings-item-sub">pos.spendrr.app</span>
+            </span>
+          </span>
+          <ExternalIcon />
+        </a>
       </div>
 
       <div className="settings-group">
@@ -785,6 +818,17 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
           <DesignVersionToggle />
         </div>
       </div>
+      {showGuide && (
+        <GuideSheet
+          onClose={() => setShowGuide(false)}
+          onRead={() => {
+            markGuideRead();
+            setGuideRead(true);
+            setShowGuide(false);
+          }}
+        />
+      )}
+      {showPrice && <BtcPriceModal currency={getFiatCurrency()} onClose={() => setShowPrice(false)} />}
       {showChangelog && <ChangelogSheet onClose={() => setShowChangelog(false)} />}
     </div>
   );
@@ -1355,10 +1399,24 @@ function ChatSettingsPage() {
           <div className="settings-row-label">{t("Potvrzení o přečtení")}</div>
           <ReadReceiptsToggle />
         </div>
+        <div className="settings-row settings-row--inline">
+          <div className="settings-row-label">{t("Zprávy z Nostr aplikací")}</div>
+          <NostrAppsToggle />
+        </div>
         {isNotificationSupported() && <ChatPushPreviewSetting />}
       </div>
     </div>
   );
+}
+
+function NostrAppsToggle() {
+  const t = useT();
+  const on = useNostrAppsOn();
+  const choose = (value: boolean) => {
+    setNostrAppsOn(value);
+    void applyNostrApps();
+  };
+  return <BooleanSwitch checked={on} onChange={choose} label={t("Zprávy z Nostr aplikací")} />;
 }
 
 function ReadReceiptsToggle() {
@@ -1588,7 +1646,9 @@ function PendingRoundsPanel({
         // ongoing: false despite still being an open participation the user
         // may need to see and cancel. Show everything that isn't in a
         // terminal state instead of relying on `ongoing`.
-        setRounds(states.filter((s) => s.state !== "failed" && s.state !== "canceled"));
+        // Scheduled ones are bark's standing safety net, one per group of coins; a cancel would be
+        // resubmitted by the next sync.
+        setRounds(states.filter((s) => s.state !== "failed" && s.state !== "canceled" && !isScheduledRound(s)));
         setError(null);
       })
       .catch((e) => {
@@ -2068,7 +2128,7 @@ function VtxoConsolidate({
       // lock their inputs, so the VTXOs still read as spendable here and a
       // second registration would submit them again.
       const states = await withTimeout(wallet.pendingRoundStates(), WALLET_CALL_TIMEOUT_MS, t(TIMEOUT_MESSAGE));
-      if (states.some((s) => s.state === "delegated-pending")) {
+      if (states.some((s) => s.state === "delegated-pending" && !isScheduledRound(s))) {
         setStatusMessage(t("Obnova už čeká na kolo serveru."));
         return;
       }

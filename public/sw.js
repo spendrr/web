@@ -70,16 +70,20 @@ self.addEventListener("push", (event) => {
         });
         return;
       }
+      // A payment push is tagged by its amount, so only a notification for the
+      // same amount replaces it.
+      const paid = data.data && Number(data.data.sats);
+      const paymentTag = paid > 0 ? "spendrr-payment-" + paid : "spendrr-payment";
       // The same payment told by a chat push a moment ago, with the name and
       // the note: the generic one adds nothing.
-      if (data.type !== "expiry") {
-        const shown = await self.registration.getNotifications({ tag: "spendrr-payment" });
+      if (data.type !== "expiry" && paid > 0) {
+        const shown = await self.registration.getNotifications({ tag: paymentTag });
         if (shown.some((x) => x.data && x.data.chat && Date.now() - x.data.at < 2 * 60 * 1000)) return;
       }
       // A running unilateral exit: the server only sent its generic nudge
       // (it isn't told about the exit); the words come from the app's own
       // hint on this device. See src/lib/exit/exitNudge.ts.
-      let tag = data.type === "expiry" ? "spendrr-expiry" : "spendrr-payment";
+      let tag = data.type === "expiry" ? "spendrr-expiry" : paymentTag;
       if (data.type === "expiry") {
         try {
           const cache = await caches.open("spendrr-exit-hint");
@@ -137,7 +141,7 @@ self.addEventListener("push", (event) => {
       // A payment: worded in the app's language from the copy it left on this
       // device (src/lib/expiryCopy.ts), with the amount the Worker sent along.
       // Without the copy the Worker's Czech text stays.
-      if (data.type === "payment" || (data.type === undefined && tag === "spendrr-payment")) {
+      if (data.type === "payment" || (data.type === undefined && tag === paymentTag)) {
         try {
           const cache = await caches.open("spendrr-expiry-copy");
           const res = await cache.match("/__expiry-copy");
@@ -190,6 +194,501 @@ self.addEventListener("notificationclick", (event) => {
         }
       }
       return self.clients.openWindow("/");
+    })(),
+  );
+});
+
+// ---- Offline start ----------------------------------------------------------
+// This worker serves exactly ONE build, the one it was shipped with:
+//  - every file is checked against BUILD's SHA-256 when downloaded AND when read back (the page
+//    can write to Cache Storage), and answered with BUILD's headers, so each realm keeps its CSP;
+//  - the cached build is used only when the network fails or does not answer the navigation
+//    in time, and is deleted as soon as another build is seen (a late answer never runs), so an older wallet never runs after a newer one touched the same data.
+// Kill switch: flip to false and deploy; caches are wiped, the registration (and with it the
+// payment and chat push) stays. Turn it off this way, not by reverting to an older sw.js.
+const OFFLINE_CACHE_ALLOWED = true;
+// Filled in by the build (swBuild.ts). Null on the dev server: no offline start there.
+const BUILD = null;
+const BUILD_CACHE_PREFIX = "spendrr-build-";
+const COMPLETE_KEY = "/__sw-complete";
+// A network that looks connected may never answer (weak signal, a VPN with no way out).
+const NAV_TIMEOUT_MS = 5_000;
+const SYNC_STALL_TIMEOUT_MS = 45_000; // without a single new chunk
+const SYNC_CONCURRENCY = 4;
+const SHELL_TTL_MS = 60_000;
+
+const offlineBuild = OFFLINE_CACHE_ALLOWED ? BUILD : null;
+const buildCacheName = offlineBuild ? BUILD_CACHE_PREFIX + offlineBuild.version : null;
+// Exists while another build is the last one a page ran: this one must not be opened offline then.
+const RETIRED_CACHE_PREFIX = "spendrr-retired-";
+const retiredCacheName = offlineBuild ? RETIRED_CACHE_PREFIX + offlineBuild.version : null;
+// Names the build of the active worker, for the worker that is to replace it.
+const ACTIVE_CACHE_PREFIX = "spendrr-active-";
+
+let syncInFlight = null;
+let syncAbort = null;
+let generation = 0; // bumped to stop a running sync from completing
+let retirements = 0; // a navigation that was under way during one may not take it back
+// What each document was answered with: this build's shell (from the cache or the network), or
+// another one. The first gets its /fetch-guard.js from the cache without waiting on the network,
+// the second never gets it from the cache.
+const shells = new Map();
+
+function inBuild(path) {
+  return offlineBuild !== null && Object.prototype.hasOwnProperty.call(offlineBuild.files, path);
+}
+
+function noteShell(clientId, ours) {
+  if (!clientId) return;
+  const now = Date.now();
+  for (const [id, shell] of shells) if (now - shell.at > SHELL_TTL_MS) shells.delete(id);
+  shells.set(clientId, { ours, at: now });
+}
+
+// undefined: not known (another route, a restarted worker, or too long ago).
+function shellOf(clientId) {
+  const shell = shells.get(clientId);
+  return shell && Date.now() - shell.at <= SHELL_TTL_MS ? shell.ours : undefined;
+}
+
+// A page names the /assets/ files it runs from: one that is not ours means another build ran.
+function runsOtherBuild(running) {
+  return (
+    offlineBuild !== null &&
+    Array.isArray(running) &&
+    running.some((p) => typeof p === "string" && p.startsWith("/assets/") && !inBuild(p))
+  );
+}
+
+// For a document nothing is known about (also every one in a browser without
+// FetchEvent.resultingClientId).
+async function isRootDocument(clientId) {
+  try {
+    const client = clientId ? await self.clients.get(clientId) : null;
+    if (!client) return false;
+    const path = new URL(client.url).pathname;
+    return path === "/" || path === "/index.html";
+  } catch {
+    return false;
+  }
+}
+
+async function readAll(reader, onChunk) {
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (onChunk) onChunk();
+    parts.push(value);
+    size += value.byteLength;
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out.buffer;
+}
+
+function headersOf(path) {
+  return offlineBuild.headers[offlineBuild.files[path][1]];
+}
+
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function stopSync() {
+  generation++;
+  if (syncAbort) syncAbort.abort();
+  syncAbort = null;
+  syncInFlight = null;
+}
+
+async function invalidate() {
+  stopSync();
+  try {
+    if (buildCacheName) await caches.delete(buildCacheName);
+  } catch {
+    // Best-effort.
+  }
+}
+
+async function retire() {
+  retirements++;
+  stopSync();
+  try {
+    await caches.open(retiredCacheName); // first, so nothing reads the build while it is deleted
+  } catch {
+    // Best-effort.
+  }
+  await invalidate();
+}
+
+// Build caches other than this worker's own. The last two names are from the first beta.
+async function dropCaches(alsoOwn) {
+  try {
+    const names = await caches.keys();
+    await Promise.all(
+      names
+        .filter(
+          (n) =>
+            n === "spendrr-fonts" ||
+            n === "spendrr-sw-state" ||
+            (n.startsWith(BUILD_CACHE_PREFIX) && (alsoOwn || n !== buildCacheName)) ||
+            (n.startsWith(RETIRED_CACHE_PREFIX) && (alsoOwn || n !== retiredCacheName)) ||
+            n.startsWith(ACTIVE_CACHE_PREFIX),
+        )
+        .map((n) => caches.delete(n)),
+    );
+  } catch {
+    // Best-effort.
+  }
+}
+
+async function purge() {
+  stopSync();
+  shells.clear();
+  await dropCaches(true);
+}
+
+async function isComplete(version = offlineBuild && offlineBuild.version) {
+  if (!version || (await caches.has(RETIRED_CACHE_PREFIX + version))) return false;
+  const name = BUILD_CACHE_PREFIX + version;
+  if (!(await caches.has(name))) return false;
+  return !!(await (await caches.open(name)).match(COMPLETE_KEY));
+}
+
+// Whether the active worker holds another build that opens offline: what replacing it takes away.
+async function activeBuildReady() {
+  try {
+    if (!self.registration.active) return false;
+    for (const name of await caches.keys()) {
+      if (!name.startsWith(ACTIVE_CACHE_PREFIX)) continue;
+      const version = name.slice(ACTIVE_CACHE_PREFIX.length);
+      if (version !== offlineBuild.version && (await isComplete(version))) return true;
+    }
+  } catch {
+    // Unreadable caches: nothing to lose.
+  }
+  return false;
+}
+
+// The same file from the build being replaced (the WASM rarely changes), verified, or null.
+async function fromOtherBuild(path) {
+  try {
+    for (const name of await caches.keys()) {
+      if (!name.startsWith(BUILD_CACHE_PREFIX) || name === buildCacheName) continue;
+      const hit = await (await caches.open(name)).match(path);
+      if (!hit) continue;
+      const body = await hit.arrayBuffer();
+      if ((await sha256Hex(body)) === offlineBuild.files[path][0]) return body;
+    }
+  } catch {
+    // Download it.
+  }
+  return null;
+}
+
+// A verified response for a file of this build, or null.
+async function cachedFile(path) {
+  const gen = generation; // changes when the cache is dropped while this read is under way
+  try {
+    if (!(await isComplete())) return null;
+    const hit = await (await caches.open(buildCacheName)).match(path);
+    const body = hit ? await hit.arrayBuffer() : null;
+    const intact = body !== null && (await sha256Hex(body)) === offlineBuild.files[path][0];
+    if (gen !== generation) return null;
+    if (!intact) {
+      await invalidate(); // missing or altered: drop it all, the next sync downloads again
+      return null;
+    }
+    return new Response(body, { status: 200, headers: headersOf(path) });
+  } catch {
+    return null;
+  }
+}
+
+async function download(path, signal) {
+  // Hashed /assets/ names may come from the HTTP cache (no second WASM download). A copy that
+  // does not match, or a request that fails (one racing the page's own load of the same file
+  // can), is tried once more past that cache. A stalled one is not: the retry would download a
+  // large file a second time over the same slow network.
+  const first = path.startsWith("/assets/") ? "default" : "no-store";
+  for (const cacheMode of [first, "reload"]) {
+    // Cancelled while the first copy was hashed: an abort listener added now would never fire.
+    if (signal.aborted) throw new Error("sync cancelled");
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    let stalled = false;
+    let timer;
+    const alive = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        controller.abort();
+      }, SYNC_STALL_TIMEOUT_MS);
+    };
+    try {
+      alive();
+      const res = await fetch(path, { cache: cacheMode, redirect: "error", signal: controller.signal });
+      if (res.status !== 200) break;
+      const body = res.body ? await readAll(res.body.getReader(), alive) : new ArrayBuffer(0);
+      clearTimeout(timer);
+      if ((await sha256Hex(body)) === offlineBuild.files[path][0]) return body;
+    } catch (e) {
+      if (stalled || signal.aborted || cacheMode === "reload") throw e;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+  throw new Error("not this build: " + path);
+}
+
+async function cacheStatus() {
+  return { activeVersion: (await isComplete()) ? offlineBuild.version : null };
+}
+
+async function syncBuildCache() {
+  if (!offlineBuild) return { activeVersion: null };
+  if (syncInFlight) return syncInFlight;
+  const gen = generation;
+  const abort = new AbortController();
+  syncAbort = abort;
+
+  const run = (async () => {
+    try {
+      if ((await caches.has(retiredCacheName)) || (await isComplete())) return await cacheStatus();
+      const cache = await caches.open(buildCacheName);
+      const store = async (path) => {
+        // The shell always comes from the server, to learn which build it is on.
+        const reused = path === "/" || path === "/fetch-guard.js" ? null : await fromOtherBuild(path);
+        const body = reused || (await download(path, abort.signal));
+        if (gen !== generation) throw new Error("sync cancelled");
+        await cache.put(path, new Response(body, { status: 200, headers: headersOf(path) }));
+      };
+      // The unhashed shell first: a server on another build fails here, before the large files.
+      await store("/");
+      await store("/fetch-guard.js");
+      const rest = Object.keys(offlineBuild.files).filter((p) => p !== "/" && p !== "/fetch-guard.js");
+      let next = 0;
+      const worker = async () => {
+        while (next < rest.length) await store(rest[next++]);
+      };
+      await Promise.all(Array.from({ length: SYNC_CONCURRENCY }, worker));
+      if (gen !== generation) throw new Error("sync cancelled");
+      // Other builds' caches stay: this may run in a worker that waits while an older one serves,
+      // or in one whose replacement waits. Activation deletes them.
+      await cache.put(COMPLETE_KEY, new Response("1"));
+    } catch {
+      abort.abort();
+      // A cancelled sync leaves the cache to whoever cancelled it.
+      if (gen === generation) await caches.delete(buildCacheName);
+    } finally {
+      if (syncInFlight === run) syncInFlight = null;
+      if (syncAbort === abort) syncAbort = null;
+    }
+    return cacheStatus();
+  })();
+
+  syncInFlight = run;
+  return run;
+}
+
+// Activation deletes the older build, which a running page still loads its files from (the server
+// no longer has them). So while the active worker holds a build that opens offline, this one
+// downloads its own first and then waits: until a page of this build runs, or no page is left.
+// A failed download fails the install, and the browser tries again at its next update check.
+// With nothing to take away it takes over at once, so push and the kill switch never wait.
+self.addEventListener("install", (event) => {
+  if (!offlineBuild) {
+    self.skipWaiting();
+    return;
+  }
+  event.waitUntil(
+    (async () => {
+      if (await activeBuildReady()) await syncBuildCache();
+      if (!(await activeBuildReady())) self.skipWaiting(); // also when it was retired meanwhile
+      else if (!(await isComplete())) throw new Error("not downloaded: the active build stays");
+    })(),
+  );
+});
+
+// Never download here: every request waits for activation to finish.
+self.addEventListener("activate", (event) => {
+  if (!OFFLINE_CACHE_ALLOWED) event.waitUntil(purge());
+  else if (offlineBuild) {
+    event.waitUntil(
+      (async () => {
+        await dropCaches(false);
+        try {
+          await caches.open(ACTIVE_CACHE_PREFIX + offlineBuild.version);
+        } catch {
+          // Best-effort: the next worker then replaces this one at once.
+        }
+      })(),
+    );
+  }
+});
+
+// The active worker passes a report of another build on to the workers that are to replace it:
+// the one holding that build takes over, any other is older than the build that ran.
+function tellReplacements(running) {
+  const { installing, waiting } = self.registration;
+  for (const worker of [installing, waiting]) {
+    if (worker) worker.postMessage({ type: "spendrr-offline-replace", running });
+  }
+}
+
+// "spendrr-offline-running" comes as the page starts, before a wallet can be opened, and only
+// to the worker that controls the page. A report never takes a retirement back: a late one
+// from an older tab would. Only a navigation answered with this build's shell does (below).
+// "spendrr-offline-sync" downloads the build; the first beta's pages still send their files in it.
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "spendrr-offline-replace") {
+    if (!offlineBuild || !Array.isArray(data.running)) return;
+    if (runsOtherBuild(data.running)) event.waitUntil(retire());
+    else self.skipWaiting();
+    return;
+  }
+  if (data.type !== "spendrr-offline-running" && data.type !== "spendrr-offline-sync") return;
+  const replyPort = event.ports && event.ports[0];
+  event.waitUntil(
+    (async () => {
+      if (runsOtherBuild(data.running)) {
+        await retire();
+        tellReplacements(data.running);
+      }
+      const result = data.type === "spendrr-offline-sync" ? await syncBuildCache() : await cacheStatus();
+      if (replyPort) replyPort.postMessage(result);
+    })(),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  if (!offlineBuild) return;
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (req.mode === "navigate") {
+    if (url.pathname !== "/" && url.pathname !== "/index.html") return;
+    event.respondWith(
+      (async () => {
+        const retirementsBefore = retirements;
+        // An answer is the status and its whole body (any status but 5xx, which goes to the
+        // cache at once): a stalled body is none.
+        let lost = false; // the cache won: the network answer is cancelled
+        let netRes = null;
+        let reader = null;
+        const cancelNetwork = () => {
+          lost = true;
+          if (reader) reader.cancel().catch(() => {});
+          if (netRes && netRes.body && !netRes.bodyUsed) netRes.body.cancel().catch(() => {});
+        };
+        const network = (async () => {
+          // Revalidated: a restored tab or a step back in history would otherwise get an older
+          // build's page from the HTTP cache, and it would pass for the server's answer.
+          const res = await fetch(req, { cache: "no-cache" });
+          netRes = res;
+          if (lost) {
+            cancelNetwork();
+            return null;
+          }
+          if (res.status >= 500) return { res, hash: null };
+          const copy = res.clone();
+          reader = copy.body ? copy.body.getReader() : null;
+          const body = reader ? await readAll(reader) : new ArrayBuffer(0);
+          return { res, hash: res.status === 200 ? await sha256Hex(body) : null };
+        })().catch(() => null); // null: offline, or the body broke off
+        let timer;
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(resolve, NAV_TIMEOUT_MS, "timeout");
+        });
+        let answer = await Promise.race([network, timeout]);
+        clearTimeout(timer);
+        let cached = null;
+        if (answer === "timeout") {
+          cached = await cachedFile("/");
+          if (cached) {
+            cancelNetwork();
+            answer = null;
+          } else {
+            answer = await network; // nothing to fall back to: keep waiting
+          }
+        }
+        const res = answer && answer.res;
+        if (res && res.status < 500) {
+          if (res.status === 200) {
+            // Before the page runs: it may be newer than the cache.
+            const ours = answer.hash === offlineBuild.files["/"][0];
+            noteShell(event.resultingClientId, ours);
+            if (!ours) {
+              // Retired, not only dropped: a server still handing out this build right after (a deploy not yet
+              // everywhere) must not get it downloaded again. Its own shell at "/" lifts this.
+              await retire();
+            } else if (retirements === retirementsBefore) {
+              // This build starts again (a rollback, say): it may be cached once more.
+              try {
+                await caches.delete(retiredCacheName);
+              } catch {
+                // Best-effort.
+              }
+            }
+            event.waitUntil(syncBuildCache());
+          }
+          return res;
+        }
+        cached = cached || (await cachedFile("/"));
+        if (!cached) return res || Response.error();
+        noteShell(event.resultingClientId, true);
+        return cached;
+      })(),
+    );
+    return;
+  }
+
+  if (url.pathname === "/fetch-guard.js") {
+    event.respondWith(
+      (async () => {
+        // A page of this build: its own guard, verified, without waiting on the network.
+        const ours = shellOf(event.clientId);
+        if (ours === true) {
+          const own = await cachedFile("/fetch-guard.js");
+          if (own) return own;
+        }
+        let res = null;
+        try {
+          res = await fetch(req, { cache: "no-cache" }); // must match the revalidated page
+        } catch {
+          // Offline.
+        }
+        if (res && res.status < 500) return res;
+        // Otherwise the cached guard only for a page at "/": that navigation went through this
+        // worker, so a cache still here is its build. A page elsewhere (/@name, /g) may be newer.
+        if (ours === true || (ours === undefined && (await isRootDocument(event.clientId)))) {
+          const cached = await cachedFile("/fetch-guard.js");
+          if (cached) return cached;
+        }
+        return res || Response.error();
+      })(),
+    );
+    return;
+  }
+
+  // Hashed assets and fonts: this build's own files from the cache, the rest from the network.
+  if (url.pathname === "/" || !inBuild(url.pathname)) return;
+  event.respondWith(
+    (async () => {
+      return (await cachedFile(url.pathname)) || fetch(req);
     })(),
   );
 });

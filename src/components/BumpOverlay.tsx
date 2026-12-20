@@ -13,7 +13,7 @@ import { hapticNotify, hapticSuccess, hapticTap } from "../lib/ui/haptics";
 import type { FiatCurrency } from "../lib/currency";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { Movement } from "@secondts/bark";
-import type { WalletClient } from "../lib/wallet/bark";
+import { pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
 import { setBumpReceiving, setPaymentPriority } from "../lib/wallet/paymentPriority";
 import {
   AmountField,
@@ -443,6 +443,7 @@ export default function BumpOverlay({
     // nobody is looking at this payment any more.
     const current = () => sessionRef.current === session && !session.closed;
     let critical = false;
+    let popWatchdog: (() => void) | null = null;
     setSendBusy(true);
     setSendError(null);
     setSentSats(sats);
@@ -470,6 +471,8 @@ export default function BumpOverlay({
       // wallet call (see the prop's comment).
       critical = true;
       onCriticalOpChange?.(true);
+      // As in SendPanel: a slow payment must not hit the worker's default watchdog (walletCall.ts).
+      popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
       try {
         let spender = wallet;
         if (auth !== null) {
@@ -510,6 +513,7 @@ export default function BumpOverlay({
         }
       }
     } finally {
+      popWatchdog?.();
       if (critical) onCriticalOpChange?.(false);
       setSendBusy(false);
       payingRef.current = false;

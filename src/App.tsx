@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import "./App.css";
+import { lazyReady } from "./lib/ui/lazyReady";
 import { encryptMnemonic, loadVault, saveVault } from "./lib/vault/crypto";
 import {
   closeWallet,
@@ -33,7 +34,6 @@ import {
   markDeviceVaultChosen,
 } from "./lib/vault/deviceVault";
 import { PASSWORD_SETUP_EVENT, type PasswordSetupReason } from "./lib/vault/vaultAccess";
-import PasswordSetupSheet from "./components/PasswordSetupSheet";
 import { PasswordMark } from "./components/PasswordMark";
 import { QuillMark } from "./components/QuillMark";
 import { UNLOCK_SHAKE } from "./lib/ui/shake";
@@ -59,17 +59,11 @@ import {
 } from "./lib/backup/backup";
 import { restoreIntentForOnboarding, shouldAttemptRestore } from "./lib/backup/restoreDecision";
 
-import MnemonicGrid from "./components/MnemonicGrid";
-import ImportSeedForm from "./components/ImportSeedForm";
-import Dashboard from "./components/Dashboard";
-import GiftClaimModal from "./components/GiftClaimModal";
-import GiftPasswordModal from "./components/GiftPasswordModal";
+import type { AppShortcut } from "./components/Dashboard";
 import { ErrorCircleIcon, EyeIcon, WarningIcon } from "./components/BannerIcons";
 import { isPasswordStrong, passwordProblem, passwordStrengthLevel } from "./lib/vault/password";
 import { decodeGiftFragment, isGiftPath, type GiftLinkParams } from "./lib/gift/giftLink";
 import { decodeRequestFragment, isRequestPath, type PaymentRequestParams } from "./lib/send/paymentRequest";
-import PaymentRequestPage from "./components/PaymentRequestPage";
-import ProfilePage from "./components/ProfilePage";
 import { handleFromPath } from "./lib/names/handle";
 import {
   clearNeedsSeedBackup,
@@ -81,14 +75,23 @@ import {
 import { describeError } from "./lib/appErrors";
 import { getLang, useT } from "./lib/i18n";
 import { WALLET_OPEN_ELSEWHERE, walletTabLock } from "./lib/wallet/walletTabLock";
-import SkipBackupSheet from "./components/SkipBackupSheet";
-import WalletOpenElsewhereSheet from "./components/WalletOpenElsewhereSheet";
-import DeleteWalletSheet from "./components/DeleteWalletSheet";
 import { isIosBrowserTab, requestPersistentStorage } from "./lib/vault/storageProtection";
-import InstallAppSheet from "./components/InstallAppSheet";
-import Welcome from "./components/Welcome";
 import { hapticError, hapticSuccess, hapticTap } from "./lib/ui/haptics";
 import { sessionEngineMode } from "./lib/refreshEngine/mode";
+
+const Dashboard = lazyReady(() => import("./components/Dashboard"));
+const Welcome = lazyReady(() => import("./components/Welcome"));
+const ImportSeedForm = lazyReady(() => import("./components/ImportSeedForm"));
+const MnemonicGrid = lazyReady(() => import("./components/MnemonicGrid"));
+const GiftClaimModal = lazyReady(() => import("./components/GiftClaimModal"));
+const GiftPasswordModal = lazyReady(() => import("./components/GiftPasswordModal"));
+const PaymentRequestPage = lazyReady(() => import("./components/PaymentRequestPage"));
+const ProfilePage = lazyReady(() => import("./components/ProfilePage"));
+const PasswordSetupSheet = lazyReady(() => import("./components/PasswordSetupSheet"));
+const SkipBackupSheet = lazyReady(() => import("./components/SkipBackupSheet"));
+const WalletOpenElsewhereSheet = lazyReady(() => import("./components/WalletOpenElsewhereSheet"));
+const DeleteWalletSheet = lazyReady(() => import("./components/DeleteWalletSheet"));
+const InstallAppSheet = lazyReady(() => import("./components/InstallAppSheet"));
 
 const AUTO_LOCK_MS = 5 * 60 * 1000;
 // "input" catches virtual-keyboard text entry that iOS Safari doesn't
@@ -103,9 +106,12 @@ const ONCHAIN_BLOAT_FIX_KEY = "btc-wallet-onchain-bloat-fixed-v1";
 // dashboard replaces it (V2 unlock screen only). Only ever spent *after* the
 // wallet is already open, never before the password is verified, so the
 // animation can't claim a success that hasn't happened.
-const UNLOCK_CELEBRATION_MS = 700;
+const UNLOCK_CELEBRATION_MS = 500;
 
-// A lock by hand (the double tap): the unlock screen comes in with the padlock
+// The query keys of the manifest's app shortcuts (public/manifest*.json).
+const APP_SHORTCUTS: readonly AppShortcut[] = ["pay", "scan", "receive"];
+
+// A lock by hand (the lock button): the unlock screen comes in with the padlock
 // still open, this long, and then it closes (the unlock played backwards).
 const LOCK_CLOSE_DELAY_MS = 220;
 
@@ -195,12 +201,19 @@ function App() {
   // Set by the V2 unlock paths only: play the padlock-opening celebration
   // before swapping to the dashboard.
   const celebrateUnlockRef = useRef(false);
+  // Opened from an app shortcut (manifest `shortcuts`): its screen opens once the wallet is.
+  const [shortcut, setShortcut] = useState<AppShortcut | null>(null);
+  // Whether the next unlock screen may ask for the fingerprint by itself, once: true on app open and after an
+  // inactivity lock. A hand lock, a lost worker and any unlock attempt turn it off, so a cancel never loops.
+  const autoBiometricRef = useRef(true);
+  // The fingerprint dialog is open: busy (nothing else may start), but not yet unlocking.
+  const [awaitingFinger, setAwaitingFinger] = useState(false);
+  const biometricPendingRef = useRef(false);
   const lockCloseTimerRef = useRef<number | null>(null);
   // The "skip the backup?" sheet on the backup intro.
   const [skipBackupSheet, setSkipBackupSheet] = useState(false);
   // True only for the very first Dashboard mount right after the user
-  // finishes creating/importing a wallet — gates the onboarding coachmark
-  // tour so returning users unlocking an existing wallet never see it again.
+  // finishes creating/importing a wallet: the setup sheet opens after it.
   const [justOnboarded, setJustOnboarded] = useState(false);
   // v2 beta, iOS browser tab only: "Vytvořit peněženku" / "Mám seed phrase"
   // first shows the add-to-Home-Screen sheet, once per page load. Holds what
@@ -256,6 +269,16 @@ function App() {
     screenRef.current = screen;
     payRequestLinkRef.current = payRequestLink;
   }, [screen, payRequestLink]);
+  // Preload Dashboard while the unlock screen is visible so unlocking renders
+  // it immediately without suspending on a blank frame.
+  useEffect(() => {
+    if (screen.kind === "unlock") void Dashboard.preload().catch(() => {});
+    // The same for the sheets an open wallet can raise (see Dashboard).
+    if (screen.kind === "ready") {
+      void DeleteWalletSheet.preload().catch(() => {});
+      void PasswordSetupSheet.preload().catch(() => {});
+    }
+  }, [screen.kind]);
   // "Odemknout a zaplatit" was tapped while locked: once the wallet opens the
   // send form is prefilled straight away, rather than showing the request
   // sheet a second time. Which route was asked for rides along.
@@ -279,6 +302,17 @@ function App() {
     // screen, instead of staring at the loading spinner for the entire
     // download+instantiation first.
     ensureWasm();
+    const query = new URLSearchParams(window.location.search);
+    const fromShortcut = window.location.pathname === "/" ? APP_SHORTCUTS.find((s) => query.has(s)) : undefined;
+    if (fromShortcut) {
+      // Scrubbed so a later reload is an ordinary open.
+      try {
+        window.history.replaceState(null, "", "/");
+      } catch {
+        /* ignore */
+      }
+      setShortcut(fromShortcut);
+    }
     if (isGiftPath(window.location.pathname)) {
       const decoded = decodeGiftFragment(window.location.hash);
       // Scrub the fragment immediately, before the claim flow even starts —
@@ -335,6 +369,8 @@ function App() {
         localStorage.setItem(ONCHAIN_BLOAT_FIX_KEY, "1");
       }
       // A passwordless gift wallet (deviceVault.ts) counts as a wallet: the unlock screen opens it by itself.
+      // Without a wallet there is nothing to pay from, also not after creating one.
+      if (!hasAnyVault) setShortcut(null);
       setScreen(hasAnyVault ? { kind: "unlock" } : { kind: "onboarding" });
     })();
   }, []);
@@ -396,6 +432,7 @@ function App() {
       // worker, and when that one fails too (offline, its script can't load)
       // its reason used to overwrite the one that actually explains the lock.
       setWorkerLostReason((current) => current ?? reason);
+      autoBiometricRef.current = false;
       setScreen({ kind: "unlock" });
     });
     return () => setWorkerLostHandler(null);
@@ -436,6 +473,7 @@ function App() {
         timer = window.setTimeout(lock, 2000);
         return;
       }
+      autoBiometricRef.current = true;
       setScreen({ kind: "unlock" });
     };
     const scheduleLock = () => {
@@ -769,13 +807,15 @@ function App() {
       giftEncryptionKeyRef.current = backupKeys.encryptionKey;
     }
 
+    const dashboardReady = Dashboard.preload().catch(() => {});
     if (celebrateUnlockRef.current) {
       // The wallet is open for real at this point — this only delays the
-      // swap to the dashboard so the padlock can finish opening.
+      // swap to the dashboard so the padlock can finish opening. Wait for the
+      // Dashboard chunk alongside the timer so flushSync never suspends mid-transition.
       setUnlockOpened(true);
       hapticSuccess();
       const reduced = prefersReducedMotion();
-      await new Promise((r) => setTimeout(r, reduced ? 200 : UNLOCK_CELEBRATION_MS));
+      await Promise.all([new Promise((r) => setTimeout(r, reduced ? 200 : UNLOCK_CELEBRATION_MS)), dashboardReady]);
       const openedWallet = wallet;
       const enter = () => setScreen({ kind: "ready", wallet: openedWallet });
       if (!reduced && !document.hidden && document.startViewTransition) {
@@ -792,6 +832,7 @@ function App() {
         enter();
       }
     } else {
+      await dashboardReady;
       setScreen({ kind: "ready", wallet });
     }
     // initialScan() finds pre-existing onchain history that a fresh
@@ -986,11 +1027,12 @@ function App() {
     [openSession, describeOpenError],
   );
 
-  // The user's own lock (double tap), never an auto-lock: a press, the
+  // The user's own lock (the lock button), never an auto-lock: a press, the
   // dashboard crossfades into a padlock that closes. A plain swap with reduced
   // motion.
   const lockByHand = useCallback(() => {
     if (loadVault() === null && hasDeviceVault()) setDeviceLocked(true);
+    autoBiometricRef.current = false;
     const plain = () => setScreen({ kind: "unlock" });
     if (prefersReducedMotion() || document.hidden) {
       plain();
@@ -1015,7 +1057,13 @@ function App() {
     }
   }, []);
 
-  const unlockBiometric = useCallback(async () => {
+  // `auto`: asked without a tap, so a cancelled or refused dialog just leaves the button, with no error.
+  const unlockBiometric = useCallback(async (auto: boolean) => {
+    // The button stays enabled under the dialog, so a second tap is dropped here.
+    if (biometricPendingRef.current) return;
+    biometricPendingRef.current = true;
+    autoBiometricRef.current = false;
+    setAwaitingFinger(true);
     setJustOnboarded(false);
     setBusy(true);
     setError(null);
@@ -1032,16 +1080,29 @@ function App() {
         setOpenElsewhere(true);
         return;
       }
-      const unwrap = await unlockWithBiometric();
+      let unwrap: Awaited<ReturnType<typeof unlockWithBiometric>>;
+      try {
+        unwrap = await unlockWithBiometric();
+      } catch (e) {
+        if (auto) return;
+        throw e;
+      }
+      setAwaitingFinger(false);
       await openSession({ kind: "bioVault", ...unwrap }, false);
     } catch (e) {
       setError(describeOpenError(e));
     } finally {
+      biometricPendingRef.current = false;
+      setAwaitingFinger(false);
       celebrateUnlockRef.current = false;
       setUnlockOpened(false);
       setBusy(false);
     }
   }, [openSession, describeOpenError]);
+
+  const autoUnlockBiometric = useCallback(() => {
+    if (autoBiometricRef.current) void unlockBiometric(true);
+  }, [unlockBiometric]);
 
   // The wallet of a gift link made without a password (deviceVault.ts). Same open path as the fingerprint ("bioVault"):
   // the worker gets the device key and unwraps the seed, this thread never holds it. Opening it on a later start also
@@ -1185,19 +1246,21 @@ function App() {
   const hasWallet = useMemo(() => loadVault() !== null || hasDeviceVault(), [screen.kind]);
   const payRequestEl =
     payRequestLink && payRequestShown ? (
-      <PaymentRequestPage
-        request={payRequestLink}
-        hasWallet={hasWallet}
-        walletReady={screen.kind === "ready"}
-        onPay={(via) => {
-          if (handOffPayRequest(via)) return;
-          // No session yet: get out of the way so the unlock screen can be
-          // used, and pay straight after it opens.
-          payAfterUnlockRef.current = via;
-          setPayRequestHidden(true);
-        }}
-        onDismiss={() => setPayRequestLink(null)}
-      />
+      <Suspense fallback={null}>
+        <PaymentRequestPage
+          request={payRequestLink}
+          hasWallet={hasWallet}
+          walletReady={screen.kind === "ready"}
+          onPay={(via) => {
+            if (handOffPayRequest(via)) return;
+            // No session yet: get out of the way so the unlock screen can be
+            // used, and pay straight after it opens.
+            payAfterUnlockRef.current = via;
+            setPayRequestHidden(true);
+          }}
+          onDismiss={() => setPayRequestLink(null)}
+        />
+      </Suspense>
     ) : null;
 
   // The public page for a @handle (spendrr.app/@name), mounted in the same two
@@ -1205,20 +1268,22 @@ function App() {
   const profileShown = profileLink !== null && !profileHidden;
   const profileEl =
     profileLink && profileShown ? (
-      <ProfilePage
-        name={profileLink}
-        hasWallet={hasWallet}
-        walletReady={screen.kind === "ready"}
-        onPay={(destination) => {
-          if (screenRef.current.kind === "ready") {
-            setPayRequestHandoff({ destination });
-            setProfileLink(null);
-            return;
-          }
-          setProfileHidden(true);
-        }}
-        onDismiss={() => setProfileLink(null)}
-      />
+      <Suspense fallback={null}>
+        <ProfilePage
+          name={profileLink}
+          hasWallet={hasWallet}
+          walletReady={screen.kind === "ready"}
+          onPay={(destination) => {
+            if (screenRef.current.kind === "ready") {
+              setPayRequestHandoff({ destination });
+              setProfileLink(null);
+              return;
+            }
+            setProfileHidden(true);
+          }}
+          onDismiss={() => setProfileLink(null)}
+        />
+      </Suspense>
     ) : null;
 
   // Gift-link claim (spendrr.app/g#…). Deliberately handled before
@@ -1231,47 +1296,51 @@ function App() {
     return (
       <>
         {liveWallet ? (
-          <Dashboard
-            wallet={liveWallet}
-            onLock={lockByHand}
-            onResetWallet={requestReset}
-            justOnboarded={justOnboarded}
-            usingFallbackChainSource={usingFallbackChainSource}
-            onCriticalOpChange={(active) => {
-              criticalOpRef.current = active;
-            }}
-            giftEncryptionKey={giftEncryptionKeyRef.current}
-            giftClaimActive={true}
-            onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
-          />
+          <Suspense fallback={null}>
+            <Dashboard
+              wallet={liveWallet}
+              onLock={lockByHand}
+              onResetWallet={requestReset}
+              justOnboarded={justOnboarded}
+              usingFallbackChainSource={usingFallbackChainSource}
+              onCriticalOpChange={(active) => {
+                criticalOpRef.current = active;
+              }}
+              giftEncryptionKey={giftEncryptionKeyRef.current}
+              giftClaimActive={true}
+              onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
+            />
+          </Suspense>
         ) : (
           <div className="centered-screen">
             <Brand />
           </div>
         )}
-        <GiftClaimModal
-          gift={giftClaim}
-          liveWallet={liveWallet}
-          onOpenFresh={(mnemonic) => openSession({ kind: "mnemonic", mnemonic }, false, false)}
-          onOpenDevice={async () => {
-            const unwrap = await loadDeviceUnwrap();
-            await openSession({ kind: "bioVault", ...unwrap }, false, false);
-          }}
-          onOpenVault={(password) => {
-            const v = loadVault();
-            return v
-              ? openSession({ kind: "vault", vault: v, password }, false, false)
-              : Promise.reject(new Error(t("Trezor nenalezen.")));
-          }}
-          onDone={() => {
-            try {
-              window.history.replaceState(null, "", "/");
-            } catch {
-              /* ignore */
-            }
-            setGiftClaim(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <GiftClaimModal
+            gift={giftClaim}
+            liveWallet={liveWallet}
+            onOpenFresh={(mnemonic) => openSession({ kind: "mnemonic", mnemonic }, false, false, true)}
+            onOpenDevice={async () => {
+              const unwrap = await loadDeviceUnwrap();
+              await openSession({ kind: "bioVault", ...unwrap }, false, false);
+            }}
+            onOpenVault={(password) => {
+              const v = loadVault();
+              return v
+                ? openSession({ kind: "vault", vault: v, password }, false, false)
+                : Promise.reject(new Error(t("Trezor nenalezen.")));
+            }}
+            onDone={() => {
+              try {
+                window.history.replaceState(null, "", "/");
+              } catch {
+                /* ignore */
+              }
+              setGiftClaim(null);
+            }}
+          />
+        </Suspense>
       </>
     );
   }
@@ -1294,7 +1363,11 @@ function App() {
         </div>
         {payRequestEl}
         {profileEl}
-        {strandedPw && <GiftPasswordModal password={strandedPw} onDone={() => setStrandedPwDismissed(true)} />}
+        {strandedPw && (
+          <Suspense fallback={null}>
+            <GiftPasswordModal password={strandedPw} onDone={() => setStrandedPwDismissed(true)} />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -1338,21 +1411,25 @@ function App() {
       <div className="centered-screen onboarding-screen wl-host">
         <div className="onboarding-glow onboarding-glow-1" />
         <div className="onboarding-glow onboarding-glow-2" />
-        <Welcome
-          busy={busy}
-          onCreate={() => throughInstallGate(startCreate)}
-          onImport={() => throughInstallGate(() => setScreen({ kind: "import" }))}
-        />
-        {installGate && (
-          <InstallAppSheet
-            variant="onboarding"
-            onContinueInBrowser={() => {
-              const { then } = installGate;
-              setInstallGate(null);
-              then();
-            }}
-            onClose={() => setInstallGate(null)}
+        <Suspense fallback={null}>
+          <Welcome
+            busy={busy}
+            onCreate={() => throughInstallGate(startCreate)}
+            onImport={() => throughInstallGate(() => setScreen({ kind: "import" }))}
           />
+        </Suspense>
+        {installGate && (
+          <Suspense fallback={null}>
+            <InstallAppSheet
+              variant="onboarding"
+              onContinueInBrowser={() => {
+                const { then } = installGate;
+                setInstallGate(null);
+                then();
+              }}
+              onClose={() => setInstallGate(null)}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -1387,19 +1464,25 @@ function App() {
           </div>
           {error && <p className="error">{error}</p>}
         </div>
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
         {skipBackupSheet && (
-          <SkipBackupSheet
-            onClose={() => setSkipBackupSheet(false)}
-            onBackup={() => {
-              setSkipBackupSheet(false);
-              setScreen({ kind: "backup-words", mnemonic: screen.mnemonic });
-            }}
-            onSkip={() => {
-              setSkipBackupSheet(false);
-              void openNewWallet(screen.mnemonic, false);
-            }}
-          />
+          <Suspense fallback={null}>
+            <SkipBackupSheet
+              onClose={() => setSkipBackupSheet(false)}
+              onBackup={() => {
+                setSkipBackupSheet(false);
+                setScreen({ kind: "backup-words", mnemonic: screen.mnemonic });
+              }}
+              onSkip={() => {
+                setSkipBackupSheet(false);
+                void openNewWallet(screen.mnemonic, false);
+              }}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -1416,47 +1499,55 @@ function App() {
             <span className="pw-note-tab">{t("Pozor")}</span>
             {t("Jen s nimi obnovíš peněženku. Napiš je na papír a nikomu je neukazuj.")}
           </p>
-          <MnemonicGrid
-            tiles
-            words={words}
-            continueLabel={t("Zapsal jsem si to, pokračovat")}
-            continueDisabled={busy}
-            onContinue={() => {
-              clearNeedsSeedBackup();
-              void openNewWallet(screen.mnemonic, false);
-            }}
-          />
+          <Suspense fallback={null}>
+            <MnemonicGrid
+              tiles
+              words={words}
+              continueLabel={t("Zapsal jsem si to, pokračovat")}
+              continueDisabled={busy}
+              onContinue={() => {
+                clearNeedsSeedBackup();
+                void openNewWallet(screen.mnemonic, false);
+              }}
+            />
+          </Suspense>
           {error && <p className="error">{error}</p>}
         </div>
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
       </div>
     );
   }
 
   if (screen.kind === "import") {
     return (
-      <ImportSeedForm
-        error={error}
-        busy={busy}
-        onCancel={() => {
-          setError(null);
-          setScreen({ kind: "onboarding" });
-        }}
-        onSubmit={async (mnemonic) => {
-          const normalized = mnemonic.trim().toLowerCase().replace(/\s+/g, " ");
-          setBusy(true);
-          try {
-            if (!(await validateMnemonic(normalized))) {
-              setError(t("Neplatná seed phrase."));
-              return;
-            }
+      <Suspense fallback={null}>
+        <ImportSeedForm
+          error={error}
+          busy={busy}
+          onCancel={() => {
             setError(null);
-            setScreen({ kind: "set-password", mnemonic: normalized, isImport: true });
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
+            setScreen({ kind: "onboarding" });
+          }}
+          onSubmit={async (mnemonic) => {
+            const normalized = mnemonic.trim().toLowerCase().replace(/\s+/g, " ");
+            setBusy(true);
+            try {
+              if (!(await validateMnemonic(normalized))) {
+                setError(t("Neplatná seed phrase."));
+                return;
+              }
+              setError(null);
+              setScreen({ kind: "set-password", mnemonic: normalized, isImport: true });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -1472,7 +1563,11 @@ function App() {
           }}
           onSubmit={(password) => finishV2(screen.mnemonic, password, screen.isImport)}
         />
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -1501,15 +1596,21 @@ function App() {
           }}
         />
         {setupReason && (
-          <PasswordSetupSheet
-            reason={setupReason}
-            onDone={() => {
-              setSetupReason(null);
-              walletTabLock.release();
-            }}
-          />
+          <Suspense fallback={null}>
+            <PasswordSetupSheet
+              reason={setupReason}
+              onDone={() => {
+                setSetupReason(null);
+                walletTabLock.release();
+              }}
+            />
+          </Suspense>
         )}
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -1541,9 +1642,15 @@ function App() {
           )}
         </div>
         {showResetConfirm && (
-          <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
+          <Suspense fallback={null}>
+            <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
+          </Suspense>
         )}
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -1565,43 +1672,69 @@ function App() {
           error={error}
           workerLostReason={workerLostReason}
           busy={busy}
+          awaitingFinger={awaitingFinger}
           onSubmit={unlock}
           onReset={requestReset}
-          onBiometric={hasBiometricUnlock() ? unlockBiometric : undefined}
+          onBiometric={hasBiometricUnlock() ? () => void unlockBiometric(false) : undefined}
+          onAutoBiometric={
+            hasBiometricUnlock() && !giftClaim && !strandedPw && !showResetConfirm && !openElsewhere
+              ? autoUnlockBiometric
+              : undefined
+          }
           opened={unlockOpened}
         />
-        {strandedPw && <GiftPasswordModal password={strandedPw} onDone={() => setStrandedPwDismissed(true)} />}
-        {showResetConfirm && (
-          <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
+        {strandedPw && (
+          <Suspense fallback={null}>
+            <GiftPasswordModal password={strandedPw} onDone={() => setStrandedPwDismissed(true)} />
+          </Suspense>
         )}
-        {openElsewhere && <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />}
+        {showResetConfirm && (
+          <Suspense fallback={null}>
+            <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
+          </Suspense>
+        )}
+        {openElsewhere && (
+          <Suspense fallback={null}>
+            <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
+          </Suspense>
+        )}
       </>
     );
   }
 
   return (
     <>
-      <Dashboard
-        wallet={screen.wallet}
-        onLock={lockByHand}
-        onResetWallet={requestReset}
-        justOnboarded={justOnboarded}
-        usingFallbackChainSource={usingFallbackChainSource}
-        onCriticalOpChange={(active) => {
-          criticalOpRef.current = active;
-        }}
-        giftEncryptionKey={giftEncryptionKeyRef.current}
-        giftClaimActive={giftClaim !== null}
-        payRequest={payRequestHandoff}
-        onPayRequestConsumed={() => setPayRequestHandoff(null)}
-        onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
-      />
+      <Suspense fallback={null}>
+        <Dashboard
+          wallet={screen.wallet}
+          onLock={lockByHand}
+          onResetWallet={requestReset}
+          justOnboarded={justOnboarded}
+          usingFallbackChainSource={usingFallbackChainSource}
+          onCriticalOpChange={(active) => {
+            criticalOpRef.current = active;
+          }}
+          giftEncryptionKey={giftEncryptionKeyRef.current}
+          giftClaimActive={giftClaim !== null}
+          shortcut={shortcut}
+          onShortcutConsumed={() => setShortcut(null)}
+          payRequest={payRequestHandoff}
+          onPayRequestConsumed={() => setPayRequestHandoff(null)}
+          onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
+        />
+      </Suspense>
       {payRequestEl}
       {profileEl}
       {setupReason && loadVault() === null && hasDeviceVault() && (
-        <PasswordSetupSheet reason={setupReason} onDone={() => setSetupReason(null)} />
+        <Suspense fallback={null}>
+          <PasswordSetupSheet reason={setupReason} onDone={() => setSetupReason(null)} />
+        </Suspense>
       )}
-      {showResetConfirm && <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />}
+      {showResetConfirm && (
+        <Suspense fallback={null}>
+          <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -1736,9 +1869,11 @@ type UnlockFormProps = {
   onSubmit: (password: string) => void;
   onReset: () => void;
   onBiometric?: () => void;
+  onAutoBiometric?: () => void;
   error: string | null;
   workerLostReason: string | null;
   busy: boolean;
+  awaitingFinger: boolean;
   opened: boolean;
 };
 
@@ -1769,16 +1904,14 @@ function UnlockLock({ state }: { state: "idle" | "busy" | "open" }) {
 // enrolled, password reveal + Caps Lock hint. (The old V1 screen was removed
 // once this one shipped to everyone.)
 // Mostly the plain label, sometimes a greeting by time of day or a welcome back.
-// The emoji sits outside the translated text, so the i18n keys stay plain.
-type UnlockHeading = { text: string; emoji?: string };
-function unlockHeading(): UnlockHeading {
-  const welcome: UnlockHeading = { text: "Vítej zpět", emoji: "👋" };
+function unlockHeading(): string {
+  const welcome = "Vítej zpět";
   const r = Math.random();
-  if (r < 0.3) return { text: "Odemknout peněženku" };
+  if (r < 0.3) return "Odemknout peněženku";
   if (r < 0.6) return welcome;
   const h = new Date().getHours();
-  if (h >= 5 && h < 10) return { text: "Dobré ráno", emoji: "☀️" };
-  if (h >= 18 && h < 23) return { text: "Dobrý večer", emoji: "🌙" };
+  if (h >= 5 && h < 10) return "Dobré ráno";
+  if (h >= 18 && h < 23) return "Dobrý večer";
   return welcome;
 }
 
@@ -1796,16 +1929,13 @@ function DeviceLockScreen({
   onSetPassword: () => void;
 }) {
   const t = useT();
-  const [heading] = useState<UnlockHeading>(() => unlockHeading());
+  const [heading] = useState(unlockHeading);
   return (
     <div className="centered-screen unlock-v2">
       <Brand />
       <UnlockLock state={opened ? "open" : "idle"} />
       <div className="auth-card">
-        <h1>
-          {t(heading.text)}
-          {heading.emoji ? ` ${heading.emoji}` : ""}
-        </h1>
+        <h1>{t(heading)}</h1>
         <div className="stack">
           <button type="button" disabled={disabled} onClick={onUnlock}>
             {t("Odemknout")}
@@ -1826,25 +1956,15 @@ function isAutofillInput(ev: Event): boolean {
   return ev.inputType === "insertReplacementText" || ev.inputType === "";
 }
 
-// Same three dots as the sheets' WaitingDots (sheet/PaySheet.css), restyled in
-// App.css so the unlock screen does not load the sheet module.
-function UnlockDots() {
-  return (
-    <span className="unlock-dots" aria-hidden="true">
-      <span />
-      <span />
-      <span />
-    </span>
-  );
-}
-
 function UnlockForm({
   onSubmit,
   onReset,
   onBiometric,
+  onAutoBiometric,
   error,
   workerLostReason,
   busy,
+  awaitingFinger,
   opened,
 }: UnlockFormProps) {
   const t = useT();
@@ -1852,9 +1972,31 @@ function UnlockForm({
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   // With a biometric credential enrolled, the fingerprint is the one-tap
-  // path and the password field waits behind "Použít heslo". Never
-  // auto-prompted: Safari requires a user gesture for WebAuthn.
+  // path and the password field waits behind "Použít heslo". Asked for by
+  // itself where App allows it (onAutoBiometric); the button stays for a
+  // browser that refuses a prompt without a tap.
   const [usePassword, setUsePassword] = useState(!onBiometric);
+
+  // Only for a page the user is looking at: a hidden or unfocused one waits.
+  useEffect(() => {
+    if (!onAutoBiometric || usePassword) return;
+    let timer: number | undefined;
+    // A zero timeout, not a direct call: a cleanup that runs right away (StrictMode) must be able to cancel it.
+    const attempt = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible" && document.hasFocus()) onAutoBiometric();
+      }, 0);
+    };
+    attempt();
+    window.addEventListener("focus", attempt);
+    document.addEventListener("visibilitychange", attempt);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", attempt);
+      document.removeEventListener("visibilitychange", attempt);
+    };
+  }, [onAutoBiometric, usePassword]);
   const shakeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1865,9 +2007,10 @@ function UnlockForm({
     }
   }, [error]);
 
-  const lockState = opened ? "open" : busy ? "busy" : "idle";
+  const unlocking = busy && !awaitingFinger;
+  const lockState = opened ? "open" : unlocking ? "busy" : "idle";
   // Picked once per mount so the heading does not change while typing.
-  const [heading] = useState<UnlockHeading>(() => unlockHeading());
+  const [heading] = useState(unlockHeading);
 
   const readCapsLock = (e: KeyboardEvent<HTMLInputElement>) => setCapsLock(e.getModifierState("CapsLock"));
 
@@ -1885,7 +2028,7 @@ function UnlockForm({
       <Brand />
       <UnlockLock state={lockState} />
       <div className="auth-card">
-        <h1>{t(heading.text)}{heading.emoji ? ` ${heading.emoji}` : ""}</h1>
+        <h1>{t(heading)}</h1>
         {usePassword && (
           <>
             <div className="unlock-password" ref={shakeRef}>
@@ -1941,18 +2084,11 @@ function UnlockForm({
         <div className="stack">
           {usePassword ? (
             <>
-              <button type="submit" disabled={busy || !password} aria-busy={busy}>
-                {busy ? (
-                  <span className="unlock-waiting">
-                    {t("Odemykám")}
-                    <UnlockDots />
-                  </span>
-                ) : (
-                  t("Odemknout")
-                )}
+              <button type="submit" disabled={busy || !password} aria-busy={unlocking}>
+                {unlocking ? t("Odemykám") : t("Odemknout")}
               </button>
               {onBiometric && (
-                <button type="button" className="secondary" disabled={busy} onClick={onBiometric}>
+                <button type="button" className="secondary" disabled={unlocking} onClick={onBiometric}>
                   <span className="btn-icon-row">
                     <FingerprintIcon />
                     {t("Odemknout otiskem")}
@@ -1962,17 +2098,10 @@ function UnlockForm({
             </>
           ) : (
             <>
-              <button type="button" disabled={busy} aria-busy={busy} onClick={onBiometric}>
+              <button type="button" disabled={unlocking} aria-busy={unlocking} onClick={onBiometric}>
                 <span className="btn-icon-row">
                   <FingerprintIcon />
-                  {busy ? (
-                    <span className="unlock-waiting">
-                      {t("Odemykám")}
-                      <UnlockDots />
-                    </span>
-                  ) : (
-                    t("Odemknout otiskem")
-                  )}
+                  {unlocking ? t("Odemykám") : t("Odemknout otiskem")}
                 </span>
               </button>
               <button type="button" className="unlock-text-link" disabled={busy} onClick={() => setUsePassword(true)}>

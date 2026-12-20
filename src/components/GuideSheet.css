@@ -1,0 +1,48 @@
+/* Guide sheet (GuideSheet.tsx), the setup sheet's rows. Rides on sheet/PaySheet.css; theme tokens only. */
+.gde-heading {
+  align-self: flex-start;
+}
+
+.gde-list {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.gde-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  border-top: var(--border-w) solid var(--border-soft);
+}
+
+.gde-list li:first-child {
+  border-top: none;
+}
+
+.gde-list svg {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--text-h);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gde-title {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.gde-how {
+  font-size: 13px;
+  text-align: right;
+  color: var(--text-dim);
+}

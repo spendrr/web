@@ -12,7 +12,6 @@ import {
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { Balance, LightningInvoice, Movement, OnchainBalance } from "@secondts/bark";
@@ -36,13 +35,13 @@ import {
 } from "../lib/refreshEngine/runner";
 import { hiddenFromHistory, highestMovementId, newestUnseenIncoming } from "../lib/maintenance/refreshHistory";
 import { refreshNoteSafe, type LogKind } from "../lib/refreshEngine/engine";
+import { isScheduledRound } from "../lib/wallet/roundInputs";
 import {
   NO_REFRESHING,
   refreshingSplitsEqual,
   splitRefreshingVtxos,
   type RefreshingSplit,
 } from "../lib/maintenance/refreshingBalance";
-import Coachmark from "./Coachmark";
 
 // Engine log events after which balance/history are worth re-reading.
 const ENGINE_STATE_CHANGING: ReadonlySet<LogKind> = new Set<LogKind>([
@@ -66,17 +65,27 @@ const ENGINE_STATE_CHANGING: ReadonlySet<LogKind> = new Set<LogKind>([
 // lazyReady (not React.lazy): a resolved chunk renders directly instead of
 // suspending, so the first open does not wait out React's 300 ms reveal delay.
 const Settings = lazyReady(() => import("./Settings"));
-const UtilityHub = lazyReady(() => import("./UtilityHub"));
 const QrScannerModal = lazyReady(() => import("./QrScanner"));
 const QrSourceSheet = lazyReady(() => import("./QrSourceSheet"));
 const BtcPriceModal = lazyReady(() => import("./BtcPriceModal"));
 const WhatsNewModal = lazyReady(() => import("./WhatsNewModal"));
 const WalletSetup = lazyReady(() => import("./setup/WalletSetup"));
+const ChatPanel = lazyReady(() => import("./chat/ChatPanel"));
+const BoardSheet = lazyReady(() => import("./BoardSheet"));
+const GiftComposeModal = lazyReady(() => import("./GiftComposeModal"));
+const GiftClaimModal = lazyReady(() => import("./GiftClaimModal"));
+const GiftPasswordModal = lazyReady(() => import("./GiftPasswordModal"));
+const RefreshInfoSheet = lazyReady(() => import("./RefreshInfoSheet"));
+const SeedBackupSheet = lazyReady(() => import("./SeedBackupSheet"));
+const PaymentRequestModal = lazyReady(() => import("./PaymentRequestModal"));
+const ProfileSheet = lazyReady(() => import("./ProfileSheet"));
+const BumpOverlay = lazyReady(() => import("./BumpOverlay"));
 import { lazyReady } from "../lib/ui/lazyReady";
 import { shouldShowWhatsNew, markWhatsNewSeen } from "../lib/whatsNew";
-import { hasSeenHint, markHintSeen, type HintKey } from "../lib/ui/onboardingHints";
+import { onchainPollDelay } from "../lib/onchainPollCadence";
 import { WarningIcon } from "./BannerIcons";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
+import { readLastRates, storeLastRates } from "../lib/ui/lastRates";
 import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
 import { notifyPayment, PUSH_SUBSCRIPTION_EVENT, refreshPushAuthorization, reportExpiryIfMoved } from "../lib/notifications";
 import { hapticNotify, hapticTap } from "../lib/ui/haptics";
@@ -93,9 +102,10 @@ import {
 } from "../lib/wallet/onchainReceiveAddress";
 import { useExitTracker } from "../lib/exit/useExitTracker";
 import { exitMayBeLive } from "../lib/exit/emergencyExit";
-import BoardSheet from "./BoardSheet";
 import ExitHomeCard from "./ExitHomeCard";
 import { exitNotificationHint, exitPushWatchHeight, writeExitNotificationHint } from "../lib/exit/exitNudge";
+// Static on purpose: the emergency exit has to open when the server cannot be
+// reached, so it must not depend on downloading a chunk.
 import ExitSheet from "./ExitSheet";
 import { writeExpiryCopy } from "../lib/expiryCopy";
 import { localeFor, tf, useLang, useT, type Lang } from "../lib/i18n";
@@ -115,22 +125,19 @@ import headerMarkCream from "../assets/header-mark-cream.png";
 import { clearSpendLimitsStatus, refreshSpendLimits } from "../lib/wallet/spendLimitsClient";
 import { describeError, onErrorToast, rawErrorMessage, surfaceError } from "../lib/appErrors";
 import { isOffline, netState, reportNetworkTrouble, useNetState } from "../lib/connectivity/connectivity";
-import GiftComposeModal from "./GiftComposeModal";
-import RefreshInfoSheet from "./RefreshInfoSheet";
-import SeedBackupSheet from "./SeedBackupSheet";
 import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
+import { RefreshFeeWarning } from "./RefreshFeeWarning";
+import { LnurlAuthSheet } from "./LnurlAuthSheet";
+import { parseLnurlAuth, type LnurlAuthRequest } from "../lib/auth/lnurlAuthRequest";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
-import { createTapCounter, TAP_MAX_GAP_MS } from "../lib/ui/tapCounter";
-import PaymentRequestModal from "./PaymentRequestModal";
-import ProfileSheet from "./ProfileSheet";
 import { SetupRow } from "./setup/SetupSheet";
 import { useSetupSteps } from "../lib/setup/useSetupSteps";
 import { setupWorthAutoOpen } from "../lib/setup/setupSteps";
 import { markSetupAfterOnboarding, markSetupAutoOpened, setupAutoOpenDue } from "../lib/setup/setupAutoOpen";
 import ReceiveScreen, { type ReceiveFormat } from "./ReceiveScreen";
-import ChatPanel, { ChatButton } from "./chat/ChatPanel";
+import { ChatButton } from "./chat/ChatButton";
 import { startChat, stopChat } from "../lib/chat/chatClient";
 import { installChatPush, whenSlotPeer } from "../lib/chat/chatPush";
 import { takePendingOpen, takePendingSchedule } from "../lib/chat/pushSlots";
@@ -145,10 +152,7 @@ import { type ActionMenuItem } from "./ActionMenu";
 import { getPendingGiftPassword, hasClaimedGift } from "../lib/gift/giftStore";
 import { giftFromScannedUrl, isGiftPath, type GiftLinkParams } from "../lib/gift/giftLink";
 import { isRequestPath } from "../lib/send/paymentRequest";
-import GiftClaimModal from "./GiftClaimModal";
 import { autoReturnExpiredGifts } from "../lib/gift/giftReclaim";
-import GiftPasswordModal from "./GiftPasswordModal";
-import BumpOverlay from "./BumpOverlay";
 import Avatar from "./Avatar";
 import { isBumpPayEnabled } from "../lib/bump/bump";
 import { isBumpReceiving, isPaymentPriority } from "../lib/wallet/paymentPriority";
@@ -171,6 +175,7 @@ import "./Dashboard.css";
 import "../motion.css";
 
 type View = "home" | "receive" | "send" | "history";
+export type AppShortcut = "pay" | "scan" | "receive";
 
 // The toast island lives in <body>, outside #root, so it stays above sheets.
 function BodyPortal({ children }: { children: ReactNode }) {
@@ -294,13 +299,8 @@ const RECEIVE_WATCH_INTERVAL_MS = 4_000;
 // gaps for a user-initiated call to actually get a turn. Resets to the base
 // interval the moment a cycle succeeds again.
 const RECEIVE_WATCH_BACKOFF_DELAYS_MS = [8_000, 15_000, 30_000, 60_000];
-// Onchain confirmations take ~10 minutes by nature, so this doesn't need
-// anywhere near the Ark watch's cadence — kept on its own slower timer
-// rather than folded into refresh() so it doesn't add an onchain round-trip
-// to every single Ark poll, most of which will find nothing new here.
-// A regtest build (e2e/) mines blocks on demand, so it polls fast to keep the
-// tests from idling; dead code in a deployed build.
-const ONCHAIN_BALANCE_POLL_MS = IS_REGTEST ? 2_000 : 30_000;
+// The on-chain poll's gap (onchainPollCadence.ts) is its own timer, not part of refresh(), so it adds no on-chain
+// round-trip to every Ark poll.
 // The first onchain poll waits for the headline balance. Its sync() scans the
 // onchain addresses over esplora (~6 s) in the same worker FIFO, so started at
 // mount it sat in front of balance() and kept the skeleton up for all of it.
@@ -342,10 +342,7 @@ const QR_WRAP_SKIN = { background: "rgb(255, 255, 255)", borderColor: "rgb(138, 
 // keeps being watched even if the user switches to another view (home, send,
 // history) or back — the previous per-component polling died the moment its
 // component unmounted.
-// Exported so UtilityHub's Point-of-Sale tab can plug into the same watch
-// (see its own PosPanel) — it creates a Lightning invoice exactly like
-// ReceiveScreen does and hands it to this same state via startLightningWatch,
-// rather than reinventing a second poll loop for "was this invoice paid".
+// Exported for the till (PosPanel), which renders the same shape.
 export type PendingReceive =
   | { kind: "lightning"; invoice: LightningInvoice; status: "waiting" | "paid" }
   | { kind: "ark"; address: string; lastSeenMovementId: number | null };
@@ -362,6 +359,8 @@ export default function Dashboard({
   giftClaimActive,
   payRequest,
   onPayRequestConsumed,
+  shortcut,
+  onShortcutConsumed,
 }: {
   wallet: WalletClient;
   onLock: () => void;
@@ -383,6 +382,9 @@ export default function Dashboard({
   // fires once it has been taken, so re-renders can't reopen it.
   payRequest?: { destination: string; amountSats?: number } | null;
   onPayRequestConsumed?: () => void;
+  // An app shortcut: open Send, the camera scanner or Receive, once.
+  shortcut?: AppShortcut | null;
+  onShortcutConsumed?: () => void;
   // True when App.tsx's openWithMnemonic had to fall back to mempool.space
   // because the primary open (against second.tech's own esplora mirror)
   // failed — see walletWorkerGuard.ts's FALLBACK_ESPLORA_ADDRESS. Surfaced
@@ -461,75 +463,6 @@ export default function Dashboard({
       () => setShowSettings(true),
       () => setShowSettings(true),
     );
-  }, []);
-  // Utility hub (sats <-> fiat converter, Point of Sale) —
-  // entered via a right swipe on the lock-gesture-area (below). Still "a
-  // fully separate page, like Settings" in the sense that it has its own
-  // shell/back-button and hides the balance card underneath (see
-  // balanceOnScreen below) — but unlike Settings' instant swap, this one
-  // wanted a smooth slide transition, which needs the incoming page and the
-  // home screen both mounted at once for the duration of the animation
-  // rather than an early return that replaces the whole tree in one frame.
-  // `showUtility` covers the entire time the overlay is in the DOM (opening
-  // through closing); `utilityVisible` is only the on/off-screen CSS state,
-  // decoupled so the overlay can animate *out* before actually unmounting
-  // (see the overlay's onTransitionEnd further down).
-  const [showUtility, setShowUtility] = useState(false);
-  const [utilityVisible, setUtilityVisible] = useState(false);
-  // Reported live: tapping "Zpět do peněženky" as the very first touch right
-  // after the swipe-open needed two taps to register; waiting ~1-2s for the
-  // slide-in to definitely finish before tapping made it work every time —
-  // confirmed by the user, not guessed. That's a hit-testing race, not an
-  // animation-smoothness one (the earlier will-change/backface-visibility
-  // promotion on .utility-hub-overlay didn't fix it on its own): a tap
-  // landing while the transform is still mid-transition can hit-test
-  // against a not-yet-settled compositor frame on some mobile browsers.
-  // `utilitySettled` blocks pointer-events (Dashboard.css) on the overlay
-  // until its OWN transitionend confirms the transform has actually
-  // finished, closing the race outright instead of just reducing its
-  // odds. Starts true (see the reduced-motion branch below) so a user with
-  // no transition never gets stuck unable to tap anything.
-  const [utilitySettled, setUtilitySettled] = useState(true);
-  // transitionend (below) is the fast path for clearing utilitySettled, but
-  // must never be the ONLY way pointer-events get re-enabled on the overlay
-  // — relying on it alone shipped live and got the whole Utility hub stuck
-  // permanently untappable (transitionend just never fired; root cause not
-  // pinned down, and doesn't need to be — an event that might not fire
-  // can't be the sole gate on being able to tap anything at all). This
-  // timer is a hard backstop: unblocks a little after the transition's own
-  // 0.34s (Dashboard.css) no matter what transitionend does.
-  const utilitySettleTimerRef = useRef<number | null>(null);
-  const openUtility = useCallback(() => {
-    setShowUtility(true);
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setUtilitySettled(reducedMotion);
-    if (utilitySettleTimerRef.current !== null) window.clearTimeout(utilitySettleTimerRef.current);
-    if (!reducedMotion) {
-      utilitySettleTimerRef.current = window.setTimeout(() => setUtilitySettled(true), 420);
-    }
-    // Mount off-screen first, then flip to the on-screen transform on the
-    // next painted frame — flipping both in the same render collapses the
-    // transition into a no-op (the element never gets painted at its
-    // starting position, so there's nothing for the browser to animate
-    // *from*). Double rAF, not a single one: one rAF still sometimes lands
-    // before the browser's next actual paint.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => setUtilityVisible(true));
-    });
-  }, []);
-  const closeUtility = useCallback(() => {
-    // Only starts the slide-out; the overlay unmounts itself (setShowUtility
-    // (false)) from its own onTransitionEnd once the animation actually
-    // finishes, so the back button/swipe-back always shows the same
-    // slide-away motion instead of vanishing instantly.
-    setUtilityVisible(false);
-    // ...except under prefers-reduced-motion, where Dashboard.css sets
-    // `transition: none` — no transform is ever "transitioning", so no
-    // transitionend event fires and the overlay would otherwise stay
-    // mounted (invisible, off-screen) forever. Unmount immediately instead.
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setShowUtility(false);
-    }
   }, []);
   // Non-null → Settings opens straight to that section (the gift-recipient
   // seed-backup banner jumps to "seed"). Reset on close.
@@ -611,18 +544,6 @@ export default function Dashboard({
   // heaviest of these — but the scan button is a primary send path and the
   // first-open lag was noticeable, so it's worth warming on idle too.
   // BtcPriceModal stays un-prefetched — it's an easter egg.
-  //
-  // UtilityHub belongs here for the same reason, and missing it was an
-  // actual reported bug, not just a missed optimization: openUtility's
-  // double-rAF "mount off-screen, then flip to on-screen next frame" slide
-  // choreography assumes the overlay is already in the DOM to paint that
-  // first off-screen frame. With `<Suspense fallback={null}>` around it
-  // (see the overlay further down), the very first swipe of a session
-  // renders nothing at all until the chunk finishes loading — no off-screen
-  // frame to flip from, so the slide either pops in with no animation or
-  // (worse) the overlay/back-button mount mid-transition, not yet hydrated
-  // when the first tap lands, needing a second tap to register. Every swipe
-  // after the first works fine because the chunk is then already cached.
   useEffect(() => {
     // Not idle-gated: right after unlock the first tap on the gear is likely,
     // and the idle callback can fire late under that load.
@@ -630,7 +551,21 @@ export default function Dashboard({
     const prefetch = () => {
       void Settings.preload().catch(() => {});
       void QrScannerModal.preload().catch(() => {});
-      void UtilityHub.preload().catch(() => {});
+      // Fetched now so that opening them later needs no network: a failed
+      // chunk load reloads the page, which locks the wallet.
+      for (const screen of [
+        ChatPanel,
+        BoardSheet,
+        GiftComposeModal,
+        GiftClaimModal,
+        GiftPasswordModal,
+        RefreshInfoSheet,
+        SeedBackupSheet,
+        PaymentRequestModal,
+        ProfileSheet,
+      ]) {
+        void screen.preload().catch(() => {});
+      }
     };
     // typeof, not `"requestIdleCallback" in window` — lib.dom.d.ts declares
     // it unconditionally present, which makes TS narrow the `in` check's
@@ -640,9 +575,8 @@ export default function Dashboard({
       // timeout: without it, "idle" means genuinely idle — and right after
       // unlock the main thread/network are busy with balance/history,
       // sync()+maintenance(), backup restore, push-auth refresh, price
-      // fetch, so true idle can take a while to arrive. A swipe into
-      // UtilityHub in that window is exactly the unsmooth-first-swipe case
-      // this prefetch exists to prevent. 400ms forces it to run anyway —
+      // fetch, so true idle can take a while to arrive. 400ms forces it to
+      // run anyway —
       // still off the critical first-paint path, but bounded rather than
       // "whenever the browser feels like it". The chunks are small (a few
       // KB to ~9KB gzip each), so
@@ -654,8 +588,7 @@ export default function Dashboard({
     return () => window.clearTimeout(id);
   }, []);
   // Easter egg on the wordmark: a double-click shows the BTC price chart. A
-  // triple-click does nothing (it used to open the converter, which now
-  // lives in the Utility hub). Native onDoubleClick can't be used here — it
+  // triple-click does nothing. Native onDoubleClick can't be used here — it
   // fires on the 2nd click regardless of whether a 3rd follows. Instead
   // every click is counted, and a short timer (a bit above the OS
   // double-click window) waits to see if another click is still coming
@@ -672,111 +605,11 @@ export default function Dashboard({
       ref.timer = null;
     }, 280);
   }, []);
-  // Manual tap counting, not native onDoubleClick — mobile browsers routinely
-  // eat a double-tap on a plain element as their own zoom gesture instead of
-  // delivering it as a "dblclick" DOM event, which made the lock gesture
-  // silently do nothing on touch devices even though it worked with a mouse.
-  // What counts as a tap (one finger, short, barely moved, near the last one)
-  // lives in tapCounter.ts: drags, holds and two-finger touches must never
-  // add up to a lock. Exactly two taps lock; a third cancels it.
-  const tapCounterRef = useRef(createTapCounter());
-  const lockTimerRef = useRef<number | null>(null);
-  const registerLockTap = useCallback(
-    (taps: number) => {
-      if (lockTimerRef.current !== null) {
-        window.clearTimeout(lockTimerRef.current);
-        lockTimerRef.current = null;
-      }
-      if (taps === 0) return;
-      lockTimerRef.current = window.setTimeout(() => {
-        lockTimerRef.current = null;
-        const two = tapCounterRef.current.count === 2;
-        tapCounterRef.current.reset();
-        if (two) onLock();
-      }, TAP_MAX_GAP_MS);
-    },
-    [onLock],
-  );
-  // Same lock-gesture-area doubles as the entry point into the Utility hub
-  // (converter, map, Pokladna) via a right swipe — v2 only, since
-  // that's where the feature itself lives. Distinguishing a swipe from the
-  // tap counted above needs the same pointerdown/up + horizontal-threshold
-  // approach as the balance card's privacy-swipe (handleBalancePointerDown/
-  // Up below): only a drag clearly longer and more horizontal than vertical
-  // counts as a swipe, so a slightly shaky double-tap never gets eaten as an
-  // aborted swipe attempt and misses the lock gesture.
-  // Separate from the justOnboarded-gated tour above on purpose: that tour
-  // only ever runs once, right after a wallet is created or imported, so an
-  // existing wallet that predates this feature would never see it. This one
-  // shows once to everyone (still v2-only, since that's where the feature
-  // lives) the first time the home screen renders — same
-  // hasSeenHint/markHintSeen flag pattern as onchain-info/qr-copy above.
-  // Declared here (not down by the other one-time hints) because
-  // handleLockAreaPointerUp below needs dismissUtilityHint in its own
-  // useCallback deps — referencing a later `const` from an earlier one in
-  // the same render is a temporal-dead-zone error for anything evaluated
-  // synchronously during render (a deps array is; a callback *body* isn't).
-  const [showUtilityHint, setShowUtilityHint] = useState(() => !hasSeenHint("utility-swipe"));
-  const dismissUtilityHint = useCallback(() => {
-    markHintSeen("utility-swipe");
-    setShowUtilityHint(false);
-  }, []);
-  const lockAreaSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
-  const handleLockAreaPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    tapCounterRef.current.down({
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      t: e.timeStamp,
-      primary: e.isPrimary,
-      button: e.button,
-    });
-    if (e.isPrimary) lockAreaSwipeStartRef.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }, []);
-  const handleLockAreaPointerUp = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      const taps = tapCounterRef.current.up({ id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp });
-      const start = lockAreaSwipeStartRef.current;
-      if (e.isPrimary) lockAreaSwipeStartRef.current = null;
-      if (!start || !e.isPrimary) {
-        registerLockTap(0);
-        return;
-      }
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      if (dx > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        openUtility();
-        dismissUtilityHint();
-        hapticTap();
-        registerLockTap(0);
-        return;
-      }
-      registerLockTap(taps);
-    },
-    [registerLockTap, dismissUtilityHint, openUtility],
-  );
-  // Belt-and-suspenders: with touch-action: none (Dashboard.css) the browser
-  // shouldn't cancel this gesture for its own native panning any more, but a
-  // pointercancel can still happen for unrelated reasons (an incoming call,
-  // the OS's own gesture UI intervening). Without clearing the ref here, a
-  // cancelled first touch would leave a stale start point behind for the
-  // *next* unrelated tap/swipe to be measured against.
-  const handleLockAreaPointerCancel = useCallback(() => {
-    lockAreaSwipeStartRef.current = null;
-    tapCounterRef.current.cancel();
-    registerLockTap(0);
-  }, [registerLockTap]);
   useEffect(() => {
     return () => {
       if (wordmarkClickRef.current.timer !== null) window.clearTimeout(wordmarkClickRef.current.timer);
-      if (lockTimerRef.current !== null) window.clearTimeout(lockTimerRef.current);
-      if (utilitySettleTimerRef.current !== null) window.clearTimeout(utilitySettleTimerRef.current);
     };
   }, []);
-  const wordmarkRef = useRef<HTMLSpanElement>(null);
-  const balanceRef = useRef<HTMLDivElement>(null);
-  const lockGestureAreaRef = useRef<HTMLDivElement>(null);
   // Beta: the worker reads the address as part of the open (bark.ts's
   // openHeldWallet), so it's here before the first render instead of queued
   // behind the post-unlock sync/maintenance calls. Null otherwise; the
@@ -828,6 +661,8 @@ export default function Dashboard({
   const [scanner, setScanner] = useState<"source" | "camera" | null>(null);
   // What the scanner read, for the Send form to fill in once it is open.
   const [scanned, setScanned] = useState<{ raw: string; nonce: number } | null>(null);
+  // LNURL-auth: the login link waiting in its sheet.
+  const [lnurlAuth, setLnurlAuth] = useState<LnurlAuthRequest | null>(null);
   const scannedNonceRef = useRef(0);
   const closeScanner = useCallback(() => setScanner(null), []);
   // The two flows behind the Home buttons' hold-menus. They live here, not
@@ -873,9 +708,8 @@ export default function Dashboard({
     const openSchedule = (id: string) => {
       markChatUsed();
       void startChat(wallet);
-      // Settings and the Utility hub replace or cover the chat; the tap is already consumed.
+      // Settings replaces the chat; the tap is already consumed.
       setShowSettings(false);
-      setShowUtility(false);
       setChatScheduleId(id);
       setChatOpen(true);
     };
@@ -921,6 +755,12 @@ export default function Dashboard({
     setView("send");
     onPayRequestConsumed?.();
   }, [payRequest, onPayRequestConsumed]);
+  useEffect(() => {
+    if (!shortcut) return;
+    if (shortcut === "scan") setScanner("camera");
+    else setView(shortcut === "pay" ? "send" : "receive");
+    onShortcutConsumed?.();
+  }, [shortcut, onShortcutConsumed]);
   // Leaving Send drops the prefill, so returning to it later is a blank
   // form rather than one still holding somebody else's request.
   useEffect(() => {
@@ -1103,85 +943,6 @@ export default function Dashboard({
     return () => window.removeEventListener(PUSH_SUBSCRIPTION_EVENT, follow);
   }, [wallet]);
   const [currency, setCurrency] = useState<FiatCurrency>(getFiatCurrency());
-  // Post-setup onboarding tour: a short, one-time sequence of coachmarks
-  // pointing at the wordmark (price easter egg) and balance card (unit
-  // switch / privacy swipe), shown only right after the user finishes
-  // creating or importing a wallet — see justOnboarded in App.tsx. Each step
-  // has its own localStorage flag (onboardingHints.ts), so it's also safe
-  // against being interrupted mid-sequence.
-  // Fixed priority order, not an array filtered/indexed by a separately
-  // advancing counter — that used to drift out of sync with itself: e.g.
-  // step 1 (logo-price) shown while `rates` was still null excluded
-  // balance-hint from the array entirely, but if `rates` finished loading
-  // by the time that step was dismissed, the *next* render's array now
-  // included balance-hint too, shifting every later index over by one and
-  // silently skipping whatever the stale index used to point at. Deriving
-  // the current step fresh each render from hasSeenHint() directly (first
-  // not-yet-seen step in this list whose own precondition holds) can't
-  // drift, because there's no index to desync from the array's shape.
-  // tourVersion exists only to force a re-render after advanceTour() calls
-  // markHintSeen() — that write doesn't itself trigger React to re-run this.
-  const [tourVersion, setTourVersion] = useState(0);
-  const currentTourStepBase = useMemo((): {
-    key: HintKey;
-    ref: RefObject<HTMLElement | null>;
-    text: string;
-    placement?: "top" | "bottom";
-  } | null => {
-    if (!hasSeenHint("logo-price")) {
-      return { key: "logo-price", ref: wordmarkRef, text: t("Dvojklikem na logo zobrazíš aktuální kurz bitcoinu.") };
-    }
-    // Combined into one step (was two separate ones) — both act on the same
-    // balance card, so splitting them into consecutive coachmarks pointing
-    // at the same element read as redundant. Still gated on rates being
-    // loaded: the currency-switch half is a no-op until then (see
-    // effectivePrimary below), so surfacing it earlier would describe a
-    // gesture that visibly does nothing yet. Not hasSeenHint'd-past just
-    // because rates aren't ready — this pauses the sequence here instead of
-    // falling through to lock-gesture out of order.
-    if (!hasSeenHint("balance-hint")) {
-      return rates !== null
-        ? { key: "balance-hint", ref: balanceRef, text: t("Přejetím zůstatek skryješ, klepnutím přepneš měnu.") }
-        : null;
-    }
-    if (!hasSeenHint("lock-gesture")) {
-      // lock-gesture-area is a tall rectangle stretching toward the bottom
-      // of the screen — the default "bottom" placement would put the bubble
-      // (with the dismiss button) below it, i.e. off-screen, so this step
-      // could never actually be dismissed. See the utility-swipe coachmark
-      // below for the same fix on the same target.
-      return {
-        key: "lock-gesture",
-        ref: lockGestureAreaRef,
-        // One bubble for both gestures of this area (lock, Utility swipe).
-        text: t("Dvojklik zamkne, přejetí doprava otevře Utility."),
-        placement: "top",
-      };
-    }
-    return null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tourVersion is a deliberate recompute trigger, not a real input
-  }, [t, rates, tourVersion]);
-  const advanceTour = useCallback(
-    (key: HintKey) => {
-      markHintSeen(key);
-      // The lock step already introduced the Utility swipe.
-      if (key === "lock-gesture") dismissUtilityHint();
-      setTourVersion((v) => v + 1);
-    },
-    [dismissUtilityHint],
-  );
-
-  // The Přijmout/Odeslat hold-menus have no visible label beyond three faint
-  // dots, so they get one introduction. Deliberately outside the tour array
-  // above: it runs on first setup only, and this gesture is new to wallets
-  // that predate it.
-  const sendButtonRef = useRef<HTMLButtonElement>(null);
-  const receiveButtonRef = useRef<HTMLButtonElement>(null);
-  const [showHoldHint, setShowHoldHint] = useState(() => !hasSeenHint("action-hold"));
-  const dismissHoldHint = useCallback(() => {
-    markHintSeen("action-hold");
-    setShowHoldHint(false);
-  }, []);
   const [pendingReceive, setPendingReceive] = useState<PendingReceive | null>(null);
   const [toast, setToast] = useState<{
     message: string;
@@ -1352,6 +1113,12 @@ export default function Dashboard({
   // payment destination for the Send form, which is opened with it when it is not open yet.
   const handleScanResult = useCallback((raw: string) => {
     setScanner(null);
+    // A login link is not a payment: its own sheet, over whatever is open.
+    const auth = parseLnurlAuth(raw);
+    if (auth) {
+      setLnurlAuth(auth);
+      return;
+    }
     try {
       const gift = giftFromScannedUrl(raw, window.location.origin);
       if (gift) {
@@ -1387,8 +1154,8 @@ export default function Dashboard({
     showToast(t("Nezávislý uzel neodpovídá, exit teď běží přes servery Second."), "danger", undefined, { quiet: true });
   }, [exitOverview.live, exitTracker.chainFallbacks, showToast, t]);
 
-  // Errors reported from anywhere in the app (Settings, gift modals, the
-  // Utility hub) via appErrors.surfaceError() land here as an island toast.
+  // Errors reported from anywhere in the app (Settings, gift modals and
+  // so on) via appErrors.surfaceError() land here as an island toast.
   useEffect(
     () =>
       onErrorToast((event) => {
@@ -1519,6 +1286,7 @@ export default function Dashboard({
           if (!cancelled) {
             setRates(r);
             ratesRef.current = r;
+            storeLastRates(r);
           }
         })
         .catch(() => {
@@ -1680,7 +1448,7 @@ export default function Dashboard({
         ? withTimeout(wallet.pendingRoundStates(), WALLET_CALL_TIMEOUT_MS, t(TIMEOUT_MESSAGE))
             .then((rounds) => {
               // Every pending round ours and locked, or no "+" at all.
-              const safe = refreshNoteSafe(engineSnapshot().state, rounds);
+              const safe = refreshNoteSafe(engineSnapshot().state, rounds.filter((r) => !isScheduledRound(r)));
               setRefreshNoteSafe(safe);
               return safe ? { countedInHeadlineSats: bal.pendingInRoundSats, withheldSats: 0 } : NO_REFRESHING;
             })
@@ -2040,6 +1808,23 @@ export default function Dashboard({
     return () => window.clearTimeout(id);
   }, [balanceKnown, onchainPollReady]);
 
+  // Why the on-chain poll below runs at its fast gap: an exit or a board is running, on-chain money is there to
+  // watch, or the Receive screen is open.
+  const onchainWaiting =
+    exitLive ||
+    boarding ||
+    view === "receive" ||
+    (onchainBalance !== null && (onchainBalance.confirmedSats > 0 || onchainBalance.pendingSats > 0));
+  const onchainWaitingRef = useRef(false);
+  const onchainWaitingEndedAtRef = useRef<number | null>(null);
+  const onchainKickRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const was = onchainWaitingRef.current;
+    onchainWaitingRef.current = onchainWaiting;
+    if (was && !onchainWaiting) onchainWaitingEndedAtRef.current = Date.now();
+    if (!was && onchainWaiting) onchainKickRef.current?.();
+  }, [onchainWaiting]);
+
   // Independent of refresh()/busyRef above — this goes through the same
   // worker queue (see wallet.worker.ts), so it's still serialized against
   // every Ark call, just not gated by the same "skip if a cycle is already
@@ -2053,11 +1838,13 @@ export default function Dashboard({
     // concurrent sync() onto the same worker queue on top of one still
     // running.
     let pollBusy = false;
+    let lastPollAt = 0;
     const poll = async () => {
       // A tap-to-pay payment is in progress: stay out of the worker queue
       // (see paymentPriority.ts). The next tick after it catches up.
       if (pollBusy || isPaymentPriority() || isOffline()) return;
       pollBusy = true;
+      lastPollAt = Date.now();
       // Widens the 25s worker crash-recovery watchdog for this call too
       // (see pushWorkerWatchdogOverride's comment in bark.ts) — without it,
       // a sync() that occasionally runs long would trip that watchdog and
@@ -2107,11 +1894,41 @@ export default function Dashboard({
         popScanActive();
       }
     };
+    // The gap is read again before every tick (onchainPollCadence.ts); a hidden tab skips the tick and the
+    // return to the foreground polls at once when the last one is older than the gap.
+    const delay = () =>
+      onchainPollDelay({
+        regtest: IS_REGTEST,
+        waiting: onchainWaitingRef.current,
+        waitingEndedAt: onchainWaitingEndedAtRef.current,
+        now: Date.now(),
+      });
+    let timer: number | null = null;
+    const loop = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(() => {
+        if (!document.hidden) void poll();
+        loop();
+      }, delay());
+    };
+    const onVisible = () => {
+      if (!document.hidden && Date.now() - lastPollAt >= delay()) void poll();
+    };
+    // A reason to watch just appeared (Receive opened, an exit started): poll now, not at the end of a slow gap.
+    onchainKickRef.current = () => {
+      if (document.hidden) return;
+      if (timer !== null) window.clearTimeout(timer);
+      void poll();
+      loop();
+    };
     poll();
-    const interval = window.setInterval(poll, ONCHAIN_BALANCE_POLL_MS);
+    loop();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      onchainKickRef.current = null;
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [wallet, t, onchainAddress, onchainPollReady]);
 
@@ -2595,7 +2412,7 @@ export default function Dashboard({
   // component always sees the current value, not whatever it was when that
   // particular callback closure was created.
   // The V2 Send page has no balance card either.
-  const balanceOnScreen = view !== "receive" && !(view === "send" && sendPage) && !showSettings && !showUtility && tabVisible;
+  const balanceOnScreen = view !== "receive" && !(view === "send" && sendPage) && !showSettings && tabVisible;
   balanceOnScreenRef.current = balanceOnScreen;
   // The moment the user comes back to a screen showing the balance, reveal
   // whatever payment requestBalanceBump held back while they couldn't see
@@ -2774,42 +2591,6 @@ export default function Dashboard({
   const giftRevealHold = hideBalanceForGiftReveal && !!giftClaimActive;
   giftRevealHoldRef.current = giftRevealHold;
   const displayBalance = giftRevealHold ? 0 : revealedSpendable;
-  // lock-gesture-area (further down) is a fixed height, not flex:1 —
-  // deliberately, see its own comment for the live double-tap bug that
-  // caused. But a fixed height meant a short history (few or zero rows)
-  // left a dead gap between the history card and it: still swipeable/
-  // double-tappable, just visually disconnected from the card it sits
-  // under, and the whole point of "fills under the history card" is that
-  // there's no dead gap left over. Grown by `history.length`, NOT by
-  // measuring live layout/viewport — that's the one axis this can safely
-  // vary on. It's stable for the ~300ms between two taps of a double-tap
-  // (history only changes on an async refresh landing in that exact
-  // window, not on viewport-chrome show/hide, which was the actual
-  // documented failure mode), so this can't reintroduce that bug. 64px
-  // approximates one .history-item row (34px icon + 14px top/bottom
-  // padding + 2px border) — approximate on purpose, since getting it exact
-  // would need a live DOM measurement, i.e. exactly the "moves under your
-  // finger" risk this is avoiding.
-  const missingHistoryRows = RECENT_HISTORY_LIMIT - (giftRevealHold ? 0 : Math.min(history.length, RECENT_HISTORY_LIMIT));
-  const lockGestureAreaHeight = 140 + missingHistoryRows * 64;
-  // With the bottom bar the area must end above it, or the double tap and its coachmark reach under the bar. Capped
-  // against 100svh and the area's offset in the document: neither moves when the browser chrome shows or hides, so
-  // this keeps the "no size change between two taps" rule above. Re-read when the content above it changes size.
-  const [lockAreaTop, setLockAreaTop] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = lockGestureAreaRef.current;
-    const parent = el?.parentElement;
-    if (view !== "home" || !el || !parent) return;
-    const read = () => setLockAreaTop(Math.round(el.getBoundingClientRect().top + window.scrollY));
-    read();
-    const ro = new ResizeObserver(read);
-    for (const child of Array.from(parent.children)) if (child !== el) ro.observe(child);
-    return () => ro.disconnect();
-  }, [view]);
-  const lockGestureAreaMax =
-    lockAreaTop === null
-      ? undefined
-      : `max(140px, calc(100svh - ${lockAreaTop}px - 96px - env(safe-area-inset-bottom)))`;
   // A 6+ digit balance overflows the big balance display's width (it's
   // sized for a comfortable few-digit number, not for scaling down on its
   // own) — step the font size down as the sats balance crosses these
@@ -2826,6 +2607,8 @@ export default function Dashboard({
             ? " balance-main--scale-100k"
             : "";
   const effectivePrimary = rates !== null ? balancePrimary : "sats";
+  // For the small line under the balance only; everything that converts an amount keeps to `rates`.
+  const lineRates = rates ?? readLastRates();
   // The Home buttons' hold-menus, for everyone. The gift sender needs a backup
   // key, since an outgoing gift's reclaim seed has nowhere safe to live without
   // one (see giftStore.ts). An empty array leaves the button an ordinary
@@ -2858,20 +2641,15 @@ export default function Dashboard({
     [t],
   );
 
-  const currentTourStep =
-    justOnboarded && view === "home" && !showSettings && !chatOpen && balance !== null ? currentTourStepBase : null;
-
   // A short info card the first time the home screen is shown
   // during a VTXO refresh. Once per refresh, remembered across reloads, and
   // re-armed only once a loaded balance reports no round at all. Waits for
-  // the home screen to be free of every other sheet, modal and the tour.
+  // the home screen to be free of every other sheet and modal.
   const [refreshSheet, setRefreshSheet] = useState<{ amountSats: number; withheld: boolean } | null>(null);
   const refreshingTotalSats = refreshing.countedInHeadlineSats + refreshing.withheldSats;
   const homeIsFree =
     view === "home" &&
     !showSettings &&
-    !showUtility &&
-    !currentTourStep &&
     !giftOpen &&
     !requestOpen &&
     !profileOpen &&
@@ -2881,7 +2659,8 @@ export default function Dashboard({
     !showBoardConfirm &&
     !showPriceEasterEgg &&
     !seedBackupSheet &&
-    !setupOpen;
+    !setupOpen &&
+    !lnurlAuth;
   useEffect(() => {
     if (balance === null) return;
     if (balance.pendingInRoundSats === 0) {
@@ -2912,25 +2691,23 @@ export default function Dashboard({
     return () => window.clearTimeout(id);
   }, [balance, refreshingTotalSats, refreshing.withheldSats, refreshSheet, homeIsFree]);
 
-  // System back: a sub-screen to home, the Utility overlay slides away.
+  // System back: a sub-screen to home.
   useBackLayer(view !== "home", () => {
     if (view === "history") setView("home");
     else if (view !== "home") navigate("home", view);
   });
-  useBackLayer(showUtility && utilityVisible, closeUtility);
   // Not during a gift recipient's first session (claim, reveal, password sheet): that is already a lot.
   const setupSheetAllowed =
     balance !== null && homeIsFree && !refreshSheet && !giftClaimActive && !pendingGiftPw;
   // The setup sheet opens by itself once after onboarding and once on the first Home Screen open, never on a
-  // schedule (setupAutoOpen.ts), and only after every one-time hint on the home screen is done.
+  // schedule (setupAutoOpen.ts).
   useEffect(() => {
     if (justOnboarded) markSetupAfterOnboarding();
   }, [justOnboarded]);
   const setupTriedRef = useRef(false);
-  const setupAutoAllowed = setupSheetAllowed && !showUtilityHint && !showHoldHint;
   const setupSteps = setup.steps;
   useEffect(() => {
-    if (!setupAutoAllowed || setupTriedRef.current || !setupSteps) return;
+    if (!setupSheetAllowed || setupTriedRef.current || !setupSteps) return;
     const standalone = isStandalone();
     if (getPendingGiftPassword() !== null || !setupAutoOpenDue(standalone) || !setupWorthAutoOpen(setupSteps)) return;
     const id = window.setTimeout(() => {
@@ -2938,7 +2715,7 @@ export default function Dashboard({
       openSetup();
     }, 2500);
     return () => window.clearTimeout(id);
-  }, [setupAutoAllowed, setupSteps, openSetup]);
+  }, [setupSheetAllowed, setupSteps, openSetup]);
 
   const exitSheet = showExitSheet ? (
     <ExitSheet
@@ -3041,7 +2818,7 @@ export default function Dashboard({
       <header className="dashboard-header">
         {/* The 3D mark replaces the wordmark. Two renders, one per theme
             (dark ink on light, cream on dark); Dashboard.css shows the right one. */}
-        <span className="header-mark" ref={wordmarkRef} onClick={handleWordmarkClick}>
+        <span className="header-mark" onClick={handleWordmarkClick}>
           <img className="header-mark-img header-mark-ink" src={headerMarkInk} width={47} height={37} alt="Spendrr" draggable={false} />
           <img className="header-mark-img header-mark-cream" src={headerMarkCream} width={47} height={36} alt="" aria-hidden="true" draggable={false} />
         </span>
@@ -3062,28 +2839,36 @@ export default function Dashboard({
       {view === "home" && (
         <BodyPortal>
           {/* Two actions, icon and label side by side, so the dock reads as buttons and not as tabs.
-              Home only: History has its own back button. While the Utility overlay is mounted the
-              dock drops below it (and goes inert), so the overlay slides over it and uncovers it. */}
-          <div className={`bottom-bar-wrap${showUtility ? " bottom-bar-wrap--under" : ""}`} inert={showUtility}>
-            <div className="bottom-bar" role="toolbar" aria-label={t("Nabídka")}>
-              {chatOn && (
-                <ChatButton
-                  className="bottom-bar-btn"
-                  caption={<span className="bottom-bar-label">{t("Zprávy")}</span>}
-                  onOpen={() => {
-                    markChatUsed();
-                    void startChat(wallet);
-                    setChatOpen(true);
-                  }}
-                  label={t("Zprávy")}
-                />
-              )}
-              {chatOn && <span className="bottom-bar-sep" aria-hidden="true" />}
-              <button className="bottom-bar-btn bottom-bar-gear" onClick={openSettings} aria-haspopup="dialog">
-                <span className="cht-btn-icon">
-                  <GearIcon />
-                </span>
-                <span className="bottom-bar-label">{t("Nastavení")}</span>
+              Home only: History has its own back button. */}
+          <div className="bottom-bar-wrap">
+            <div className="bottom-dock" role="toolbar" aria-label={t("Nabídka")}>
+              <div className="bottom-bar">
+                {chatOn && (
+                  <ChatButton
+                    className="bottom-bar-btn"
+                    caption={<span className="bottom-bar-label">{t("Zprávy")}</span>}
+                    onOpen={() => {
+                      markChatUsed();
+                      void startChat(wallet);
+                      setChatOpen(true);
+                    }}
+                    label={t("Zprávy")}
+                  />
+                )}
+                {chatOn && <span className="bottom-bar-sep" aria-hidden="true" />}
+                <button className="bottom-bar-btn bottom-bar-gear" onClick={openSettings} aria-haspopup="dialog">
+                  <span className="cht-btn-icon">
+                    <GearIcon />
+                  </span>
+                  <span className="bottom-bar-label">{t("Nastavení")}</span>
+                </button>
+              </div>
+              {/* Beside the pill, not in it: the pill goes somewhere, this does something. */}
+              <button className="bottom-lock" onClick={onLock} aria-label={t("Zamknout")} title={t("Zamknout")}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+                  <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+                </svg>
               </button>
             </div>
           </div>
@@ -3104,7 +2889,6 @@ export default function Dashboard({
       {view !== "receive" && !(view === "send" && sendPage) && (
         <div
           className="balance-card"
-          ref={balanceRef}
           onPointerDown={handleBalancePointerDown}
           onPointerUp={handleBalancePointerUp}
         >
@@ -3140,7 +2924,7 @@ export default function Dashboard({
                     </>
                   )}
                 </div>
-                {rates !== null && (
+                {lineRates !== null && (
                   <div
                     key={`secondary-${effectivePrimary}`}
                     className={`balance-fiat${showBalanceEnter ? " balance-enter-fiat" : showBalanceSwap ? " balance-secondary-swap" : ""}${showBalanceBump ? " balance-bump" : ""}`}
@@ -3152,7 +2936,7 @@ export default function Dashboard({
                         text={
                           effectivePrimary === "fiat"
                             ? `${displayBalance.toLocaleString(localeFor(lang))} sats`
-                            : `≈ ${formatFiat(satsToFiat(displayBalance, rates[currency]), currency)}`
+                            : `≈ ${formatFiat(satsToFiat(displayBalance, lineRates[currency]), currency)}`
                         }
                         animate={showBalanceBump}
                         direction={bumpDirection}
@@ -3386,6 +3170,8 @@ export default function Dashboard({
         </div>
       )}
 
+      {view === "home" && <RefreshFeeWarning wallet={wallet} onExit={() => setShowExitSheet(true)} />}
+
       {view === "home" && (
         <ExitHomeCard
           tracker={exitTracker}
@@ -3404,8 +3190,6 @@ export default function Dashboard({
               icon={<ReceiveArrowIcon />}
               onClick={() => navigate("receive", "receive")}
               menu={receiveMenu}
-              innerRef={receiveButtonRef}
-              onMenuOpen={dismissHoldHint}
             />
             <button
               type="button"
@@ -3424,24 +3208,8 @@ export default function Dashboard({
               // target is dropped whole, so it slides like Receive instead.
               onClick={() => navigate("send", sendPage ? undefined : "send")}
               menu={sendMenu}
-              innerRef={sendButtonRef}
-              onMenuOpen={dismissHoldHint}
             />
           </nav>
-          {/* The hold gesture has no label of its own, so it gets exactly
-              one introduction, once, on the button that has the most behind
-              it: Odeslat where the gift sender is on, otherwise Přijmout (its
-              menu is there for everyone). Held back until the balance has
-              actually loaded so it doesn't land on a skeleton screen, and
-              behind the Utility hub's own hint. */}
-          {showHoldHint && balanceLoaded && !chatOpen && !currentTourStep && !showUtilityHint && (
-            <Coachmark
-              targetRef={sendMenu.length > 0 ? sendButtonRef : receiveButtonRef}
-              text={t("Podrž tlačítko a objeví se víc možností.")}
-              placement="top"
-              onDismiss={dismissHoldHint}
-            />
-          )}
 
           {/* Passive "tap two phones together to pay" — only while Home is
               actually showing (per its own design: it should never listen
@@ -3452,17 +3220,19 @@ export default function Dashboard({
               from Settings back to Home already re-renders Dashboard, so a
               plain read here is enough to pick that up. */}
           {designVersion === "v2" && isBumpPayEnabled() && address && (
-            <BumpOverlay
-              wallet={wallet}
-              myAddress={address}
-              spendable={spendable}
-              rates={rates}
-              currency={currency}
-              onSent={refresh}
-              onSentBump={requestBalanceBump}
-              onCriticalOpChange={onCriticalOpChange}
-              paused={chatOpen}
-            />
+            <Suspense fallback={null}>
+              <BumpOverlay
+                wallet={wallet}
+                myAddress={address}
+                spendable={spendable}
+                rates={rates}
+                currency={currency}
+                onSent={refresh}
+                onSentBump={requestBalanceBump}
+                onCriticalOpChange={onCriticalOpChange}
+                paused={chatOpen}
+              />
+            </Suspense>
           )}
 
           <div className="recent-activity">
@@ -3483,27 +3253,6 @@ export default function Dashboard({
             />
           </div>
 
-          {/* A fixed-size rectangle right below the history card, not a
-              flex:1 area stretched to fill the viewport — the header has no
-              lock button, so this is the only on-demand way to lock, and a
-              variable-sized/positioned target (shifting with content
-              length or, on mobile, the browser chrome showing/hiding
-              between taps) made the double-tap land inconsistently.
-              Manual tap counting (tapCounter.ts), not native
-              onDoubleClick: on touch devices a double-tap on a
-              plain element is routinely consumed by the browser's own
-              double-tap-to-zoom gesture instead of ever reaching the page as
-              a "dblclick" event, which made this silently do nothing on
-              phones despite working fine with a mouse. */}
-          <div
-            className="lock-gesture-area"
-            ref={lockGestureAreaRef}
-            style={{ height: lockGestureAreaHeight, maxHeight: lockGestureAreaMax }}
-            onPointerDown={handleLockAreaPointerDown}
-            onPointerUp={handleLockAreaPointerUp}
-            onPointerCancel={handleLockAreaPointerCancel}
-            aria-hidden="true"
-          />
         </>
       ) : (
         <div
@@ -3560,6 +3309,7 @@ export default function Dashboard({
                 onCriticalOpChange={onCriticalOpChange}
                 initialDestination={sendPrefill?.destination}
                 initialAmountSats={sendPrefill?.amountSats}
+                onLnurlAuth={setLnurlAuth}
                 onExit={() => navigate("home")}
               />
             )}
@@ -3576,6 +3326,17 @@ export default function Dashboard({
         </div>
       )}
       <RecordSealSheet />
+      {lnurlAuth && (
+        <LnurlAuthSheet
+          key={lnurlAuth.k1}
+          req={lnurlAuth}
+          onClose={() => setLnurlAuth(null)}
+          onDone={(message) => {
+            setLnurlAuth(null);
+            showToast(message, "success", undefined, { quiet: true });
+          }}
+        />
+      )}
       {showPriceEasterEgg && (
         <Suspense fallback={null}>
           <BtcPriceModal currency={currency} onClose={() => setShowPriceEasterEgg(false)} />
@@ -3592,64 +3353,72 @@ export default function Dashboard({
         </Suspense>
       )}
       {giftOpen && giftEncryptionKey && (
-        <GiftComposeModal
-          wallet={wallet}
-          spendable={spendable}
-          encryptionKey={giftEncryptionKey}
-          rates={rates}
-          onClose={() => setGiftOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <GiftComposeModal
+            wallet={wallet}
+            spendable={spendable}
+            encryptionKey={giftEncryptionKey}
+            rates={rates}
+            onClose={() => setGiftOpen(false)}
+          />
+        </Suspense>
       )}
       {requestOpen && (
-        <PaymentRequestModal wallet={wallet} address={address} rates={rates} onClose={() => setRequestOpen(false)} />
+        <Suspense fallback={null}>
+          <PaymentRequestModal wallet={wallet} address={address} rates={rates} onClose={() => setRequestOpen(false)} />
+        </Suspense>
       )}
       {profileOpen && (
-        <ProfileSheet wallet={wallet} address={address} onClose={() => setProfileOpen(false)} />
+        <Suspense fallback={null}>
+          <ProfileSheet wallet={wallet} address={address} onClose={() => setProfileOpen(false)} />
+        </Suspense>
       )}
       {chatOpen && chatOn && (
-        <ChatPanel
-          wallet={wallet}
-          initialPeer={chatPeer}
-          initialScheduleId={chatScheduleId}
-          history={history}
-          spendable={spendable}
-          rates={rates}
-          currency={currency}
-          onClose={() => {
-            setChatOpen(false);
-            setChatPeer(null);
-            setChatScheduleId(null);
-          }}
-          onOpenProfile={() => {
-            setChatOpen(false);
-            setProfileOpen(true);
-          }}
-          onPaid={() => void refresh()}
-          onCriticalOpChange={onCriticalOpChange}
-          onPayDestination={(target) => {
-            // The ordinary Send form, prefilled: it checks the destination
-            // and shows its frozen confirm screen like for any other payment.
-            setChatOpen(false);
-            prefillNonceRef.current += 1;
-            setSendPrefill({ ...target, nonce: prefillNonceRef.current });
-            setScanner(null);
-            setView("send");
-          }}
-          onClaimGift={(gift) => {
-            setChatOpen(false);
-            if (!hasClaimedGift(gift.id)) setChatGift(gift);
-          }}
-          renderMovement={(m, close) => (
-            <ChatTxDetail
-              movement={m}
-              history={history}
-              currency={currency}
-              balanceHidden={balanceHidden}
-              wallet={wallet}
-              onClose={close}
-            />
-          )}
-        />
+        <Suspense fallback={null}>
+          <ChatPanel
+            wallet={wallet}
+            initialPeer={chatPeer}
+            initialScheduleId={chatScheduleId}
+            history={history}
+            spendable={spendable}
+            rates={rates}
+            currency={currency}
+            onClose={() => {
+              setChatOpen(false);
+              setChatPeer(null);
+              setChatScheduleId(null);
+            }}
+            onOpenProfile={() => {
+              setChatOpen(false);
+              setProfileOpen(true);
+            }}
+            onPaid={() => void refresh()}
+            onCriticalOpChange={onCriticalOpChange}
+            onPayDestination={(target) => {
+              // The ordinary Send form, prefilled: it checks the destination
+              // and shows its frozen confirm screen like for any other payment.
+              setChatOpen(false);
+              prefillNonceRef.current += 1;
+              setSendPrefill({ ...target, nonce: prefillNonceRef.current });
+              setScanner(null);
+              setView("send");
+            }}
+            onClaimGift={(gift) => {
+              setChatOpen(false);
+              if (!hasClaimedGift(gift.id)) setChatGift(gift);
+            }}
+            renderMovement={(m, close) => (
+              <ChatTxDetail
+                movement={m}
+                history={history}
+                currency={currency}
+                balanceHidden={balanceHidden}
+                wallet={wallet}
+                onClose={close}
+              />
+            )}
+          />
+        </Suspense>
       )}
       {scanner === "source" && (
         <Suspense fallback={null}>
@@ -3666,147 +3435,75 @@ export default function Dashboard({
         </Suspense>
       )}
       {chatGift && (
-        <GiftClaimModal
-          gift={chatGift}
-          liveWallet={wallet}
-          // A session is open, so the modal claims straight into it and never
-          // asks to create or unlock a wallet.
-          onOpenFresh={() => Promise.reject(new Error("wallet already open"))}
-          onOpenVault={() => Promise.reject(new Error("wallet already open"))}
-          onOpenDevice={() => Promise.reject(new Error("wallet already open"))}
-          onDone={() => {
-            setChatGift(null);
-            void refresh();
-          }}
-        />
+        <Suspense fallback={null}>
+          <GiftClaimModal
+            gift={chatGift}
+            liveWallet={wallet}
+            // A session is open, so the modal claims straight into it and never
+            // asks to create or unlock a wallet.
+            onOpenFresh={() => Promise.reject(new Error("wallet already open"))}
+            onOpenVault={() => Promise.reject(new Error("wallet already open"))}
+            onOpenDevice={() => Promise.reject(new Error("wallet already open"))}
+            onDone={() => {
+              setChatGift(null);
+              void refresh();
+            }}
+          />
+        </Suspense>
       )}
-      {seedBackupSheet && <SeedBackupSheet onClose={() => setSeedBackupSheet(false)} />}
+      {seedBackupSheet && (
+        <Suspense fallback={null}>
+          <SeedBackupSheet onClose={() => setSeedBackupSheet(false)} />
+        </Suspense>
+      )}
       {setupOpen && (
         <Suspense fallback={null}>
           <WalletSetup wallet={wallet} address={address} setup={setup} onClose={() => setSetupOpen(false)} />
         </Suspense>
       )}
       {refreshSheet && (
-        <RefreshInfoSheet
-          amountSats={refreshSheet.amountSats}
-          withheld={refreshSheet.withheld}
-          onClose={() => setRefreshSheet(null)}
-        />
+        <Suspense fallback={null}>
+          <RefreshInfoSheet
+            amountSats={refreshSheet.amountSats}
+            withheld={refreshSheet.withheld}
+            onClose={() => setRefreshSheet(null)}
+          />
+        </Suspense>
       )}
       {pendingGiftPw && (
-        <GiftPasswordModal
-          password={pendingGiftPw}
-          onDone={() => {
-            // Dismiss only — "Uložil jsem si ho" is not proof they actually
-            // did. The stored copy is cleared only where the correct password
-            // was actually typed and verified: a successful password unlock
-            // (App.tsx), a password change, a biometric enrolment or a seed
-            // reveal (all three in Settings). Until one of those happens it
-            // survives any number of further locks, same safety net as the
-            // unlock-screen version of this prompt.
-            setPendingGiftPw(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <GiftPasswordModal
+            password={pendingGiftPw}
+            onDone={() => {
+              // Dismiss only — "Uložil jsem si ho" is not proof they actually
+              // did. The stored copy is cleared only where the correct password
+              // was actually typed and verified: a successful password unlock
+              // (App.tsx), a password change, a biometric enrolment or a seed
+              // reveal (all three in Settings). Until one of those happens it
+              // survives any number of further locks, same safety net as the
+              // unlock-screen version of this prompt.
+              setPendingGiftPw(null);
+            }}
+          />
+        </Suspense>
       )}
       {showBoardConfirm && onchainBalance && (
-        <BoardSheet
-          wallet={wallet}
-          amountSats={onchainBalance.confirmedSats}
-          busy={boarding}
-          error={boardError}
-          exitLive={exitLive}
-          onConfirm={confirmBoard}
-          onClose={() => {
-            setShowBoardConfirm(false);
-            setBoardError(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <BoardSheet
+            wallet={wallet}
+            amountSats={onchainBalance.confirmedSats}
+            busy={boarding}
+            error={boardError}
+            exitLive={exitLive}
+            onConfirm={confirmBoard}
+            onClose={() => {
+              setShowBoardConfirm(false);
+              setBoardError(null);
+            }}
+          />
+        </Suspense>
       )}
       {exitSheet}
-      {currentTourStep && (
-        <Coachmark
-          key={currentTourStep.key}
-          targetRef={currentTourStep.ref}
-          text={currentTourStep.text}
-          placement={currentTourStep.placement}
-          onDismiss={() => advanceTour(currentTourStep.key)}
-        />
-      )}
-      {/* For wallets that went through the tour before the swipe existed. A new
-          wallet sees the same text in the tour's lock step, which marks this
-          one as seen, so it never shows here right after onboarding (the tour
-          waits for the balance, and this would jump in first, then vanish). */}
-      {showUtilityHint && !justOnboarded && balanceLoaded && view === "home" && !showSettings && !chatOpen && !currentTourStep && (
-        <Coachmark
-          key="utility-swipe"
-          targetRef={lockGestureAreaRef}
-          placement="top"
-          text={t("Dvojklik zamkne, přejetí doprava otevře Utility.")}
-          onDismiss={() => {
-            // Same text as the tour's lock step, so that one is covered too.
-            markHintSeen("lock-gesture");
-            dismissUtilityHint();
-          }}
-        />
-      )}
-      {showUtility && (
-        // A fixed full-screen overlay, not the early-return Settings uses —
-        // that's what lets it slide over the still-mounted home screen
-        // instead of swapping the whole tree in one frame. `utilityVisible`
-        // toggles the on/off-screen transform (see openUtility/closeUtility
-        // above); onTransitionEnd unmounts it (setShowUtility(false)) only
-        // once the slide-out animation has actually finished, and only for
-        // the overlay's own transform — transitionend bubbles, and the
-        // mode-toggle pill inside UtilityHub animates its own transform on
-        // every tab switch, which would otherwise fire this early.
-        //
-        // Suspense wraps only <UtilityHub/> below, NOT this div — it used to
-        // wrap the whole overlay, which meant that until the lazy chunk
-        // resolved, this div (the thing that actually carries the slide
-        // transform) never rendered at all. openUtility's double-rAF
-        // "mount off-screen, flip on-screen next frame" choreography had
-        // nothing to mount, so a swipe landing before the chunk finished
-        // loading (still possible even with the bounded prefetch — a slow
-        // connection, or a swipe within the prefetch's own 400ms window)
-        // either popped in with no animation or, worse, the overlay/back
-        // button mounted mid-swipe not yet hydrated, needing a second tap.
-        // The overlay itself has a solid `background: var(--bg)`
-        // (Dashboard.css), so keeping it outside Suspense means the slide
-        // always animates smoothly — worst case the panel arrives a beat
-        // before its content does, never before the animation itself.
-        <div
-          className={`utility-hub-overlay${utilityVisible ? " utility-hub-overlay--visible" : ""}${utilitySettled ? " utility-hub-overlay--settled" : ""}`}
-          onTransitionEnd={(e) => {
-            if (e.target !== e.currentTarget || e.propertyName !== "transform") return;
-            if (!utilityVisible) {
-              setShowUtility(false);
-            } else {
-              // The open (slide-in) transition just genuinely finished —
-              // see utilitySettled's own comment above for why taps are
-              // blocked (pointer-events, Dashboard.css) until this fires
-              // (or the backstop timer does, whichever comes first).
-              if (utilitySettleTimerRef.current !== null) {
-                window.clearTimeout(utilitySettleTimerRef.current);
-                utilitySettleTimerRef.current = null;
-              }
-              setUtilitySettled(true);
-            }
-          }}
-        >
-          <Suspense fallback={null}>
-            <UtilityHub
-              onClose={closeUtility}
-              wallet={wallet}
-              rates={rates}
-              currency={currency}
-              pendingReceive={pendingReceive}
-              onInvoiceCreated={startLightningWatch}
-              onCancelLightningWatch={cancelLightningWatch}
-              onInvoiceCopied={() => showToast(t("Faktura zkopírována"), "neutral")}
-            />
-          </Suspense>
-        </div>
-      )}
     </div>
   );
 }

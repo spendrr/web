@@ -3,8 +3,6 @@
 // whose reply got lost must adopt that version on the next upload instead of
 // latching uploads off as a conflict.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-// The single-request upload (put) is the beta (V2) path; the V1 flow is in tests/backupLostCommit.v1.test.ts.
-vi.mock("../src/lib/ui/designVersion", () => ({ getDesignVersion: () => "v2" }));
 
 vi.mock("../src/lib/wallet/bark", () => ({ maintenanceWithDeadline: vi.fn() }));
 vi.mock("../src/lib/maintenance/maintenanceSuppress", () => ({ isMaintenanceSuppressed: () => false }));
@@ -12,7 +10,8 @@ type Stores = Record<string, { keyPath: null; indexes: []; records: { key: unkno
 const store = (...keys: string[]) => ({ keyPath: null, indexes: [] as [], records: keys.map((key) => ({ key, value: 1 })) });
 let localArk: Stores = {};
 let serverPlaintext = "{}";
-vi.mock("../src/lib/backup/backupStore", () => ({
+vi.mock("../src/lib/backup/backupStore", async (importOriginal) => ({
+  untagValue: (await importOriginal<typeof import("../src/lib/backup/backupStore")>()).untagValue,
   ARK_DB_NAME: "ark",
   ONCHAIN_DB_NAME: "onchain",
   dumpDatabase: async (name: string) => (name === "ark" ? { name, version: 1, stores: localArk } : null),
@@ -127,6 +126,43 @@ describe("findMissingLocally", () => {
   it("counts a store or database missing locally", () => {
     expect(findMissingLocally({ ark: db({ v: store() }), onchain: null }, { ark: db({}), onchain: null })).toBe("ark/v");
     expect(findMissingLocally({ ark: null, onchain: null, gifts: db({}) }, { ark: null, onchain: null })).toBe("gifts");
+  });
+});
+
+// Round states as bark 0.9.3 stores them: JSON bytes under `data`.
+describe("findMissingLocally and scheduled refreshes", () => {
+  const round = (key: string, state: unknown) => ({
+    key,
+    value: { pk: [1], data: [...new TextEncoder().encode(JSON.stringify(state))] },
+  });
+  const pending = (scheduled_height: number | null, extra: object = {}) => ({
+    flow: { NonInteractivePending: { unlock_hash: "00", scheduled_height } },
+    new_vtxos: [],
+    sent_forfeit_sigs: false,
+    ...extra,
+  });
+  const missing = (value: unknown, storeName = "bark.v1.5") => {
+    const stores = (records: { key: unknown; value: unknown }[]): Stores => ({
+      [storeName]: { keyPath: null, indexes: [], records },
+    });
+    return findMissingLocally(
+      { ark: db(stores([round("old", value)])), onchain: null },
+      { ark: db(stores([round("new", pending(900))])), onchain: null },
+    );
+  };
+
+  it("does not count a scheduled refresh the server has not run", () => {
+    expect(missing(pending(800))).toBeNull();
+  });
+  it("counts every other round state", () => {
+    expect(missing(pending(null))).toBe("ark/bark.v1.5 (1)");
+    expect(missing(pending(800, { sent_forfeit_sigs: true }))).toBe("ark/bark.v1.5 (1)");
+    expect(missing(pending(800, { new_vtxos: ["vtxo"] }))).toBe("ark/bark.v1.5 (1)");
+    expect(missing({ flow: "InteractivePending", new_vtxos: [], sent_forfeit_sigs: false })).toBe("ark/bark.v1.5 (1)");
+    expect(missing("not a state")).toBe("ark/bark.v1.5 (1)");
+  });
+  it("applies to the round state store only", () => {
+    expect(missing(pending(800), "bark.v1.14")).toBe("ark/bark.v1.14 (1)");
   });
 });
 

@@ -18,6 +18,8 @@ import { fetchSimplePriceCached } from "./priceCache";
 import type { Env, PushSubscriptionRecord, RecordStore } from "./index";
 
 export const ARK_SERVER = "https://ark.second.tech";
+// Set by a shard's /subscribe answer when it created the record.
+export const NEW_RECORD_HEADER = "x-spendrr-new-record";
 // Public half of the VAPID keypair — safe to duplicate here (also lives in
 // src/lib/notifications.ts for pushManager.subscribe()). The private half is
 // the VAPID_PRIVATE_KEY Worker secret, never shipped to the client.

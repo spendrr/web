@@ -42,6 +42,7 @@ export default function ContactSheet({
   me,
   peer,
   contact,
+  contacts,
   messages,
   history,
   schedules,
@@ -53,6 +54,7 @@ export default function ContactSheet({
   me: string | null;
   peer: string;
   contact: Contact | undefined;
+  contacts: Readonly<Record<string, Contact>>;
   messages: readonly StoredMessage[];
   history: readonly Movement[];
   schedules: readonly Schedule[];
@@ -66,8 +68,8 @@ export default function ContactSheet({
   const { closing, closeThen } = useSheetClose();
   const close = () => closeThen(onClose);
   const pay = useMemo(
-    () => contactPayments(peer, contact?.address, messages, history),
-    [peer, contact?.address, messages, history],
+    () => contactPayments(peer, contact?.address, messages, history, contacts),
+    [peer, contact?.address, messages, history, contacts],
   );
   const num = (n: number) => n.toLocaleString(locale);
   const day = (unix: number) => new Date(unix * 1000).toLocaleDateString(locale, { day: "numeric", month: "numeric" });
