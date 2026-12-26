@@ -87,7 +87,7 @@ import { WarningIcon } from "./BannerIcons";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { readLastRates, storeLastRates } from "../lib/ui/lastRates";
 import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
-import { notifyPayment, PUSH_SUBSCRIPTION_EVENT, refreshPushAuthorization, reportExpiryIfMoved } from "../lib/notifications";
+import { notifyPayment, PUSH_SUBSCRIPTION_EVENT, pushPayerNames, refreshPushAuthorization, reportExpiryIfMoved, setPushPayerNames } from "../lib/notifications";
 import { hapticNotify, hapticTap } from "../lib/ui/haptics";
 import { isTillSale } from "../lib/pos/tillSale";
 import { useMotionOn, withViewTransition } from "../lib/ui/motion";
@@ -147,6 +147,7 @@ import { useChatEnabled } from "../lib/chat/chatEnabled";
 import { fetchMyName } from "../lib/names/names";
 import { shouldTriggerBackup } from "../lib/backup/backupTrigger";
 import { getCachedName, hasHandleFlag, maybeTouchName, setCachedName, type CachedName } from "../lib/names/nameTouch";
+import { useLnPayerSync } from "../lib/names/lnPayers";
 import { lastLnAddressServiceOk, lnAddressServiceOk } from "../lib/names/lnAddrHealth";
 import { type ActionMenuItem } from "./ActionMenu";
 import { getPendingGiftPassword, hasClaimedGift } from "../lib/gift/giftStore";
@@ -923,9 +924,21 @@ export default function Dashboard({
   // the price at the last look, so it stays right however long the Worker's own
   // copy of the price (sent with a subscribe) is.
   const usdRate = rates?.usd;
+  // Beta: names of those who pay this wallet's Lightning address (lnPayers.ts). The
+  // name is unknown until the address is, and that must not read as "off".
+  // Read on every render: closing the profile sheet after registering or releasing a name updates it.
+  const headerName = address ? getCachedName(address) : null;
+  const payerNames = designVersion === "v2" && headerName?.lnAddress === true;
+  const payerNamesKnown = !!address && (headerName !== null || !hasHandleFlag());
+  useLnPayerSync(wallet, payerNames, visibleHistory);
   useEffect(() => {
-    void writeExpiryCopy(t, usdRate);
-  }, [t, usdRate]);
+    if (!payerNamesKnown || !setPushPayerNames(payerNames)) return;
+    void refreshPushAuthorization(wallet, ratesRef.current?.usd, exitPushWatchRef.current);
+  }, [wallet, payerNames, payerNamesKnown]);
+  useEffect(() => {
+    // Not known yet: the push goes on wording names as it did, or one that comes now would lose its line.
+    void writeExpiryCopy(t, usdRate, payerNamesKnown ? payerNames : pushPayerNames());
+  }, [t, usdRate, payerNames, payerNamesKnown]);
   // Mirrors `rates` for fetchBalanceAndHistory below to read without being a
   // dependency of it — `rates` gets a genuinely new object reference on
   // almost every ~60s price-poll tick (see that effect), and putting it in
@@ -2211,9 +2224,7 @@ export default function Dashboard({
   // when the profile sheet closes, which is where it changes. A browser that
   // knows there is a name but has no cached record asks once.
   const [myName, setMyName] = useState<CachedName | null>(null);
-  // Same seed as the profile sheet: the registered name's address, else the wallet's. Read on every render, so
-  // closing the sheet after registering or releasing a name updates it.
-  const headerName = address ? getCachedName(address) : null;
+  // Same seed as the profile sheet: the registered name's address, else the wallet's.
   const headerAvatarSeed = address ? (headerName?.address ?? address) : null;
   const avatarShown = view === "home" || view === "history";
   useEffect(() => {

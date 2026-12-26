@@ -59,7 +59,7 @@
       <p>Zmenšená fotka bez metadat. <strong>Je veřejná.</strong> Držíme ji, dokud ji neodebereš, neuvolníš jméno nebo ji nesmažeme za porušení pravidel. Server, který ji doručuje, vidí IP adresu toho, kdo si ji zobrazuje.</p>
 
       <h3>Lightning adresa (jen když ji zapneš, beta)</h3>
-      <p>U každé příchozí platby: jméno, tvoje Ark adresa, částka, zpráva od plátce, faktura a stav platby. Tyto záznamy uchováváme, abys viděl, co ti přišlo. Faktury vystavuje náš Lightning uzel na vlastním serveru. Síť plátce ukládáme jen jako klíčovaný otisk (hash) pro limity a mažeme ho, jakmile faktura skončí, obvykle do 10 minut.</p>
+      <p>U každé příchozí platby: jméno, tvoje Ark adresa, částka, zpráva od plátce, faktura a stav platby, a když je pošle peněženka plátce, i jeho jméno a Lightning adresa. Tyto záznamy uchováváme, abys viděl, co ti přišlo; jméno a adresu plátce mažeme po 30 dnech. Abychom jméno a zprávu přiřadili ke správné platbě, zjistíme z tvojí Ark schránky, která mince s ní přišla, a její označení uložíme k platbě. Faktury vystavuje náš Lightning uzel na vlastním serveru. Síť plátce ukládáme jen jako klíčovaný otisk (hash) pro limity a mažeme ho, jakmile faktura skončí, obvykle do 10 minut.</p>
 
       <h3>Záloha do cloudu</h3>
       <p>Zálohu tvé peněženky zašifruje tvoje zařízení klíčem odvozeným ze seed phrase. My vidíme jen zašifrovaná data, číslo verze a otisk zapisovacího tokenu. Obsah přečíst neumíme. Záloha se uchovává bez časového omezení. Smazání přímo z aplikace zatím chybí, doplníme ho.</p>

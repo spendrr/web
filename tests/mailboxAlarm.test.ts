@@ -371,6 +371,32 @@ describe("MailboxWatcher subscribe: how long a mailbox is watched", () => {
   });
 });
 
+describe("MailboxWatcher: payer names", () => {
+  const subscribe = (w: ReturnType<typeof makeWatcher>, extra: Record<string, unknown>) =>
+    w.watcher.fetch(
+      new Request("https://mailbox-watcher.internal/subscribe", {
+        method: "POST",
+        body: JSON.stringify({
+          mailboxId: id(7),
+          mailboxAuthorization: authFor(id(7), NOW_S() + 3600),
+          subscription: { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } },
+          ...extra,
+        }),
+      }),
+    );
+
+  it("on only while the browser says so with its latest subscribe", async () => {
+    const w = makeWatcher([]);
+    const stored = () => (w.data.get(`record:${id(7)}`) as { payers?: true }).payers;
+    await subscribe(w, { payers: true });
+    expect(stored()).toBe(true);
+    await subscribe(w, {});
+    expect(stored()).toBeUndefined();
+    await subscribe(w, { payers: "yes" });
+    expect(stored()).toBeUndefined();
+  });
+});
+
 describe("MailboxWatcher: payment pushes switched off", () => {
   const RELAY_ENV = {
     PUSH_RELAY_URL: "https://relay.example",

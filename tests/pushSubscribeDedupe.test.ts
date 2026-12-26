@@ -9,6 +9,7 @@ import {
   notifyPayment,
   reportExpiryIfMoved,
   setNotifyChannel,
+  setPushPayerNames,
   enableNotifications,
   isSubscribeDue,
   refreshPushAuthorization,
@@ -70,6 +71,11 @@ describe("subscribeKey and the payments flag", () => {
     expect(subscribeKey({ ...base, payments: true })).toBe(subscribeKey(base));
     expect(subscribeKey(base)).toBe(JSON.stringify(["m", "e", 1, true]));
   });
+  it("payer names: off keeps the key it had, on is a different one", () => {
+    expect(subscribeKey({ ...base, payers: false })).toBe(subscribeKey(base));
+    expect(subscribeKey({ ...base, payers: true })).not.toBe(subscribeKey(base));
+  });
+
   it("payments off is a different key", () => {
     expect(subscribeKey({ ...base, payments: false })).not.toBe(subscribeKey(base));
   });
@@ -192,6 +198,20 @@ describe("refreshPushAuthorization", () => {
     await refreshPushAuthorization(wallet, 100_000);
     expect(posts[0]).not.toHaveProperty("payments");
     expect(posts[0].firstExpiringVtxoBlockheight).toBe(900_000);
+  });
+
+  it("payer names: asked for once when they come on, and not while payments are off", async () => {
+    await refreshPushAuthorization(wallet, 100_000);
+    expect(posts[0]).not.toHaveProperty("payers");
+    expect(setPushPayerNames(false)).toBe(false);
+    expect(setPushPayerNames(true)).toBe(true);
+    expect(setPushPayerNames(true)).toBe(false);
+    await refreshPushAuthorization(wallet, 100_000);
+    await refreshPushAuthorization(wallet, 100_000);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].payers).toBe(true);
+    await setNotifyChannel(wallet, "payments", false);
+    expect(posts[2]).not.toHaveProperty("payers");
   });
 
   it("reminder off: clears the watch at once, keeps an exit's height, and stops reporting", async () => {

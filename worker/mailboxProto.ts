@@ -158,13 +158,27 @@ class ProtoReader {
 
 export type MailboxReceiveEvent =
   | { kind: "lightning"; paymentHash: Uint8Array; amountMsat: number }
-  | { kind: "arkoor"; amountSat: number };
+  // `coins`: the ids of the VTXOs received, as the wallet's own history names them
+  // ("txid:vout"); empty when one could not be read. `at`: when the server took the
+  // message, in ms (checkpointMs).
+  | { kind: "arkoor"; amountSat: number; coins?: string[]; at?: number };
+
+// A checkpoint is the server's clock in ms, shifted by a 20-bit counter
+// (next_checkpoint() in the Ark server's migrations, V21 and V37).
+export function checkpointMs(checkpoint: bigint): number {
+  return Number(checkpoint >> 20n);
+}
+export function msCheckpoint(ms: number): bigint {
+  return BigInt(Math.max(0, Math.floor(ms))) << 20n;
+}
 
 export interface ReadMailboxResult {
   events: MailboxReceiveEvent[];
   /** Highest checkpoint seen across every message, incoming-payment or not — always advance past all of them. */
   nextCheckpoint: bigint;
   haveMore: boolean;
+  // How far the server's clock is ahead of ours, when its answer said (mailbox.ts).
+  clockAheadMs?: number;
 }
 
 /** IncomingLightningPaymentMessage { bytes payment_hash = 1; uint64 amount_msat = 2; } */
@@ -230,25 +244,45 @@ function readVtxoAmountSat(vtxoBytes: Uint8Array): bigint | null {
   return amount;
 }
 
+const OUTPOINT_BYTES = 36;
+
+/**
+ * The id of a serialized VTXO. `point` is the last field vtxo_encode_inner writes
+ * (same source as above, the same in bark 0.7.0 to 0.9.3): 32 bytes of txid in
+ * internal order, then the output index, u32 LE. Shown as an outpoint always is, the
+ * txid reversed. null for a version this was not checked against.
+ */
+export function readVtxoId(vtxoBytes: Uint8Array): string | null {
+  if (readVtxoAmountSat(vtxoBytes) === null || vtxoBytes.length < 10 + OUTPOINT_BYTES) return null;
+  const point = vtxoBytes.subarray(vtxoBytes.length - OUTPOINT_BYTES);
+  let txid = "";
+  for (let i = 31; i >= 0; i--) txid += point[i].toString(16).padStart(2, "0");
+  return `${txid}:${new DataView(point.buffer, point.byteOffset, OUTPOINT_BYTES).getUint32(32, true)}`;
+}
+
 /**
  * ArkoorMessage { repeated bytes vtxos = 1; } — sum the amount across every
  * VTXO in the message. Returns null (rather than an understated total) if
  * any single VTXO's amount couldn't be read — see readVtxoAmountSat.
  */
-function decodeArkoorMessage(bytes: Uint8Array): bigint | null {
+function decodeArkoorMessage(bytes: Uint8Array): { totalSat: bigint; coins: string[] } | null {
   const r = new ProtoReader(bytes);
   let totalSat = 0n;
+  const coins: string[] = [];
   while (!r.done) {
     const { fieldNumber, wireType } = r.readTag();
     if (fieldNumber === 1 && wireType === 2) {
-      const amount = readVtxoAmountSat(r.readBytes());
+      const vtxo = r.readBytes();
+      const amount = readVtxoAmountSat(vtxo);
+      const id = readVtxoId(vtxo);
       if (amount === null) return null;
       totalSat += amount;
+      if (id !== null) coins.push(id);
     } else {
       r.skip(wireType);
     }
   }
-  return totalSat;
+  return { totalSat, coins };
 }
 
 /**
@@ -276,12 +310,12 @@ export function decodeMailboxMessage(bytes: Uint8Array): { checkpoint: bigint; e
     if (fieldNumber === 2 && wireType === 0) {
       checkpoint = r.readVarint64();
     } else if (fieldNumber === 1 && wireType === 2) {
-      const totalSat = decodeArkoorMessage(r.readBytes());
+      const received = decodeArkoorMessage(r.readBytes());
       // null means at least one VTXO's amount couldn't be read (unknown
       // wire version or implausible value) — 0 is mailboxShared.ts's
       // existing signal to fall back to the amount-less "Přijatá platba"
       // notification instead of showing a wrong or missing figure.
-      event = { kind: "arkoor", amountSat: totalSat === null ? 0 : Number(totalSat) };
+      event = { kind: "arkoor", amountSat: received === null ? 0 : Number(received.totalSat), coins: received?.coins ?? [] };
     } else if (fieldNumber === 5 && wireType === 2) {
       const { paymentHash, amountMsat } = decodeIncomingLightningPayment(r.readBytes());
       event = { kind: "lightning", paymentHash, amountMsat };
@@ -289,6 +323,8 @@ export function decodeMailboxMessage(bytes: Uint8Array): { checkpoint: bigint; e
       r.skip(wireType);
     }
   }
+  // After the loop: the checkpoint may come behind the message.
+  if (event?.kind === "arkoor") event.at = checkpointMs(checkpoint);
   return { checkpoint, event };
 }
 

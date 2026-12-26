@@ -63,7 +63,9 @@ describe("push copy", () => {
   it("has an English word for every line a push shows", async () => {
     const { expiryCopy } = await import("../src/lib/expiryCopy");
     const en = (cs: string) => __I18N_DICT[cs] ?? cs;
-    const copy = expiryCopy(en, "en-US");
+    const copy = expiryCopy(en, "en-US", undefined, true);
+    expect(copy.paymentFrom).toBe("From: {from}");
+    expect(expiryCopy(en, "en-US")).not.toHaveProperty("paymentFrom");
     const lines = [copy.first, copy.reminder, copy.urgent, copy.up, copy.down, copy.payment, copy.paymentNoAmount, ...Object.values(copy.chat)];
     for (const line of lines) expect(line).not.toMatch(/[áčďéěíňóřšťúůýž]/i);
     expect(copy.payment).toContain("{sats}");

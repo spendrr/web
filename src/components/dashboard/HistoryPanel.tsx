@@ -24,7 +24,8 @@ import {
 import { useDesignVersion } from "../../lib/ui/designVersion";
 import { Screen, Sheet, useSheetClose } from "../sheet/PaySheet";
 import { amountScaleClass } from "../../lib/ui/amountScale";
-import { useLnComment, type LnMovement } from "../../lib/names/lnComments";
+import { isLnAddressCandidate, lnMovementOf, useLnComment } from "../../lib/names/lnComments";
+import { useLnPayers } from "../../lib/names/lnPayers";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
 import Avatar from "../Avatar";
 import { rememberedPhoto } from "../../lib/names/photo";
@@ -261,15 +262,16 @@ const HISTORY_ROW_HANDLE_MAX = 5;
 
 // Home list: the row says when in words a person uses ("Dnes 10:31", "Včera 09:43", "26. 11. 10:23"),
 // since that list has no day headers and a bare time reads as today.
-function rowDayTime(d: Date, t: (cs: string) => string, lang: Lang): string {
+// `short`: beside a name, which needs the room, the time for today and else the day.
+function rowDayTime(d: Date, t: (cs: string) => string, lang: Lang, short = false): string {
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86_400_000);
   const time = d.toLocaleTimeString(localeFor(lang), { hour: "2-digit", minute: "2-digit" });
-  if (diffDays === 0) return `${t("Dnes")} ${time}`;
-  if (diffDays === 1) return `${t("Včera")} ${time}`;
+  if (diffDays === 0) return short ? time : `${t("Dnes")} ${time}`;
+  if (diffDays === 1) return short ? t("Včera") : `${t("Včera")} ${time}`;
   const sameYear = d.getFullYear() === new Date().getFullYear();
   const date = d.toLocaleDateString(localeFor(lang), sameYear ? { day: "numeric", month: "numeric" } : { day: "numeric", month: "numeric", year: "numeric" });
-  return `${date} ${time}`;
+  return short ? date : `${date} ${time}`;
 }
 
 // Motion design: the home list staggers in only on the first history read of
@@ -298,6 +300,7 @@ export const HistoryPanel = memo(function HistoryPanel({
   const isBeta = useDesignVersion() === "v2";
   const [selected, setSelected] = useState<Movement | null>(null);
   const chatPayments = useChatPayments(history);
+  const payerOf = useLnPayers();
   const [flyingIds, setFlyingIds] = useState<Set<number>>(() => new Set());
   const seenIdsRef = useRef<Set<number>>(new Set());
   const prevHistoryRef = useRef<Movement[]>([]);
@@ -529,7 +532,11 @@ export const HistoryPanel = memo(function HistoryPanel({
               isRefreshMovement(m) || lightning
                 ? null
                 : ((positive ? null : nameForPayment(m)) ?? (isBeta ? chatPayments.get(m.id)?.name : null) ?? null);
-            const note = isBeta ? chatPayments.get(m.id)?.note : undefined;
+            // A payer's own words, so never in the title, where names we can vouch for go.
+            const payer = isBeta ? payerOf(m) : null;
+            const chatNote = isBeta ? chatPayments.get(m.id)?.note : undefined;
+            const signed = chatNote ? undefined : (payer?.name ?? payer?.identifier);
+            const note = chatNote ?? signed;
             if (homeRow) {
               // Home list: who, or what happened, as the title; the rail (Ark, Lightning) is left to the detail.
               const plainPayment = !failed && !isRefreshMovement(m) && PAYMENT_KINDS.has(kind) && kind !== "board";
@@ -550,10 +557,20 @@ export const HistoryPanel = memo(function HistoryPanel({
                 <>
                   <div className="history-kind history-kind--home">{title}</div>
                   <div className="muted small history-sub history-sub--home">
-                    <span className="history-note">
-                      {timeLabel}
-                      {note ? ` · ${note}` : null}
-                    </span>
+                    {signed ? (
+                      <>
+                        <span className="history-note history-signed">{signed}</span>
+                        <span className="history-note">
+                          {" · "}
+                          {rowDayTime(createdAt, t, lang, true)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="history-note">
+                        {timeLabel}
+                        {note ? ` · ${note}` : null}
+                      </span>
+                    )}
                   </div>
                 </>
               );
@@ -669,19 +686,6 @@ export const HistoryPanel = memo(function HistoryPanel({
 // still carrying the invoice in sentToAddresses, duplicating the Faktura
 // row with the same value under "Adresa" too. Whether m.lightningInvoice is
 // populated is the more reliable signal, so it's checked alongside the kind.
-// An incoming Ark receive with no Lightning hash of its own: how a payment to
-// the wallet's Lightning address reaches it (docs/ln-address-plan.md, flow).
-function isLnAddressCandidate(m: Movement): boolean {
-  const kind = movementKind(m);
-  return (
-    m.effectiveBalanceSats > 0 && (kind === "arkoor" || kind === "receive") && !m.paymentHash && !m.lightningInvoice && !isRefreshMovement(m)
-  );
-}
-
-function lnMovementOf(m: Movement): LnMovement {
-  return { id: m.id, sats: m.effectiveBalanceSats, atMs: new Date(m.completedAt ?? m.createdAt).getTime() };
-}
-
 const LIGHTNING_KINDS = new Set(["lightning", "lightning_send", "lightning_receive"]);
 
 // Best-effort, decorative context, not a precise accounting figure — finds
@@ -848,6 +852,7 @@ function TxDetailModal({
   // payment arrives as a plain Ark receive, so it is found by amount and time
   // among the incoming ones, and asked once per movement.
   const lnCandidates = useMemo(() => (history ?? []).filter(isLnAddressCandidate).map(lnMovementOf), [history]);
+  const lnPayer = useLnPayers()(m);
   const lnComment = useLnComment(wallet, isBeta && isLnAddressCandidate(m) ? lnMovementOf(m) : undefined, lnCandidates);
   const noAddresses = LIGHTNING_KINDS.has(movementKind(m)) || !!m.lightningInvoice;
   const sentTo = noAddresses ? [] : m.sentToAddresses;
@@ -976,6 +981,18 @@ function TxDetailModal({
         <div className="info-row">
           <span>{t("Odesílatel")}</span>
           <strong>@{chatInfo.name}</strong>
+        </div>
+      )}
+      {isBeta && !chatInfo?.name && lnPayer && (
+        <div className="info-row">
+          <span>{t("Odesílatel")}</span>
+          <span className="txd-payer">
+            <strong>{lnPayer.name ?? lnPayer.identifier}</strong>
+            <span className="txd-payer-sub">
+              {lnPayer.name && lnPayer.identifier ? `${lnPayer.identifier} · ` : null}
+              {t("neověřeno")}
+            </span>
+          </span>
         </div>
       )}
       {isBeta && chatInfo?.note && (

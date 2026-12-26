@@ -74,6 +74,31 @@ function channelPref(channel: NotifyChannel): boolean {
   }
 }
 
+// Whether a payment push may say who paid the Lightning address (worker/lnPayer.ts).
+// Kept, not passed along: a subscribe can go out before the app knows its name, and
+// a flag that came and went would send one each time.
+const PAYERS_KEY = "btc-wallet-push-payers";
+
+export function pushPayerNames(): boolean {
+  try {
+    return localStorage.getItem(PAYERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// True when it changed: the caller sends the subscribe again.
+export function setPushPayerNames(on: boolean): boolean {
+  if (pushPayerNames() === on) return false;
+  try {
+    if (on) localStorage.setItem(PAYERS_KEY, "1");
+    else localStorage.removeItem(PAYERS_KEY);
+  } catch {
+    return false;
+  }
+  return pushPayerNames() === on;
+}
+
 function setChannelPref(channel: NotifyChannel, on: boolean): void {
   try {
     if (on) localStorage.removeItem(CHANNEL_KEYS[channel]);
@@ -213,7 +238,8 @@ async function postSubscription(
   ]);
   const watch = combineWatch(expiringVtxoResult, exitWatch ?? null);
   const heightToken = pushHeightToken();
-  const key = subscribeKey({ mailboxId, endpoint: subscription.endpoint, watch, heightToken, payments });
+  const payers = payments && pushPayerNames();
+  const key = subscribeKey({ mailboxId, endpoint: subscription.endpoint, watch, heightToken, payments, payers });
   if (!force && !isSubscribeDue(readSentSubscribe(), key, priceUsd, Date.now())) return;
   const mailboxAuthorization = await wallet.mailboxAuthorization(PUSH_AUTH_LIFETIME_S);
   const res = await fetch("/api/push/subscribe", {
@@ -232,6 +258,7 @@ async function postSubscription(
       // Only "off" is sent: a record without the flag reads payments (the
       // Worker treats an absent flag as on, as for clients older than it).
       ...(payments ? {} : { payments: false }),
+      ...(payers ? { payers: true } : {}),
     }),
   }).catch(() => null);
   // Forgotten on any failure, so the next unlock or balance change tries again.
@@ -310,6 +337,7 @@ export function subscribeKey(parts: {
   watch: { ok: true; value: number | null } | { ok: false };
   heightToken: string | null;
   payments?: boolean;
+  payers?: boolean;
 }): string {
   return JSON.stringify([
     parts.mailboxId,
@@ -317,6 +345,7 @@ export function subscribeKey(parts: {
     parts.watch.ok ? parts.watch.value : "?",
     parts.heightToken !== null,
     ...(parts.payments === false ? ["no-payments"] : []),
+    ...(parts.payers === true ? ["payers"] : []),
   ]);
 }
 

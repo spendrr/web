@@ -313,7 +313,32 @@ export async function setMyLnAddress(
 // `at` is when it was paid (settled) or, while the ledger has not noticed the
 // payment yet (it settles on a once-a-minute sweep, after the Ark payment has
 // already reached the wallet), when the invoice was issued.
-export type LnReceipt = { amountSats: number; at: number; settled: boolean; comment: string | null };
+// `payer` is what the payer wrote about themself (LUD-18); nothing proves it.
+export type LnPayer = { name?: string; identifier?: string };
+// `coins`: the VTXOs it arrived as, when the server is certain (worker/lnCoins.ts).
+// `coinsPending`: it may still find out.
+export type LnReceipt = {
+  amountSats: number;
+  at: number;
+  settled: boolean;
+  comment: string | null;
+  payer?: LnPayer | null;
+  coins?: string[];
+  coinsPending?: boolean;
+};
+
+export function readCoins(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 80) : [];
+}
+
+export function readLnPayer(v: unknown): LnPayer | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { name, identifier } = v as Record<string, unknown>;
+  const out: LnPayer = {};
+  if (typeof name === "string" && name) out.name = name.slice(0, 200);
+  if (typeof identifier === "string" && identifier) out.identifier = identifier.slice(0, 200);
+  return out.name || out.identifier ? out : null;
+}
 
 export async function fetchLnaddrReceipts(wallet: WalletClient): Promise<LnReceipt[]> {
   const { status, json } = await post("/api/lnaddr/receipts", await mailboxProof(wallet));
@@ -329,6 +354,9 @@ export async function fetchLnaddrReceipts(wallet: WalletClient): Promise<LnRecei
       at,
       settled,
       comment: typeof r.comment === "string" && r.comment !== "" ? r.comment : null,
+      payer: readLnPayer(r.payer),
+      coins: readCoins(r.coins),
+      coinsPending: r.coinsPending === true,
     });
   }
   return out;

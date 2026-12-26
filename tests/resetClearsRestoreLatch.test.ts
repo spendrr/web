@@ -13,7 +13,11 @@ vi.mock("../src/lib/gift/giftStore", () => ({
 }));
 vi.mock("../src/lib/vault/webauthn", () => ({ clearBiometricUnlock: vi.fn() }));
 vi.mock("../src/lib/exit/emergencyExit", () => ({ clearAllExitState: vi.fn() }));
-vi.mock("../src/lib/notifications", () => ({ clearPushHeightToken: vi.fn(), disableNotifications: vi.fn(async () => {}) }));
+vi.mock("../src/lib/notifications", () => ({
+  clearPushHeightToken: vi.fn(),
+  disableNotifications: vi.fn(async () => {}),
+  setPushPayerNames: vi.fn(),
+}));
 vi.mock("../src/lib/wallet/onchainReceiveAddress", () => ({ clearStoredReceiveAddress: vi.fn() }));
 vi.mock("../src/lib/refreshEngine/runner", () => ({ clearEngineStates: vi.fn() }));
 vi.mock("../src/lib/chat/pushSlots", () => ({ clearPushSlots: vi.fn(async () => {}) }));

@@ -2206,6 +2206,12 @@ button.qr-torch-a11y {
   text-overflow: ellipsis;
 }
 
+/* A payer's name before the time: the name keeps its room, a long one gives way. */
+.history-signed {
+  flex: none;
+  max-width: 60%;
+}
+
 .history-kind {
   font-weight: 700;
   color: var(--text-h);
@@ -2481,6 +2487,22 @@ button.qr-torch-a11y {
   min-width: 0;
   text-align: right;
   overflow-wrap: anywhere;
+}
+
+/* Who paid, in the payer's own words. */
+.txd-payer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.txd-payer-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
 }
 
 .txd-amount--in .txd-amount-num {

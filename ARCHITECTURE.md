@@ -145,6 +145,12 @@ The build must stay reproducible (no timestamps or machine values).
 - Lightning address: callback order is syntax, amount, comment, limiter, cached lookup, registry target, ledger
   precheck, node. Payment hash and amount come from the invoice itself; the ledger keeps only an HMAC of the
   payer's /48 network.
+- Payer names (LUD-18, `worker/lnPayer.ts`, `worker/lnCoins.ts`, `src/lib/names/lnPayers.ts`, beta) are the payer's own
+  words: marked "not verified" in the payment detail, never a title, contact or pay target, and the message never goes
+  into a notification. The Ark receive names no invoice; the Worker ties the invoice to the coin by server clocks and the
+  app finds its payment by the coin's id, never by amount or time (bark dates a payment by when the app picked it up).
+  Only an invoice that is paid may name one, and an unsure match shows nothing. `payerdata` never refuses a payment, and
+  a lookup never holds a push longer than 4 s.
 
 ## Conventions
 

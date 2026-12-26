@@ -7,12 +7,18 @@
 // it's a property of the invoice barkd returns, not of the request/response
 // shapes here.
 
+import { payName } from "../src/tip/path";
+
 // Beta limits (docs/ln-address-plan.md section 4.2). Msat because that's what
 // LNURL callbacks speak; this app only ever deals in whole sats, enforced by
 // requiring the amount to be a multiple of 1000 msat.
 export const MIN_SENDABLE_MSAT = 100_000; // 100 sats
 export const MAX_SENDABLE_MSAT = 7_000_000_000; // 7,000,000 sats, the Ark server's Lightning receive limit
 export const MAX_COMMENT_CHARS = 140; // LUD-12
+// LUD-18: the longest `payerdata` read at all, and what is kept of it.
+export const MAX_PAYERDATA_CHARS = 2000;
+export const MAX_PAYER_NAME_CHARS = 30;
+export const MAX_PAYER_ID_CHARS = 100;
 
 // Per-name and account-wide caps on simultaneously open (unsettled) invoices —
 // each one is a live hold invoice on the Ark server plus a service-key index,
@@ -40,6 +46,15 @@ export interface PayRequest {
   maxSendable: number;
   metadata: string;
   commentAllowed: number;
+  payerData?: { name: { mandatory: false }; identifier: { mandatory: false } };
+}
+
+// Who a payer says they are (LUD-18). Nothing proves either field: anybody can
+// write anybody's name here, so whoever shows it must not present it as known.
+export interface LnPayer {
+  name?: string;
+  // Their own Lightning address.
+  identifier?: string;
 }
 
 // The metadata array LUD-06 requires, serialized once so both the payRequest
@@ -71,7 +86,7 @@ export function lnAddressMetadataString(name: string, origin: string): string {
   return JSON.stringify(lnAddressMetadata(name, origin));
 }
 
-export function buildPayRequest(name: string, origin: string): PayRequest {
+export function buildPayRequest(name: string, origin: string, askPayer = false): PayRequest {
   return {
     tag: "payRequest",
     callback: `${origin}/api/lnurlp/${name}/cb`,
@@ -79,6 +94,7 @@ export function buildPayRequest(name: string, origin: string): PayRequest {
     maxSendable: MAX_SENDABLE_MSAT,
     metadata: lnAddressMetadataString(name, origin),
     commentAllowed: MAX_COMMENT_CHARS,
+    ...(askPayer ? { payerData: { name: { mandatory: false }, identifier: { mandatory: false } } } : {}),
   };
 }
 
@@ -106,6 +122,71 @@ export function parseCallbackComment(raw: string | null): { ok: true; comment: s
   if (raw.length > MAX_COMMENT_CHARS) return { ok: false };
   return { ok: true, comment: raw };
 }
+
+// Whose payers are asked for their name: the LN_PAYER_NAMES var, a comma-separated list
+// of names, "*" for everyone, empty for nobody; "donate" stands for whoever that page
+// pays (src/tip/path.ts). A switch because it changes what every
+// payer's wallet does: LUD-18 wanted the payer data hashed into the invoice until August
+// 2023 (lnurl/luds 770b8b0a took it out), our invoices carry no hash, and a wallet that
+// still checks for one would refuse them.
+export function asksPayer(name: string, setting: string | undefined): boolean {
+  const names = (setting ?? "").split(",").map((n) => payName(n.trim().toLowerCase()));
+  return names.includes("*") || names.includes(name.toLowerCase());
+}
+
+// LUD-18: only the two fields the payRequest asks for are read; an email or a
+// key sent anyway is dropped here and stored nowhere. A stranger's text that ends
+// up on a lock screen: one short line, nothing invisible or reordering, and nothing
+// that looks like a name this app vouches for (an @name, an address of its own).
+export function parsePayerData(raw: string | null): LnPayer | null {
+  if (raw === null || raw === "" || raw.length > MAX_PAYERDATA_CHARS) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null) return null;
+  const { name, identifier } = body as Record<string, unknown>;
+  // This app sends no name of its own, so nobody can come from here.
+  const address = (v: string): string | undefined => {
+    const id = v.trim().toLowerCase();
+    return id.length <= MAX_PAYER_ID_CHARS && PAYER_ID_RE.test(id) && !OWN_DOMAIN_RE.test(id) ? id : undefined;
+  };
+  const payer: LnPayer = {};
+  const id = typeof identifier === "string" ? address(identifier) : undefined;
+  if (typeof name === "string") {
+    // Some wallets put their address in the name.
+    if (PAYER_ID_RE.test(name.trim().toLowerCase())) {
+      const own = id ?? address(name);
+      return own === undefined ? null : { identifier: own };
+    }
+    // Line breaks and other controls become a space. The rest of C (direction
+    // overrides, joiners, private and unassigned characters) and what is ignorable
+    // or blank by definition (Hangul fillers, the empty Braille cell) just goes, on
+    // purpose with the joiner and the variation selector of emoji: a family falls
+    // apart into its members, and nothing invisible is left to hide anything in.
+    // Marks stacked on one letter would run over the lines around it.
+    const clean = name
+      .normalize("NFC")
+      .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+      .replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800@\uFE6B\uFF20]+/gu, "")
+      .replace(/(\p{M}{2})\p{M}+/gu, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    const chars = [...clean];
+    const short = chars.length > MAX_PAYER_NAME_CHARS ? `${chars.slice(0, MAX_PAYER_NAME_CHARS - 1).join("").trimEnd()}\u2026` : clean;
+    if (/[\p{L}\p{N}\p{S}]/u.test(short)) payer.name = short;
+  }
+  if (id !== undefined) payer.identifier = id;
+  return payer.name !== undefined || payer.identifier !== undefined ? payer : null;
+}
+
+// user@domain as LUD-16 writes it, ASCII only: a domain in another script comes
+// as xn-- and is shown that way, so it cannot pass for the one it imitates.
+const PAYER_ID_RE = /^[a-z0-9._+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+
+const OWN_DOMAIN_RE = /[@.]spendrr\.app$/;
 
 // Every LNURL error is HTTP 200 with this body — wallets that implement the
 // spec correctly read `status` before the HTTP status, and several real

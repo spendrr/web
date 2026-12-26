@@ -43,6 +43,7 @@ import { applyHeightUpdate } from "./pushHeight";
 import { applyReminder, dueReminders, isRemindAt, isStaleReminder, REMINDER_BLOB_RE, REMINDER_RETRY_SECONDS, REMINDERS_PER_ALARM } from "./reminder";
 import { relayConfigured, relayRegister, relayUnregister, SWEEP_INTERVAL_MS } from "./pushRelay";
 import { paymentsFields, paymentsFlagFromBody, paymentsOn } from "./pushPayments";
+import { payerLookup, type PayerLookup } from "./lnPayer";
 
 interface DurableObjectStorage {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -99,6 +100,11 @@ export const CHECKS_PER_INVOCATION = 30;
 // push subscribers.
 export const SHARD_TARGET_MAX_MAILBOXES = 200;
 
+// A poke of more mailboxes than this, and every sweep, sends its pushes without
+// names (lnPayer.ts): reading the mailboxes comes first. The app finds the names on its
+// own then.
+const MAX_MAILBOXES_TO_NAME = 3;
+
 // Where the next sweep slice starts (an index into `ids`), and ids a poke
 // could not check in its own invocation (see handlePoke).
 const CURSOR_KEY = "cursor";
@@ -134,6 +140,8 @@ interface SubscribeBody {
   shard?: string;
   // Only ever false (index.ts forwards nothing else); absent means on.
   payments?: false;
+  // Only ever true: this browser shows who paid (lnPayer.ts).
+  payers?: true;
 }
 
 // Runs `fn` at most once and hands every caller the same promise.
@@ -168,12 +176,12 @@ export class MailboxWatcher {
 
   // Reads the record inside the queue, so a check that waited behind another
   // starts from the checkpoint that one left.
-  private checkPayments(mailboxId: string, now: number): Promise<boolean> {
+  private checkPayments(mailboxId: string, now: number, payers?: PayerLookup): Promise<boolean> {
     return this.serialize(mailboxId, async () => {
       const store = this.recordStoreFor(mailboxId);
       const record = await store.get();
       if (!record || record.authExpiresAt <= now || !paymentsOn(record)) return false;
-      return checkMailboxForPayments(this.env, mailboxId, record, store).catch((e) => {
+      return checkMailboxForPayments(this.env, mailboxId, record, store, record.payers === true ? payers : undefined).catch((e) => {
         console.error("checkMailboxForPayments failed", mailboxId, e instanceof Error ? e.stack : e);
         return false;
       });
@@ -350,6 +358,7 @@ export class MailboxWatcher {
         // is one (see PushSubscriptionRecord.backfilling), and payments coming
         // back on drain what arrived while they were off (pushPayments.ts).
         ...paymentsFields(existing, paymentsFlagFromBody(body.payments)),
+        ...(body.payers === true ? { payers: true as const } : {}),
         lastSeenAt: now,
         lastKnownPriceUsd: validPriceUsd ?? existing?.lastKnownPriceUsd,
         // Only set here, after verifyMailboxAuthorization passed: the one
@@ -424,7 +433,7 @@ export class MailboxWatcher {
       await this.state.storage.put(POKE_QUEUE_KEY, [...new Set([...queued, ...later])]);
       await this.state.storage.setAlarm(Date.now() + POKE_OVERFLOW_DELAY_MS);
     }
-    await this.checkPaymentsAndForget(first, now);
+    await this.checkPaymentsAndForget(first, now, first.length <= MAX_MAILBOXES_TO_NAME ? payerLookup(this.env) : undefined);
     return new Response(null, { status: 204 });
   }
 
@@ -455,8 +464,8 @@ export class MailboxWatcher {
     return { taken, spent };
   }
 
-  private async checkPaymentsAndForget(targets: string[], now: number): Promise<void> {
-    const results = await Promise.allSettled(targets.map((id) => this.checkPayments(id, now)));
+  private async checkPaymentsAndForget(targets: string[], now: number, payers?: PayerLookup): Promise<void> {
+    const results = await Promise.allSettled(targets.map((id) => this.checkPayments(id, now, payers)));
     await Promise.all(
       results.map(async (r, i) => {
         if (r.status === "fulfilled" && r.value) {

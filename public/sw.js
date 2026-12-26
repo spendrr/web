@@ -8,6 +8,40 @@
 
 importScripts("/sw-chat.js");
 
+// Who paid, as the payer wrote it (worker/lnPayer.ts): an object when the server
+// looked, empty when the payer left nothing, null when it does not know.
+function payerOf(data) {
+  if (!data.data || typeof data.data.payer !== "string") return null;
+  try {
+    const p = JSON.parse(data.data.payer);
+    if (!p || typeof p !== "object") return null;
+    const out = { coins: Array.isArray(p.coins) ? p.coins.filter((c) => typeof c === "string").slice(0, 8) : [] };
+    for (const key of ["name", "identifier", "comment"]) if (typeof p[key] === "string" && p[key]) out[key] = p[key].slice(0, 200);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+// Left for the app, which would otherwise ask the server who paid
+// (src/lib/names/lnPayers.ts reads it). One write at a time: two payments can
+// arrive together.
+let payerWrites = Promise.resolve();
+function rememberPayer(payer) {
+  payerWrites = payerWrites.then(async () => {
+    try {
+      const cache = await caches.open("spendrr-payers");
+      const res = await cache.match("/__payers");
+      const list = res ? await res.json() : [];
+      const next = [...(Array.isArray(list) ? list : []), payer].slice(-50);
+      await cache.put("/__payers", new Response(JSON.stringify(next), { headers: { "content-type": "application/json" } }));
+    } catch {
+      // The app asks the server instead.
+    }
+  });
+  return payerWrites;
+}
+
 self.addEventListener("push", (event) => {
   let data = { title: "Spendrr", body: "Přišla ti platba." }; // the app's copy words it in its language when it has left one
   try {
@@ -26,6 +60,8 @@ self.addEventListener("push", (event) => {
       // actually visible+focused window right now? Mirrors notifyPayment()'s
       // own in-app rule (src/lib/notifications.ts) exactly, so the two paths
       // agree on when the toast alone is enough.
+      const payer = data.type === "payment" ? payerOf(data) : null;
+      if (payer && payer.coins.length > 0) await rememberPayer(payer);
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const appIsForeground = windows.some((c) => c.visibilityState === "visible" && c.focused);
       // A reminder is shown even then: its callout lives inside Zprávy, so nothing
@@ -150,6 +186,10 @@ self.addEventListener("push", (event) => {
           if (copy && sats > 0 && typeof copy.payment === "string") {
             const shown = sats.toLocaleString(typeof copy.lang === "string" ? copy.lang : undefined);
             data = { ...data, body: copy.payment.replace("{sats}", shown) };
+            // A line of its own, and only for an app that shows names. The message
+            // stays in the app: a stranger's words do not go on the lock screen.
+            const who = payer && (payer.name && payer.identifier ? payer.name + " (" + payer.identifier + ")" : payer.name || payer.identifier);
+            if (who && typeof copy.paymentFrom === "string") data.body += "\n" + copy.paymentFrom.replace("{from}", () => who);
           } else if (copy && typeof copy.paymentNoAmount === "string") {
             data = { ...data, body: copy.paymentNoAmount };
           }

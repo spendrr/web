@@ -59,7 +59,7 @@
       <p>A downscaled picture without metadata. <strong>It is public.</strong> We keep it until you remove it, release the name, or we delete it for breaking the rules. The server delivering it sees the IP address of whoever views it.</p>
 
       <h3>Lightning address (only if you turn it on, beta)</h3>
-      <p>For each incoming payment: the name, your Ark address, the amount, the payer's comment, the invoice and the payment state. We keep these records so you can see what you received. Invoices are issued by our Lightning node on its own server. The payer's network is stored only as a keyed hash for rate limits, and deleted once the invoice is done, usually within 10 minutes.</p>
+      <p>For each incoming payment: the name, your Ark address, the amount, the payer's comment, the invoice and the payment state, and the payer's name and Lightning address when their wallet sends them. We keep these records so you can see what you received; the payer's name and address are deleted after 30 days. To put the name and the comment on the right payment, we look up in your Ark mailbox which coin came with it, and keep that coin's identifier with the payment. Invoices are issued by our Lightning node on its own server. The payer's network is stored only as a keyed hash for rate limits, and deleted once the invoice is done, usually within 10 minutes.</p>
 
       <h3>Cloud backup</h3>
       <p>Your device encrypts the wallet backup with a key derived from your seed phrase. We only see ciphertext, a version number and a hash of the write token. We can't read the contents. Backups are kept with no time limit. Deleting one from inside the app isn't available yet. It's on the way.</p>

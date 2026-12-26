@@ -38,7 +38,7 @@ import {
 import type { Currency } from "./priceSeries";
 import { ARK_SERVER, MAX_PLAUSIBLE_BLOCKHEIGHT, SUBSCRIPTION_TTL_SECONDS, NEW_RECORD_HEADER, isKnownPushEndpoint } from "./mailboxShared";
 import { FCM_ENDPOINT_PREFIX, isValidFcmToken } from "./fcm";
-import { probeMailboxAuthorization } from "./mailbox";
+import { probeMailboxAuthorization, readMailbox } from "./mailbox";
 import { decodeBolt11Amount, decodeBolt11PaymentHash } from "../src/lib/send/destination";
 import { checkHandle, handleFromPath, isReservedName } from "../src/lib/names/handle";
 import { CHAT_BIND_PREFIX, CHAT_RELAYS } from "../src/lib/chat/relays";
@@ -60,10 +60,9 @@ import { WRITE_TOKEN_RE, checkWriteToken, hashWriteToken } from "./backupAuth";
 import { HEIGHT_TOKEN_RE, hashHeightToken } from "./pushHeight";
 import { isRemindAt, MAX_REMIND_BODY_BYTES, REMINDER_BLOB_RE } from "./reminder";
 import {
+  asksPayer,
   buildPayRequest,
   buildVerifyResponse,
-  classifyBarkdStatus,
-  type BarkdFailure,
   isPlausiblePaymentHash,
   lnAddressText,
   lnAddressMetadataString,
@@ -71,8 +70,21 @@ import {
   lnurlJsonResponse,
   parseCallbackAmountMsat,
   parseCallbackComment,
+  parsePayerData,
 } from "./lnurl";
+import { attachCoins } from "./lnCoins";
 import type { ReceiveRecord } from "./lnLedger";
+import {
+  type BarkdMovement,
+  barkdAnswered,
+  callBarkd,
+  callLnLedger,
+  callLnLedgerDetailed,
+  completedMs,
+  lnLedgerStub,
+  preimageMatchesHash,
+  settlementFromNode,
+} from "./lnNode";
 import { idleSkipSeconds, LN_DIRTY_KEY, shouldSkipTick } from "./lnSweepIdle";
 import { lnAddrHealthResponse, syncLnAddrRefusing } from "./lnAddrHealth";
 export { MailboxWatcher } from "./mailboxWatcher";
@@ -275,6 +287,8 @@ export interface Env {
   // not a secret: the hostname itself isn't sensitive, Cloudflare Access and
   // barkd's own bearer auth are what actually gate it.
   BARKD_URL?: string;
+  // Whose payers are asked who they are (asksPayer in lnurl.ts).
+  LN_PAYER_NAMES?: string;
   // Cloudflare Access service-token credentials for BARKD_URL (secrets):
   //   npx wrangler secret put CF_ACCESS_CLIENT_ID
   //   npx wrangler secret put CF_ACCESS_CLIENT_SECRET
@@ -393,6 +407,8 @@ export interface PushSubscriptionRecord {
   // Payment pushes switched off, the expiry reminder still on (pushPayments.ts).
   // Absent means on.
   payments?: false;
+  // The app shows who paid its Lightning address, so a push may say it (lnPayer.ts).
+  payers?: true;
 }
 
 // Every route. Split out of the default export so one try/catch below covers
@@ -1513,7 +1529,7 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
     return jsonError(400, "Invalid JSON body.");
   }
   if (typeof body !== "object" || body === null) return jsonError(400, "Invalid body.");
-  const { mailboxId, mailboxAuthorization, subscription, fcmToken, firstExpiringVtxoBlockheight, priceUsd, heightToken, payments } =
+  const { mailboxId, mailboxAuthorization, subscription, fcmToken, firstExpiringVtxoBlockheight, priceUsd, heightToken, payments, payers } =
     body as Record<string, unknown>;
   if (typeof mailboxId !== "string" || !HEX_66.test(mailboxId)) {
     return jsonError(400, "Invalid mailboxId.");
@@ -1611,6 +1627,8 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
   if (validPriceUsd !== undefined) doBody.priceUsd = validPriceUsd;
   // Only an explicit false is forwarded (pushPayments.ts): absent stays on.
   if (paymentsFlagFromBody(payments) === false) doBody.payments = false;
+  // Payer names (lnPayer.ts) only for a browser that asked; an FCM push names nobody.
+  if (payers === true && fcmToken === undefined) doBody.payers = true;
   // Optional and best-effort like the fields above: a malformed token just
   // isn't stored. Only the hash leaves this function (pushHeight.ts).
   if (typeof heightToken === "string" && HEIGHT_TOKEN_RE.test(heightToken)) {
@@ -3036,7 +3054,6 @@ async function handleProfilePage(request: Request, env: Env, name: string): Prom
 // client bundle. LnLedger (one global Durable Object) is the source of truth
 // for which invoices are open, so the per-name/global caps can't race.
 
-const LNURL_CB_TIMEOUT_MS = 8000;
 const LN_VERIFY_MISS_TTL_SECONDS = 30;
 // A known invoice's verify answer, remembered per colo. A payer's wallet polls
 // verify every second or two, and each poll was a ledger request. Pending can
@@ -3046,36 +3063,6 @@ const LN_VERIFY_MISS_TTL_SECONDS = 30;
 const LN_VERIFY_OPEN_TTL_SECONDS = 4;
 const LN_VERIFY_SETTLED_TTL_SECONDS = 3600;
 const MAX_LNADDR_BODY_BYTES = 2048;
-
-function lnLedgerStub(env: Env) {
-  return env.LN_LEDGER.get(env.LN_LEDGER.idFromName("global"));
-}
-
-// Tells "the ledger answered" from "it did not" (an error, an overloaded or
-// over-quota object), which callLnLedger folds into null together with a
-// genuine null answer. A caller that remembers a negative answer needs the
-// difference: a failure must never be cached as "not found".
-async function callLnLedgerDetailed<T>(
-  env: Env,
-  path: string,
-  body: unknown,
-): Promise<{ ok: true; value: T } | { ok: false }> {
-  try {
-    const res = await lnLedgerStub(env).fetch(`https://ln-ledger.internal${path}`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) return { ok: false };
-    return { ok: true, value: (await res.json()) as T };
-  } catch {
-    return { ok: false };
-  }
-}
-
-async function callLnLedger<T>(env: Env, path: string, body: unknown): Promise<T | null> {
-  const result = await callLnLedgerDetailed<T>(env, path, body);
-  return result.ok ? result.value : null;
-}
 
 // Whether a name currently takes Lightning payments, from the edge-cached
 // registry lookup (nameLookupCache.ts) instead of a Durable Object request per
@@ -3101,74 +3088,6 @@ async function lnAddressAvailable(
   return { kind: "no" };
 }
 
-type BarkdResult<T> =
-  | { ok: true; json: T }
-  | { ok: false; reason: "unconfigured" | BarkdFailure | "bad-response"; status?: number };
-
-// Whether the node itself answered, which is what node health is about: an
-// error barkd returns for one request is still a live node (see
-// classifyBarkdStatus in lnurl.ts for which answers count as which).
-function barkdAnswered<T>(result: BarkdResult<T>): boolean {
-  return result.ok || result.reason === "http-error" || result.reason === "bad-response";
-}
-
-// Every call to the service node in one place: the two independent secrets
-// (Cloudflare Access service token, barkd's own bearer) attached, an 8s
-// timeout (a hung node must not hang a payer's wallet indefinitely), and a
-// uniform result shape so callers never have to think about fetch's own
-// exception surface. `path` is one of the handful of routes Caddy's
-// allowlist actually passes through — anything else 404s at the node
-// regardless of what's sent here.
-//
-// `redirect: "manual"`: Cloudflare Access answers a bad service token with a
-// redirect to its login page. Followed, that is a 200 HTML page, which would
-// read as a live node that returned garbage. A redirect that stays on
-// BARKD_URL's own origin (a trailing-slash normalisation by barkd or Caddy) is
-// still followed, once, by hand.
-async function callBarkd<T>(env: Env, path: string, init: { method: "GET" | "POST"; body?: unknown }): Promise<BarkdResult<T>> {
-  if (!env.BARKD_URL || !env.BARKD_TOKEN || !env.CF_ACCESS_CLIENT_ID || !env.CF_ACCESS_CLIENT_SECRET) {
-    return { ok: false, reason: "unconfigured" };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), LNURL_CB_TIMEOUT_MS);
-  const send = (target: string) =>
-    fetch(target, {
-      method: init.method,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${env.BARKD_TOKEN}`,
-        "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID!,
-        "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET!,
-      },
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: controller.signal,
-      redirect: "manual",
-    });
-  let res: Response;
-  try {
-    const target = `${env.BARKD_URL}${path}`;
-    res = await send(target);
-    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-    if (location !== null) {
-      const next = new URL(location, target);
-      if (next.origin === new URL(env.BARKD_URL).origin) res = await send(next.toString());
-    }
-  } catch {
-    clearTimeout(timer);
-    return { ok: false, reason: "unreachable" };
-  }
-  try {
-    if (!res.ok) return { ok: false, reason: classifyBarkdStatus(res.status), status: res.status };
-    return { ok: true, json: (await res.json()) as T };
-  } catch {
-    // Timed out mid-body counts as unreachable; a body that isn't JSON is a
-    // node that answered.
-    return { ok: false, reason: controller.signal.aborted ? "unreachable" : "bad-response", status: res.status };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 // GET /.well-known/lnurlp/<name>: LUD-06/16 payRequest. Public, no rate limit
 // beyond the generous shared LNURL bucket — this is exactly what a sender's
 // wallet fetches first, unauthenticated, same posture as GET /api/names/<name>.
@@ -3188,7 +3107,7 @@ async function handleLnurlPayRequest(request: Request, url: URL, env: Env): Prom
   if (available.kind === "limited") return lnurlErrorResponse("Příliš mnoho požadavků.");
   if (available.kind === "no") return lnurlErrorResponse("Tato Lightning adresa není dostupná.");
 
-  return lnurlJsonResponse(buildPayRequest(available.name, url.origin));
+  return lnurlJsonResponse(buildPayRequest(available.name, url.origin, asksPayer(available.name, env.LN_PAYER_NAMES)));
 }
 
 // GET /api/lnurlp/<name>/cb?amount=<msat>&comment=…: the actual invoice
@@ -3213,6 +3132,9 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   if (!amountResult.ok) return lnurlErrorResponse("Neplatná částka.");
   const commentResult = parseCallbackComment(url.searchParams.get("comment"));
   if (!commentResult.ok) return lnurlErrorResponse("Komentář je příliš dlouhý.");
+  // Never a reason to refuse a payment: what cannot be read is left out.
+  // Nor kept when it was not asked for.
+  const payer = asksPayer(raw, env.LN_PAYER_NAMES) ? parsePayerData(url.searchParams.get("payerdata")) : null;
 
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await env.LNURL_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) });
@@ -3283,6 +3205,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
     address: target.address,
     amountSats: amountResult.sats,
     comment: commentResult.comment,
+    payer,
     pr: invoiceResult.json.invoice,
     source,
     mailboxId: target.mailboxId,
@@ -3343,13 +3266,13 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
   }
 
   if (looked.value.check) {
-    const preimage = await settlementFromNode(env, record.pr, hash);
-    if (preimage) {
+    const settlement = await settlementFromNode(env, record.pr, hash);
+    if (settlement) {
       // The ledger is told, so the cron and later polls agree; the answer is built from what
       // was just verified, not from the ledger's reply.
-      await callLnLedger(env, "/settle", { hash, preimage });
+      await callLnLedger(env, "/settle", { hash, ...settlement });
       await publishPaidMarker(env.PRICE_PUBLIC, hash);
-      record = { ...record, state: "settled", preimage };
+      record = { ...record, state: "settled", preimage: settlement.preimage };
     }
   }
 
@@ -3477,6 +3400,11 @@ async function handleLnAddrReceipts(request: Request, env: Env): Promise<Respons
 
   const receipts = await callLnLedger<ReceiveRecord[]>(env, "/receipts", { mailboxId });
   if (!receipts) return jsonError(502, "Ledger unavailable.");
+  // The coin each payment arrived as, for those that carry a name or a message: with
+  // it the app knows its own payment for sure (lnCoins.ts). What was found is kept, so
+  // the mailbox is read again only from the oldest payment still without one.
+  const { found, tried } = await attachCoins(receipts, (from) => readMailbox(ARK_SERVER, mailboxId, mailboxAuthorization, from), Date.now());
+  if (found.length > 0 || tried.length > 0) await callLnLedger(env, "/coins", { found, tried });
   return new Response(JSON.stringify(receipts), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -3585,19 +3513,6 @@ async function pingLnHealthcheck(env: Env, suffix: "" | "/fail"): Promise<void> 
   }
 }
 
-// A barkd movement's metadata says which preimage it revealed; checking it
-// hashes to the invoice's payment hash makes sure the movement found by
-// invoice string really is this invoice's before /verify hands it out.
-async function preimageMatchesHash(preimage: string, hash: string): Promise<boolean> {
-  if (!/^[0-9a-f]{64}$/.test(preimage)) return false;
-  const bytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) bytes[i] = parseInt(preimage.slice(i * 2, i * 2 + 2), 16);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("") === hash;
-}
-
-type BarkdMovement = { status: string; metadata?: { payment_preimage?: unknown } };
-
 type LedgerSummary = { lnNode: boolean; lnRefusing: boolean; lnInvoicesFailing: boolean };
 type LedgerTick = {
   health: { lifted?: boolean; downForMs?: number; autoKilled?: boolean; justTripped?: boolean; refusing: boolean };
@@ -3611,18 +3526,6 @@ type LedgerTick = {
 // node's health from the probe made just before it, and lists what is due.
 // Settling, expiring and marking checked follow only when something is due.
 // Returns the ledger's status summary when asked for one (status report ticks).
-// The settlement test of sweepLnLedger for one invoice: the node's movement for
-// it is "successful" and its preimage hashes to the payment hash. null for
-// anything else, including a node that does not answer (the cron tries again).
-async function settlementFromNode(env: Env, pr: string, hash: string): Promise<string | null> {
-  const history = await callBarkd<BarkdMovement[]>(env, `/api/v1/history?type=invoice&value=${encodeURIComponent(pr)}`, {
-    method: "GET",
-  });
-  if (!history.ok || !Array.isArray(history.json)) return null;
-  const preimage = history.json.find((m) => m.status === "successful")?.metadata?.payment_preimage;
-  return typeof preimage === "string" && (await preimageMatchesHash(preimage, hash)) ? preimage : null;
-}
-
 // POST /api/lnurlp/hook: the node's watcher (scripts/ln-watch/) names invoices
 // whose Lightning receive just finished. Nothing in the poke is believed: each
 // hash is looked up in the ledger and checked against the node's own history
@@ -3653,9 +3556,9 @@ async function handleLnPaidHook(request: Request, env: Env): Promise<Response> {
       await publishPaidMarker(env.PRICE_PUBLIC, hash);
       continue;
     }
-    const preimage = await settlementFromNode(env, record.pr, hash);
-    if (!preimage) continue;
-    const settled = await callLnLedger<ReceiveRecord | null>(env, "/settle", { hash, preimage });
+    const settlement = await settlementFromNode(env, record.pr, hash);
+    if (!settlement) continue;
+    const settled = await callLnLedger<ReceiveRecord | null>(env, "/settle", { hash, ...settlement });
     if (!settled) {
       failed = true;
       continue;
@@ -3773,7 +3676,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
       if (done) {
         const preimage = done.metadata?.payment_preimage;
         if (typeof preimage === "string" && (await preimageMatchesHash(preimage, item.hash))) {
-          await callLnLedger(env, "/settle", { hash: item.hash, preimage });
+          await callLnLedger(env, "/settle", { hash: item.hash, preimage, paidAt: completedMs(done) });
           if (markers++ < LN_SWEEP_MAX_MARKERS) await publishPaidMarker(env.PRICE_PUBLIC, item.hash);
         } else {
           console.error("sweepLnLedger: successful movement without a matching preimage", item.hash);

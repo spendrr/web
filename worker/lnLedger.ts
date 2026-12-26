@@ -21,7 +21,7 @@
 //                                    counts only while younger than
 //                                    OPEN_SLOT_MS, deleted on settle/expire,
 //                                    stale ones pruned by reserve and the cron
-//   w:<mailboxId>:<createdAt>:<hash> 1   permanent receipts index, by the
+//   w:<mailboxId>:<createdAt>:<hash> amountSats   permanent receipts index, by the
 //                                    name's owner at issue time (not by name:
 //                                    a name can change hands, and its next
 //                                    holder must not see these); createdAt is
@@ -41,7 +41,8 @@
 //   s:invoices      InvoiceOutcomes how real invoice requests to the node
 //                                    ended lately (status page)
 import { decodeBolt11Expiry } from "../src/lib/send/destination";
-import { MAX_OPEN_GLOBAL, MAX_OPEN_PER_NAME, MAX_OPEN_PER_SOURCE_PER_NAME, OPEN_SLOT_MS } from "./lnurl";
+import { CLOCK_MS } from "./lnCoins";
+import { MAX_OPEN_GLOBAL, MAX_OPEN_PER_NAME, MAX_OPEN_PER_SOURCE_PER_NAME, OPEN_SLOT_MS, type LnPayer } from "./lnurl";
 
 export interface LedgerStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -61,6 +62,15 @@ export interface ReceiveRecord {
   address: string;
   amountSats: number;
   comment: string | null;
+  // Who the payer says they are (LUD-18), unproven. Gone PAYER_RETENTION_MS
+  // after the payment; the recipient's device keeps its own copy.
+  payer?: LnPayer;
+  // When the node finished the receive, by its own clock; `settledAt` is when this
+  // ledger noticed. Absent when the node did not say.
+  paidAt?: number;
+  // The coins it arrived as (lnCoins.ts), or that no certain ones were found.
+  coins?: string[];
+  coinsTried?: true;
   createdAt: number;
   state: ReceiveState;
   settledAt?: number;
@@ -82,6 +92,20 @@ export interface ReceiveRecord {
   // claimVerifyCheck).
   verifyCheckedAt?: number;
 }
+
+export interface PayerCandidate {
+  hash: string;
+  pr: string;
+  // The node's own time. null: not paid as far as the ledger knows.
+  paidAt: number | null;
+  comment: string | null;
+  payer: LnPayer | null;
+}
+
+// invoicesFor: how many of a mailbox's newest invoices it looks at, and how long after
+// its expiry one may still turn out paid (a payment can be on its way at that moment).
+export const PAYER_SCAN = 200;
+export const PAYER_EXPIRED_MS = 10 * 60 * 1000;
 
 export interface OpenSlot {
   createdAt: number;
@@ -142,6 +166,9 @@ export function invoicesFailing(o: InvoiceOutcomes | null, now: number): boolean
 // always can. Long rather than short: tracking a dead invoice a while longer
 // costs a few polls, dropping a live one mislabels a real payment.
 const FALLBACK_INVOICE_LIFETIME_MS = 48 * 60 * 60 * 1000;
+// invoicesFor: an invoice older than this cannot be paid any more, so a scan that got
+// this far back is whole.
+export const PAYER_REACH_MS = FALLBACK_INVOICE_LIFETIME_MS + PAYER_EXPIRED_MS;
 // Floor on tracking, whatever the invoice says. Expiring drops the record from
 // the cron's worklist for good, so a misread expiry must err late: a payment
 // that lands after the ledger gave up would never be recorded.
@@ -194,9 +221,10 @@ const SCRUB_PAGE = 100;
 //   once they have been unpayable for EXPIRED_RECORD_RETENTION_MS;
 // - settled receipts stay forever, but their bulky BOLT11 `pr` string (only
 //   needed for LUD-21 /verify right after payment) is cleared after
-//   SETTLED_PR_RETENTION_MS.
+//   SETTLED_PR_RETENTION_MS, and the payer's name after PAYER_RETENTION_MS.
 export const EXPIRED_RECORD_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const SETTLED_PR_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const PAYER_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const PRUNE_RESTART_COOLDOWN_MS = 60 * 60 * 1000;
 export const PRUNE_PAGE = 50;
 const PRUNE_CURSOR_KEY = "s:pruneCursor";
@@ -337,16 +365,16 @@ export class LnLedgerCore {
         }
         await Promise.all(deletes);
         deleted++;
-      } else if (
-        record.state === "settled" &&
-        typeof record.pr === "string" &&
-        record.pr.length > 0 &&
-        now - (record.settledAt ?? record.createdAt) >= SETTLED_PR_RETENTION_MS
-      ) {
+      } else if (record.state === "settled") {
+        const age = now - (record.settledAt ?? record.createdAt);
+        const dropPr = typeof record.pr === "string" && record.pr.length > 0 && age >= SETTLED_PR_RETENTION_MS;
+        const dropPayer = record.payer !== undefined && age >= PAYER_RETENTION_MS;
+        if (!dropPr && !dropPayer) continue;
+        const { payer, ...rest } = withoutSource(record);
         const trimmed: ReceiveRecord = {
-          ...withoutSource(record),
-          expiresAt: invoiceExpiresAt(record),
-          pr: "",
+          ...rest,
+          ...(payer !== undefined && !dropPayer ? { payer } : {}),
+          ...(dropPr ? { expiresAt: invoiceExpiresAt(record), pr: "" } : {}),
         };
         await this.storage.put(key, trimmed);
         stripped++;
@@ -401,6 +429,7 @@ export class LnLedgerCore {
     address: string;
     amountSats: number;
     comment: string | null;
+    payer?: LnPayer | null;
     pr: string;
     source: string;
     mailboxId: string;
@@ -423,6 +452,7 @@ export class LnLedgerCore {
       address: input.address,
       amountSats: input.amountSats,
       comment: input.comment,
+      ...(input.payer ? { payer: input.payer } : {}),
       createdAt: now,
       state: "pending",
       pr: input.pr,
@@ -436,7 +466,7 @@ export class LnLedgerCore {
         createdAt: now,
         source: sourceKey,
       } satisfies OpenSlot),
-      this.storage.put(receiptKey(input.mailboxId, now, input.hash), 1),
+      this.storage.put(receiptKey(input.mailboxId, now, input.hash), input.amountSats),
       this.storage.put(OPEN_COUNT_KEY, globalCount + 1),
     ]);
     return { ok: true, record };
@@ -447,11 +477,14 @@ export class LnLedgerCore {
   // An EXPIRED record can still settle: the ledger may have given up on an
   // invoice the payer then paid in its last minutes, and the payment is what
   // is true. Settling a record that doesn't exist is not.
-  async settle(hash: string, preimage: string): Promise<ReceiveRecord | null> {
+  async settle(hash: string, preimage: string, paidAt: number | null = null): Promise<ReceiveRecord | null> {
     const record = await this.storage.get<ReceiveRecord>(recordKey(hash));
     if (!record) return null;
     if (record.state === "settled") return record;
-    const updated: ReceiveRecord = { ...record, state: "settled", settledAt: this.now(), preimage };
+    const now = this.now();
+    // Not a time this invoice can have been paid at: not believed.
+    const said = paidAt !== null && paidAt >= record.createdAt - CLOCK_MS && paidAt <= now + CLOCK_MS;
+    const updated: ReceiveRecord = { ...record, state: "settled", settledAt: now, ...(said ? { paidAt } : {}), preimage };
     await this.closeOpenIndexes(record);
     await this.storage.put(recordKey(hash), updated);
     return updated;
@@ -583,13 +616,63 @@ export class LnLedgerCore {
   // endpoint. Keyed by owner, never by name, so a name's next holder can't
   // read the previous one's amounts and comments, and a rename keeps them.
   async receiptsForMailbox(mailboxId: string, limit = 200): Promise<ReceiveRecord[]> {
-    const page = await this.storage.list<1>({ prefix: `w:${mailboxId}:`, reverse: true, limit });
+    const page = await this.storage.list<number>({ prefix: `w:${mailboxId}:`, reverse: true, limit });
     const records: ReceiveRecord[] = [];
     for (const key of page.keys()) {
       const record = await this.storage.get<ReceiveRecord>(recordKey(key.slice(key.lastIndexOf(":") + 1)));
       if (record) records.push(withoutSource(record));
     }
     return records;
+  }
+
+  // For a push about a coin of `amountSats` the mailbox took at `at`: the invoices it
+  // may have been paid with. One issued later, or finished before the coin was there,
+  // is out. Whether an open one is paid the caller has to find out (lnPayer.ts):
+  // anybody can open an invoice under any name, and an unpaid one must never name a
+  // payment that came from someone else.
+  //
+  // `complete` is false when the scan ended before all that could matter, or a paid one
+  // does not say when: "none" then means only "not known".
+  async invoicesFor(mailboxId: string, amountSats: number, at: number): Promise<{ candidates: PayerCandidate[]; complete: boolean }> {
+    const prefix = `w:${mailboxId}:`;
+    // The index says the amount, so only the records it points at are read. One
+    // written before it did says 1, less than any invoice may be for.
+    const page = await this.storage.list<number>({ prefix, reverse: true, limit: PAYER_SCAN });
+    const keys = [...page.keys()];
+    const oldest = keys.length < PAYER_SCAN ? 0 : Number(keys[keys.length - 1].slice(prefix.length).split(":")[0]);
+    let complete = oldest < at - PAYER_REACH_MS;
+    const candidates: PayerCandidate[] = [];
+    for (const [key, indexed] of page) {
+      if (indexed !== amountSats && indexed !== 1) continue;
+      const record = await this.storage.get<ReceiveRecord>(recordKey(key.slice(key.lastIndexOf(":") + 1)));
+      if (!record || record.amountSats !== amountSats || record.createdAt > at + CLOCK_MS) continue;
+      let paidAt: number | null = null;
+      if (record.state === "settled") {
+        // Known to be paid before this coin was there: another payment, done with.
+        if ((record.settledAt ?? record.createdAt) < at - CLOCK_MS) continue;
+        // Only the node's own time can tie it to this coin. When the ledger noticed says
+        // nothing about when it was paid, and must never stand in for it.
+        if (record.paidAt === undefined || record.paidAt < at - CLOCK_MS) {
+          complete = false;
+          continue;
+        }
+        paidAt = record.paidAt;
+      } else if (at > invoiceExpiresAt(record) + PAYER_EXPIRED_MS) continue;
+      candidates.push({ hash: record.hash, pr: record.pr, paidAt, comment: record.comment, payer: record.payer ?? null });
+    }
+    return { candidates, complete };
+  }
+
+  // What attachCoins found (index.ts, the receipts route).
+  async keepCoins(found: { hash: string; coins: string[] }[], tried: string[]): Promise<void> {
+    for (const { hash, coins } of found) {
+      const record = await this.storage.get<ReceiveRecord>(recordKey(hash));
+      if (record?.state === "settled" && !record.coins) await this.storage.put(recordKey(hash), { ...record, coins } satisfies ReceiveRecord);
+    }
+    for (const hash of tried) {
+      const record = await this.storage.get<ReceiveRecord>(recordKey(hash));
+      if (record?.state === "settled" && !record.coins) await this.storage.put(recordKey(hash), { ...record, coinsTried: true } satisfies ReceiveRecord);
+    }
   }
 
   async getHealth(): Promise<HealthState | null> {
@@ -694,14 +777,28 @@ export class LnLedger {
       const mailboxId = str("mailboxId");
       if (mailboxId === null) return json({ error: "Invalid body" }, 400);
       const comment = str("comment");
+      // Built by parsePayerData in index.ts, the one caller.
+      const payer = typeof body.payer === "object" ? (body.payer as LnPayer | null) : null;
       const source = str("source") ?? "unknown";
-      return json(await this.core.reserve({ hash, name, address, amountSats, comment, pr, source, mailboxId }));
+      return json(await this.core.reserve({ hash, name, address, amountSats, comment, payer, pr, source, mailboxId }));
+    }
+    if (path === "/payer") {
+      const mailboxId = str("mailboxId");
+      const amountSats = num("amountSats");
+      const at = num("at");
+      if (mailboxId === null || amountSats === null || at === null) return json({ error: "Invalid body" }, 400);
+      return json(await this.core.invoicesFor(mailboxId, amountSats, at));
+    }
+    if (path === "/coins") {
+      if (!Array.isArray(body.found) || !Array.isArray(body.tried)) return json({ error: "Invalid body" }, 400);
+      await this.core.keepCoins(body.found as { hash: string; coins: string[] }[], body.tried as string[]);
+      return json({ ok: true });
     }
     if (path === "/settle") {
       const hash = str("hash");
       const preimage = str("preimage");
       if (hash === null || preimage === null) return json({ error: "Invalid body" }, 400);
-      return json(await this.core.settle(hash, preimage));
+      return json(await this.core.settle(hash, preimage, num("paidAt")));
     }
     if (path === "/expire") {
       const hash = str("hash");

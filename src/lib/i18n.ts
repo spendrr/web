@@ -2247,6 +2247,8 @@ const DICT: Record<string, string> = {
   "Platil jsi": "You paid",
   "Hledám…": "Looking up…",
   "Odesílatel": "From",
+  "neověřeno": "not verified",
+  "Od: {from}": "From: {from}",
   "Žádost {when}": "Request {when}",
   "Žádost": "Request",
   "Odmítnout": "Decline",

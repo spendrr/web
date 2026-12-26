@@ -15,6 +15,8 @@ import { sendWebPush, type PushSubscriptionKeys } from "./webPush";
 import { isFcmEndpoint, sendFcm, type PushMessage } from "./fcm";
 import { upstreamSignal } from "./upstream";
 import { fetchSimplePriceCached } from "./priceCache";
+import { clocksAgree } from "./lnCoins";
+import { MAX_PAYMENTS_TO_NAME, payerPushData, type PayerLookup } from "./lnPayer";
 import type { Env, PushSubscriptionRecord, RecordStore } from "./index";
 
 export const ARK_SERVER = "https://ark.second.tech";
@@ -357,6 +359,8 @@ export async function checkMailboxForPayments(
   mailboxId: string,
   record: PushSubscriptionRecord,
   store: RecordStore,
+  // Who paid (lnPayer.ts), for a caller that has the time to ask.
+  payers?: PayerLookup,
 ): Promise<boolean> {
   const startingCheckpoint = BigInt(record.checkpoint);
   // checkpoint 0 means "never read this mailbox before" — the very first
@@ -368,6 +372,8 @@ export async function checkMailboxForPayments(
 
   let events: MailboxReceiveEvent[] = [];
   let newCheckpoint = startingCheckpoint;
+  // The coin's time is only worth comparing when the server's clock agrees with ours.
+  let timesHold = false;
 
   if (isFirstEverRead) {
     // Drains the backlog without notifying for any of it. A paginated response
@@ -417,6 +423,7 @@ export async function checkMailboxForPayments(
     if (!result) return false; // Network hiccup or unexpected response — retry next time.
     if (result.nextCheckpoint > startingCheckpoint) newCheckpoint = result.nextCheckpoint;
     events = result.events;
+    timesHold = clocksAgree(result);
   }
 
   const changed = newCheckpoint !== startingCheckpoint;
@@ -450,9 +457,17 @@ export async function checkMailboxForPayments(
       // app's own language from the copy the app left on the device; the Czech
       // body is what an app without the copy shows. (FCM keeps its fixed body.)
       const sats = fcm ? undefined : eventSats(event);
+      // A payment to the Lightning address comes as an Ark one; the wallet's own
+      // invoices do not go through the ledger. Two of one amount in one read came at
+      // once, and only their times could tell them apart.
+      const coins = event.kind === "arkoor" ? (event.coins ?? []) : [];
+      const coin = event.kind === "arkoor" && event.at !== undefined && sats ? { sats, at: event.at } : null;
+      // 0 is an amount nobody could read: it may be this one too.
+      const alone = events.filter((e) => eventSats(e) === sats || eventSats(e) === 0).length === 1;
+      const payer = payers && timesHold && coin && alone && events.length <= MAX_PAYMENTS_TO_NAME ? await payers(mailboxId, coin) : null;
       const message: PushMessage = fcm
         ? { title: "Spendrr", body }
-        : { title: "Spendrr", body, type: "payment", ...(sats ? { data: { sats: String(sats) } } : {}) };
+        : { title: "Spendrr", body, type: "payment", ...(sats ? { data: { sats: String(sats), ...payerPushData(payer, coins) } } : {}) };
       const sendResult = await sendPush(env, record.subscription, message);
       console.log("push sent", mailboxId.slice(0, 10), sendResult.status, new URL(record.subscription.endpoint).host);
       if (!sendResult.ok) {

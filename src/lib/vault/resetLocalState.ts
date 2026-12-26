@@ -12,12 +12,13 @@ import { clearDeviceVault } from "./deviceVault";
 import { clearNeedsSeedBackup, clearPendingGiftPassword } from "../gift/giftStore";
 import { clearBiometricUnlock } from "./webauthn";
 import { clearAllExitState } from "../exit/emergencyExit";
-import { clearPushHeightToken, disableNotifications } from "../notifications";
+import { clearPushHeightToken, disableNotifications, setPushPayerNames } from "../notifications";
 import { clearStoredReceiveAddress } from "../wallet/onchainReceiveAddress";
 import { clearEngineStates } from "../refreshEngine/runner";
 import { clearPushSlots } from "../chat/pushSlots";
 import { setChatPushSettings } from "../chat/chatEnabled";
 import { clearLnComments } from "../names/lnComments";
+import { clearLnPayers } from "../names/lnPayers";
 import { clearQuickPay } from "../send/quickPay";
 
 const ONCHAIN_SCANNED_KEY = "btc-wallet-onchain-scanned";
@@ -52,8 +53,10 @@ export async function clearAllLocalWalletState(): Promise<void> {
   // The refresh engine's state per wallet: tracked batches, quarantine and a
   // log of coin ids and amounts that must not outlive the wallet.
   clearEngineStates();
-  // Messages payers attached to this wallet's Lightning payments.
+  // Messages and names payers attached to this wallet's Lightning payments.
   clearLnComments();
+  clearLnPayers();
+  setPushPayerNames(false);
   // Quick pay setting and its daily budget.
   clearQuickPay();
   // A failed restore latches uploads off for the wallet it belonged to; the

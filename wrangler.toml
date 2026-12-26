@@ -258,6 +258,11 @@ RESERVED_NAME_OWNERS = "{}"
 # Until those are set, every Lightning-address route degrades to "Dočasně
 # nedostupné" rather than throwing (see worker/index.ts's callBarkd).
 BARKD_URL = "https://ln-node.example.com"
+# Whose Lightning address asks payers for their name (LUD-18, asksPayer in
+# worker/lnurl.ts): names separated by commas, "*" for everyone, "" for nobody, "donate"
+# for the project's own. Only that one until real payments from the usual wallets went
+# through.
+LN_PAYER_NAMES = "donate"
 # Payment push relay (worker/pushRelay.ts, docs/payment-push-relay.md): its tunnel
 # hostname. Inert until PUSH_RELAY_TOKEN and PUSH_RELAY_HOOK_SECRET are set.
 PUSH_RELAY_URL = "https://push-relay.spendrr.app"

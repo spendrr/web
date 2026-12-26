@@ -1,7 +1,7 @@
 // What the public Lightning-address routes cost in Durable Object requests
 // (a daily budget shared by the whole account), through the real Worker
 // handler with the DOs, limiters and edge cache replaced by fakes.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
 import { resetNameSnapshotMemo } from "../worker/nameSnapshot";
 
@@ -142,6 +142,77 @@ describe("GET /api/lnurlp/<name>/cb", () => {
     expect(await reason(res)).toBe("Dočasně nedostupné.");
     expect(t.registryCalls.some((c) => c.path === "/ln-address/target")).toBe(true);
     expect(t.ledgerCalls.map((c) => c.path)).toEqual(["/precheck"]);
+  });
+});
+
+// BOLT11 spec example, 2500 µBTC: a real invoice, so the handler reads its hash and amount.
+const SPEC_INVOICE =
+  "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh";
+
+describe("the payer's name in a callback (LUD-18)", () => {
+  async function pay(payerdata?: string, asked = "*") {
+    // Each its own edge cache, so both look the name up.
+    (globalThis as { caches?: unknown }).caches = { default: makeCache() };
+    resetNameSnapshotMemo();
+    const t = makeEnv({ names: { pavel: ENABLED } });
+    const ledger: { path: string; body: Record<string, unknown> }[] = [];
+    const nodeCalls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      nodeCalls.push(`${new URL(url).pathname} ${String(init?.body)}`);
+      return Response.json({ invoice: SPEC_INVOICE });
+    });
+    const env = {
+      ...t.env,
+      LN_PAYER_NAMES: asked,
+      BARKD_URL: "https://node.example",
+      BARKD_TOKEN: "t",
+      CF_ACCESS_CLIENT_ID: "i",
+      CF_ACCESS_CLIENT_SECRET: "s",
+      LN_LEDGER: {
+        idFromName: () => "global",
+        get: () => ({
+          fetch: async (url: string, init: RequestInit) => {
+            ledger.push({ path: new URL(url).pathname, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+            return Response.json({ ok: true, record: {} });
+          },
+        }),
+      },
+    };
+    const q = payerdata === undefined ? "" : `&payerdata=${encodeURIComponent(payerdata)}`;
+    const res = (await (await get(env, `/api/lnurlp/pavel/cb?amount=250000000${q}`)).json()) as { pr?: string };
+    vi.unstubAllGlobals();
+    return { res, ledger, nodeCalls, registry: t.registryCalls.length };
+  }
+
+  it("goes into the ledger with the invoice, costs no other request and never reaches the node", async () => {
+    const plain = await pay();
+    const signed = await pay(JSON.stringify({ name: "Alice", identifier: "alice@example-wallet.com", email: "x@y.cz" }));
+    expect(signed.res.pr).toBe(SPEC_INVOICE);
+    expect(signed.ledger.map((c) => c.path)).toEqual(plain.ledger.map((c) => c.path));
+    expect(signed.registry).toBe(plain.registry);
+    expect(signed.nodeCalls).toEqual(plain.nodeCalls);
+    expect(plain.ledger.find((c) => c.path === "/reserve")?.body.payer).toBeNull();
+    expect(signed.ledger.find((c) => c.path === "/reserve")?.body.payer).toEqual({ name: "Alice", identifier: "alice@example-wallet.com" });
+    expect(JSON.stringify(signed.ledger)).not.toContain("x@y.cz");
+  });
+
+  it("is asked for and kept only where it is switched on", async () => {
+    const t = makeEnv({ names: { pavel: ENABLED } });
+    const request = async (LN_PAYER_NAMES?: string) => (await get({ ...t.env, LN_PAYER_NAMES }, "/.well-known/lnurlp/pavel")).json() as Promise<object>;
+    expect(await request("pavel")).toHaveProperty("payerData");
+    expect(await request("petr")).not.toHaveProperty("payerData");
+    expect(await request()).not.toHaveProperty("payerData");
+    const off = await pay(JSON.stringify({ name: "Alice" }), "petr");
+    expect(off.res.pr).toBe(SPEC_INVOICE);
+    expect(off.ledger.find((c) => c.path === "/reserve")?.body.payer).toBeNull();
+  });
+
+  it("garbage there never stops a payment", async () => {
+    for (const bad of ["{", "null", "x".repeat(5000), JSON.stringify({ name: { a: 1 } })]) {
+      const { res, ledger } = await pay(bad);
+      expect(res.pr).toBe(SPEC_INVOICE);
+      expect(ledger.find((c) => c.path === "/reserve")?.body.payer).toBeNull();
+    }
   });
 });
 

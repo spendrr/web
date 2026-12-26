@@ -21,10 +21,12 @@ export interface ExpiryCopy {
   // (public/sw-chat.js).
   payment: string;
   paymentNoAmount: string;
+  // Beta: who paid, under it ("{from}" is filled in by sw.js). Absent: names stay out.
+  paymentFrom?: string;
   chat: { message: string; payment: string; request: string; schedule: string; reply: string };
 }
 
-export function expiryCopy(t: (s: string) => string, locale: string, baselinePriceUsd?: number): ExpiryCopy {
+export function expiryCopy(t: (s: string) => string, locale: string, baselinePriceUsd?: number, payerNames = false): ExpiryCopy {
   return {
     lang: locale,
     ...(baselinePriceUsd !== undefined && baselinePriceUsd > 0 ? { baselinePriceUsd } : {}),
@@ -35,6 +37,7 @@ export function expiryCopy(t: (s: string) => string, locale: string, baselinePri
     down: t("BTC mezitím spadl o {pct} % 📉."),
     payment: t("Přijatá platba {sats} sats"),
     paymentNoAmount: t("Přijatá platba"),
+    ...(payerNames ? { paymentFrom: t("Od: {from}") } : {}),
     chat: {
       message: t("Nová zpráva"),
       payment: t("Platba"),
@@ -46,13 +49,15 @@ export function expiryCopy(t: (s: string) => string, locale: string, baselinePri
 }
 
 // Best-effort: without the Cache API the push keeps the Worker's Czech text.
-export async function writeExpiryCopy(t: (s: string) => string, baselinePriceUsd?: number): Promise<void> {
+export async function writeExpiryCopy(t: (s: string) => string, baselinePriceUsd?: number, payerNames = false): Promise<void> {
   try {
     if (typeof caches === "undefined") return;
     const cache = await caches.open(COPY_CACHE);
     await cache.put(
       COPY_PATH,
-      new Response(JSON.stringify(expiryCopy(t, localeFor(getLang()), baselinePriceUsd)), { headers: { "content-type": "application/json" } }),
+      new Response(JSON.stringify(expiryCopy(t, localeFor(getLang()), baselinePriceUsd, payerNames)), {
+        headers: { "content-type": "application/json" },
+      }),
     );
   } catch {
     // Ignored.

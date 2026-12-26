@@ -7,6 +7,8 @@
 // Each movement is asked about once, ever: the answer, including "none", is kept
 // on this device by movement id. A failed ask is not kept.
 import { useEffect, useState } from "react";
+import type { Movement } from "@secondts/bark";
+import { isRefreshMovement } from "../maintenance/refreshHistory";
 import type { WalletClient } from "../wallet/bark";
 import { fetchLnaddrReceipts, type LnReceipt } from "./names";
 
@@ -28,18 +30,46 @@ export const LN_PENDING_WINDOW_MS = 5 * 60 * 1000;
 // instead of being remembered as "none": its receipt may not be there yet.
 export const LN_YOUNG_MS = 10 * 60 * 1000;
 
-export type LnMovement = { id: number; sats: number; atMs: number };
+// `coins`: the VTXOs the payment brought, by which the server may know it.
+export type LnMovement = { id: number; sats: number; atMs: number; coins?: readonly string[] };
+
+// An incoming Ark receive with no Lightning hash of its own: how a payment to
+// the wallet's Lightning address reaches it (docs/ln-address-plan.md, flow).
+export function isLnAddressCandidate(m: Movement): boolean {
+  return (
+    m.effectiveBalanceSats > 0 &&
+    m.subsystemName !== "bark.exit" &&
+    (m.subsystemKind === "arkoor" || m.subsystemKind === "receive") &&
+    !m.paymentHash &&
+    !m.lightningInvoice &&
+    !isRefreshMovement(m)
+  );
+}
+
+export function lnMovementOf(m: Movement): LnMovement {
+  return { id: m.id, sats: m.effectiveBalanceSats, atMs: new Date(m.completedAt ?? m.createdAt).getTime(), coins: m.outputVtxoIds ?? [] };
+}
 
 // Ties receipts to movements one to one: every pair with the same amount and a
 // plausible time is a candidate, the closest pairs are taken first, so two
 // payments of the same amount go to their own movements and a movement that
 // another payment fits better is left without. A receipt with no comment still
 // takes its movement, so its neighbour cannot be given someone else's message.
+//
+// A receipt whose coins the server knows needs none of that: it is the movement's with
+// that coin, and no other's.
 export function matchLnComments(movements: readonly LnMovement[], receipts: readonly LnReceipt[]): Map<number, string | null> {
+  const out = new Map<number, string | null>();
+  const byCoin = new Map(receipts.flatMap((r) => (r.coins ?? []).map((c) => [c, r] as const)));
+  for (const m of movements) {
+    const r = (m.coins ?? []).map((c) => byCoin.get(c)).find((x) => x !== undefined);
+    if (r) out.set(m.id, r.comment);
+  }
   const pairs: { m: number; r: number; gap: number; settled: boolean }[] = [];
   movements.forEach((m, mi) => {
+    if (out.has(m.id)) return;
     receipts.forEach((r, ri) => {
-      if (r.amountSats !== m.sats) return;
+      if (r.coins?.length || r.amountSats !== m.sats) return;
       const after = m.atMs - r.at;
       if (after < -CLOCK_SLACK_MS || after > (r.settled ? LN_MATCH_WINDOW_MS : LN_PENDING_WINDOW_MS)) return;
       pairs.push({ m: mi, r: ri, gap: Math.abs(after), settled: r.settled });
@@ -49,7 +79,6 @@ export function matchLnComments(movements: readonly LnMovement[], receipts: read
   pairs.sort((a, b) => Number(b.settled) - Number(a.settled) || a.gap - b.gap);
   const usedM = new Set<number>();
   const usedR = new Set<number>();
-  const out = new Map<number, string | null>();
   for (const p of pairs) {
     if (usedM.has(p.m) || usedR.has(p.r)) continue;
     usedM.add(p.m);
@@ -102,6 +131,20 @@ function receiptList(fetcher: Fetcher): Promise<LnReceipt[]> {
     if (listInFlight === entry) listInFlight = null;
   });
   return entry.promise;
+}
+
+// Messages found while looking for who paid (lnPayers.ts), so the sheet need not ask
+// again. A message already here is never replaced by "none": the server's list is
+// only the newest invoices, and what is missing from it may still have had one.
+export function rememberLnComments(found: ReadonlyMap<number, string | null>, storage: Storage = localStorage): void {
+  if (found.size === 0) return;
+  const entries = load(storage);
+  for (const [id, comment] of found) {
+    if (!comment && entries[String(id)]) continue;
+    delete entries[String(id)];
+    entries[String(id)] = comment ?? "";
+  }
+  save(storage, entries);
 }
 
 export function resetLnCommentList(): void {

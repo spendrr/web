@@ -91,6 +91,8 @@ export async function readMailbox(
     return null;
   }
   if (!res.ok) return null;
+  const served = Date.parse(res.headers.get("date") ?? "");
+  const clockAheadMs = Number.isFinite(served) ? served - Date.now() : undefined;
   // The deadline also covers reading the body, and a body that stalls or
   // breaks throws here, outside the try above.
   let buf: Uint8Array;
@@ -107,7 +109,7 @@ export async function readMailbox(
   const payloadLen = view.getUint32(1, false);
   const payload = buf.subarray(5, 5 + payloadLen);
   try {
-    return decodeMailboxMessages(payload);
+    return { ...decodeMailboxMessages(payload), clockAheadMs };
   } catch {
     return null;
   }
