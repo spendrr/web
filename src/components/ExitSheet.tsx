@@ -119,6 +119,8 @@ function useExitGate(what: string) {
   const passwordless = usePasswordless();
   const [password, setPassword] = useState("");
   const [asked, setAsked] = useState<{ what: string; at: number } | null>(null);
+  // Dropped at once, not only hidden: an address changed and typed back is a new question too.
+  if (asked !== null && asked.what !== what) setAsked(null);
   const asking = passwordless && asked?.what === what;
   return {
     passwordless,
@@ -407,6 +409,7 @@ function StartScreen({
   const [includeInRound, setIncludeInRound, arkDown] = useIncludeInRound();
 
   const [fees, setFees] = useState<StartFees | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -421,7 +424,7 @@ function StartScreen({
     return () => {
       cancelled = true;
     };
-  }, [wallet]);
+  }, [wallet, reload]);
 
   const underfunded = fees?.fundable === false;
   const missingSats =
@@ -472,6 +475,7 @@ function StartScreen({
       const { result } = await startExit(wallet, gate.secret, address.trimmed, {
         includeInRound,
         addressFromStorage: prefilled !== "" && address.trimmed === prefilled.trim(),
+        confirmedIds: gate.passwordless ? info.coins.filter((c) => includeInRound || !c.inRound).map((c) => c.id) : undefined,
       });
       if (result.started.length === 0) {
         // bark refused every coin (non-standard exit chains): nothing runs.
@@ -487,6 +491,11 @@ function StartScreen({
       // not stay in the field either, one tap away from being confirmed.
       if (e instanceof ExitActionError && (e.code === "address-mismatch" || e.code === "unverified-address")) {
         address.setValue("");
+      }
+      if (e instanceof ExitActionError && e.code === "coins-changed") {
+        setInfo(null);
+        setFees(null);
+        setReload((n) => n + 1);
       }
       gate.back();
       setError(errorText(e, t));
@@ -960,6 +969,7 @@ function AddCoinsPanel({
   const [includeInRound, setIncludeInRound, arkDown] = useIncludeInRound();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let cancelled = false;
     loadExitStartPlan(wallet)
@@ -968,21 +978,30 @@ function AddCoinsPanel({
     return () => {
       cancelled = true;
     };
-  }, [wallet]);
+  }, [wallet, reload]);
   const addSats = plan ? plan.sats - (includeInRound ? 0 : plan.inRoundSats) : 0;
   const destination = getExitDestinationAddress();
   const gate = useExitGate(`${addSats}|${destination}`);
   const submit = async () => {
-    if (busy || !gate.filled || addSats <= 0) return;
+    if (busy || !gate.filled || !plan || addSats <= 0) return;
     setBusy(true);
     setError(null);
     onCriticalOpChange?.(true);
     try {
-      const { result } = await startExit(wallet, gate.secret, null, { includeInRound });
+      const inRound = new Set(plan.inRoundIds);
+      const { result } = await startExit(wallet, gate.secret, null, {
+        includeInRound,
+        confirmedIds: gate.passwordless ? plan.ids.filter((id) => includeInRound || !inRound.has(id)) : undefined,
+      });
       await tracker.refresh();
       if (result.started.length === 0) setError(t("Exit se nespustil pro žádnou minci."));
       else onDone();
     } catch (e) {
+      if (e instanceof ExitActionError && e.code === "coins-changed") {
+        gate.back();
+        setPlan(null);
+        setReload((n) => n + 1);
+      }
       setError(errorText(e, t));
     } finally {
       setBusy(false);

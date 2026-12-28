@@ -122,6 +122,8 @@ export function exitActionErrorText(code: ExitActionErrorCode, t: T): string {
       return t("Teď není co vyzvednout.");
     case "round-inputs-unknown":
       return t("Nepodařilo se zjistit, které mince jsou právě v obnově, tak exit nespouštím. Zkus to za chvíli znovu.");
+    case "coins-changed":
+      return t("Mince se mezitím změnily. Zkontroluj novou částku.");
   }
 }
 

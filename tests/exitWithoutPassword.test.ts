@@ -104,6 +104,18 @@ describe("exit actions without a password", () => {
     expect(w.auths).toEqual([NO_PASSWORD, NO_PASSWORD, NO_PASSWORD]);
   });
 
+  it("starts only the coins that were confirmed, or nothing at all", async () => {
+    const x = await import("../src/lib/exit/exitActions");
+    const w = wallet();
+    const start = (confirmedIds: string[]) => x.startExit(w.client, null, ADDRESS, { includeInRound: false, confirmedIds });
+    await expect(start([])).rejects.toThrow("coins-changed"); // a payment came in
+    await expect(start(["a:0", "b:0"])).rejects.toThrow("coins-changed"); // a coin went away
+    await expect(start(["b:0"])).rejects.toThrow("coins-changed"); // a refresh replaced it
+    expect(w.calls).toEqual([]);
+    await start(["a:0"]);
+    expect(w.calls).toEqual(["start"]);
+  });
+
   it("refuses an address rewritten in storage, one without its tag, and a tag that is somebody else's", async () => {
     const x = await import("../src/lib/exit/exitActions");
     const e = await import("../src/lib/exit/emergencyExit");

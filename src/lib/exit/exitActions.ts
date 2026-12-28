@@ -37,7 +37,9 @@ export type ExitActionErrorCode =
   | "tag-failed"
   | "nothing-to-claim"
   // Couldn't read which coins are inputs of a pending round.
-  | "round-inputs-unknown";
+  | "round-inputs-unknown"
+  // The coins are not the ones the confirmation was about.
+  | "coins-changed";
 
 export class ExitActionError extends Error {
   readonly code: ExitActionErrorCode;
@@ -135,7 +137,9 @@ export async function startExit(
   // accepted if its stored tag verifies with this password: otherwise a
   // value planted in localStorage (with its tag deleted or faked) would get a
   // valid tag from this very start (external audit 2026-09-27, N2).
-  opts: { includeInRound: boolean; addressFromStorage?: boolean },
+  // `confirmedIds`: the coins behind the amount the user has just confirmed. When they are no longer exactly the ones
+  // that would start (a payment came in, a refresh replaced some), nothing starts and the screen asks again.
+  opts: { includeInRound: boolean; addressFromStorage?: boolean; confirmedIds?: readonly string[] },
 ): Promise<ExitStartOutcome> {
   const proof = await prove(password);
   if (address !== null && opts.addressFromStorage) {
@@ -155,6 +159,10 @@ export async function startExit(
   // same thing again.
   if (roundInputs === null && !opts.includeInRound) throw new ExitActionError("round-inputs-unknown");
   const plan = planExitStart(vtxos, roundInputs, opts.includeInRound);
+  if (opts.confirmedIds) {
+    const confirmed = new Set(opts.confirmedIds);
+    if (plan.ids.length !== confirmed.size || plan.ids.some((id) => !confirmed.has(id))) throw new ExitActionError("coins-changed");
+  }
   if (opts.includeInRound && plan.inRoundIds.length > 0) {
     // Our refresh's lock would keep the exit from locking them.
     await releaseEngineBatchesFor(wallet, plan.inRoundIds).catch((e) => console.warn("releaseEngineBatchesFor failed", e));

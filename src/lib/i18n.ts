@@ -767,6 +767,7 @@ const DICT: Record<string, string> = {
   "Na poplatky chybí ~{amount} on-chain. Pošli je přes Přijmout → On-chain a nepřesouvej do Ark.": "~{amount} on-chain is missing for fees. Send it via Receive → On-chain and don't move it into Ark.",
   "Na poplatky nemáš dost on-chain. Pošli si pár tisíc sats přes Přijmout → On-chain.": "Not enough on-chain for fees. Send yourself a few thousand sats via Receive → On-chain.",
   "Spustit i tak, počká na doplnění": "Start anyway, it waits for the top-up",
+  "Mince se mezitím změnily. Zkontroluj novou částku.": "Your coins have changed. Check the new amount.",
   "Exit se nespustil pro žádnou minci.": "The exit didn't start for any coin.",
   "Spouštím": "Starting",
   "Spustit nouzový exit": "Start emergency exit",
