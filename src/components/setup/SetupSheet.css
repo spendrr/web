@@ -1,4 +1,4 @@
-/* Setup sheet (SetupSheet.tsx), `sus-` prefix; the home row is `setup-row`. */
+/* Setup sheet (SetupSheet.tsx), `sus-` prefix. The rows are shared with the home status sheet (HomeStatus.tsx). */
 
 .sus {
   display: flex;
@@ -111,7 +111,6 @@
 }
 
 /* Chevron, check and reason share one right edge. */
-.sus-chevron,
 .sus-check {
   flex-shrink: 0;
   width: 20px;
@@ -120,11 +119,6 @@
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.sus-chevron {
-  stroke: var(--text-dim);
-  stroke-width: 2;
 }
 
 .sus-check {
@@ -137,51 +131,4 @@
   margin-right: 4px;
   font-size: 13px;
   color: var(--text-dim);
-}
-
-/* --- Home row ------------------------------------------------------------ */
-
-.setup-row {
-  --row-tone: var(--text-dim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin: -26px 0 22px;
-}
-
-.setup-row.is-warn {
-  --row-tone: var(--fee-medium);
-}
-
-:root[data-theme="light"] .setup-row.is-warn {
-  --row-tone: color-mix(in srgb, var(--fee-medium) 62%, var(--text-h));
-}
-
-.setup-row strong {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-:root .setup-row button.setup-row-btn.small {
-  flex-shrink: 0;
-  min-height: 0;
-  padding: 6px 14px;
-  font-size: 12.5px;
-  color: var(--row-tone);
-  background: transparent;
-  border: var(--border-w) solid var(--row-tone);
-  border-radius: 999px;
-  box-shadow: none;
-}
-
-:root .setup-row button.setup-row-btn.small:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-:root .setup-row button.setup-row-btn.small:active:not(:disabled) {
-  transform: scale(0.96);
 }

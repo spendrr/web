@@ -14,13 +14,6 @@
   padding-top: 0;
 }
 
-/* Where Receive has it (Dashboard renders that one above the panel), with
-   room under it so the first section does not hug the link. */
-.snd > .subview-back {
-  align-self: flex-start;
-  margin-bottom: 22px;
-}
-
 .snd-step {
   flex: 1;
   min-height: 0;
@@ -82,12 +75,10 @@
 .snd-people .panel.history-list { margin-top: 0; padding-top: 0; }
 .snd-people.recent-activity { margin-top: 0; }
 .snd-person { text-align: left; }
-/* The hero's thin ring (.snd-hero-mark), not the dashboard's ink outline. */
+/* The hero's thin ring (.snd-hero-mark), the same as a person's row in the history. */
 .history-list .history-icon.snd-person-icon {
   overflow: hidden;
-  box-sizing: border-box;
-  border: 1.7px solid color-mix(in srgb, var(--border) 30%, transparent);
-  box-shadow: none;
+  box-shadow: 0 0 0 1.5px var(--border-ring);
   background: var(--accent-bg);
   color: var(--text-h);
 }
@@ -100,7 +91,7 @@
 .snd-swipe {
   position: relative;
   overflow: hidden;
-  border-bottom: 1.9px solid var(--v2-card-border);
+  border-bottom: 1px solid var(--v2-card-border);
 }
 .snd-swipe:last-child { border-bottom: none; }
 .history-list .history-home-bundle .snd-swipe > .history-item {
@@ -125,7 +116,12 @@
   color: #fff;
   font-size: 14px;
   font-weight: 700;
+  /* Unseen under a resting row: its red showed as a hairline where the row ends on a fraction of a pixel. */
+  visibility: hidden;
+  transition: visibility 0s 0.26s;
 }
+.snd-swipe.is-open > .snd-swipe-act,
+.snd-swipe.is-dragging > .snd-swipe-act { visibility: visible; transition: none; }
 .snd-swipe-act:hover:not(:disabled),
 .snd-swipe-act:active:not(:disabled) { transform: none; box-shadow: none; }
 .snd-row-x {
@@ -183,7 +179,25 @@
   color: var(--text-dim);
 }
 .snd-status.is-problem { color: var(--danger); font-weight: 600; }
-.snd-pick-content > .snd-empty { flex: 1; display: grid; place-items: center; margin: 0; text-align: center; font-size: 14px; color: var(--text-dim); }
+.snd-pick-content > .snd-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+.snd-empty > p { margin: 0; }
+/* The confirm sheet's plane, larger with a finer line, and still. */
+.snd-empty > .sht-send-glyph {
+  width: 76px;
+  height: 76px;
+  stroke-width: 0.7;
+  animation: none;
+}
 
 .snd-dock {
   flex: none;
@@ -230,7 +244,6 @@
   border: var(--border-w) solid var(--border);
   border-radius: 16px;
   background: var(--v2-card-bg, var(--surface));
-  box-shadow: var(--pop-sm);
   color: var(--text-dim);
 }
 .snd-search:focus-within { box-shadow: var(--pop-accent); }

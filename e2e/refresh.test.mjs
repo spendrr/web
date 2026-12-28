@@ -20,7 +20,7 @@ try {
 
   await p.getByRole("button", { name: /^Nastavení$/ }).click();
   await p.getByRole("button", { name: /^Peněženka/ }).click();
-  await p.getByRole("button", { name: /VTXO mince/ }).first().click();
+  await p.getByRole("button", { name: /^Mince/ }).first().click();
   await waitForText(p, /Automatická obnova/, 30_000);
   // The list comes from a shared read and may predate the board: the screen re-reads once a minute.
   await waitForText(p, /k dispozici/, 90_000);

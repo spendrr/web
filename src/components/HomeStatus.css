@@ -1,0 +1,208 @@
+/* The line under the balance and its sheet (HomeStatus.tsx), `hst-` prefix. */
+
+/* A fixed height, empty or not: nothing below it ever moves. */
+.hst {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  margin: -30px 0 20px;
+}
+
+.hst-line {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  /* Late enough for the balance to have left its place (.balance-card.is-alone). */
+  animation: fade-slide-in 0.2s ease 0.1s backwards;
+}
+
+.hst-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  color: var(--text-h);
+}
+
+/* None of the generic button's fill, outline, shadow or lift, in any state. */
+button.hst-main,
+button.hst-main:is(:hover, :active):not(:disabled) {
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+  transform: none;
+}
+
+button:is(.hst-main, .hst-do):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.hst-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text);
+}
+
+.hst-icon .settings-icon {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+.hst-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hst-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* What belongs to the line, under it (the money in an exit). */
+.hst-under {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-dim);
+}
+
+.hst-side {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.hst-line .ui-chevron,
+.hst-main .ui-chevron {
+  margin-left: -4px;
+}
+
+/* Something to do now: a box of its own with the button in it. */
+.hst-line.has-action {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 5px 0 6px;
+  background: var(--surface);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+}
+
+.hst-line.has-action .hst-main {
+  flex: 1;
+}
+
+.hst-line.has-action .hst-side {
+  margin-left: auto;
+  padding-right: 4px;
+}
+
+/* Three lines of this size fit the height: a warning is never cut short, and its money stays with it. */
+.hst-line.is-danger .hst-main,
+.hst-line:has(.hst-under) .hst-main {
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.hst-line.is-danger .hst-icon,
+.sus-row.is-danger .hst-icon {
+  color: var(--danger);
+}
+
+.hst-line.is-danger.has-action {
+  border-color: var(--danger);
+}
+
+/* The button sits in a box already, so it has no outline and no hard shadow; the gap is the same on three sides and
+   the corner runs parallel to the box's. */
+button.hst-do,
+button.hst-do:is(:hover, :active):not(:disabled) {
+  box-sizing: border-box;
+  flex: none;
+  height: 36px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9.5px;
+  box-shadow: none;
+  transform: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+button.hst-do:active:not(:disabled) {
+  filter: brightness(0.88);
+}
+
+/* --- Sheet: the setup sheet's rows ---------------------------------------- */
+
+/* Clear of the close button. */
+.hst-sheet .sht-title {
+  padding-right: 40px;
+}
+
+.hst-sheet .sus-row {
+  border-top: 1px solid var(--line);
+}
+
+.hst-sheet .sus-row:first-child {
+  border-top: 0;
+}
+
+:root .hst-sheet .sus-list :is(.sus-static, button.sus-tap) {
+  gap: 12px;
+}
+
+.hst-sheet .hst-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--text-h);
+}
+
+/* An amount wraps, it is never cut. */
+.hst-sheet .sus-title {
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+@media (max-width: 350px) {
+  .hst-line.has-action .hst-icon {
+    display: none;
+  }
+  .hst-line.has-action .hst-main {
+    font-size: 13px;
+    gap: 6px;
+    padding: 0 6px;
+  }
+  :root .hst-sheet .sus-list :is(.sus-static, button.sus-tap) {
+    gap: 8px;
+  }
+  .hst-sheet .sus-title {
+    font-size: 14.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hst-line {
+    animation: none;
+  }
+}

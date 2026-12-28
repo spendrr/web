@@ -37,7 +37,7 @@
 }
 
 .wns-items li + li {
-  border-top: 2px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 
 .wns-beta {

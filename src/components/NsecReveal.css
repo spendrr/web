@@ -22,7 +22,7 @@
   width: 20px;
   height: 20px;
   margin-top: 1px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 /* The error uses the same flat note on its own. */
 .nsec-note.is-error {

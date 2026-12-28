@@ -15,7 +15,7 @@ import { isPhotoId } from "./photo";
 
 const HAS_KEY = "btc-wallet-has-handle";
 const TOUCHED_KEY = "btc-wallet-handle-touched";
-const CACHED_KEY = "btc-wallet-my-name";
+export const MY_NAME_KEY = "btc-wallet-my-name";
 export const NAME_TOUCH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function hasHandleFlag(storage: Storage = localStorage): boolean {
@@ -32,7 +32,7 @@ export function setHasHandle(has: boolean, storage: Storage = localStorage): voi
     else {
       storage.removeItem(HAS_KEY);
       storage.removeItem(TOUCHED_KEY);
-      storage.removeItem(CACHED_KEY);
+      storage.removeItem(MY_NAME_KEY);
     }
   } catch {
     // storage blocked: the weekly touch just won't happen
@@ -57,7 +57,7 @@ export interface CachedName {
 
 export function getCachedName(walletAddress: string, storage: Storage = localStorage): CachedName | null {
   try {
-    const raw = storage.getItem(CACHED_KEY);
+    const raw = storage.getItem(MY_NAME_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as { wallet?: unknown; name?: unknown; address?: unknown; lnAddress?: unknown; photo?: unknown };
     if (v.wallet !== walletAddress || typeof v.name !== "string" || typeof v.address !== "string") return null;
@@ -74,8 +74,8 @@ export function getCachedName(walletAddress: string, storage: Storage = localSto
 
 export function setCachedName(walletAddress: string, mine: CachedName | null, storage: Storage = localStorage): void {
   try {
-    if (mine) storage.setItem(CACHED_KEY, JSON.stringify({ wallet: walletAddress, ...mine }));
-    else storage.removeItem(CACHED_KEY);
+    if (mine) storage.setItem(MY_NAME_KEY, JSON.stringify({ wallet: walletAddress, ...mine }));
+    else storage.removeItem(MY_NAME_KEY);
   } catch {
     // storage blocked: the profile screen just asks the server every time
   }
@@ -85,7 +85,7 @@ export function setCachedName(walletAddress: string, mine: CachedName | null, st
 // record that is already there, under the wallet it was stored for.
 function refreshCachedName(mine: CachedName, storage: Storage): void {
   try {
-    const raw = storage.getItem(CACHED_KEY);
+    const raw = storage.getItem(MY_NAME_KEY);
     if (!raw) return;
     const wallet = (JSON.parse(raw) as { wallet?: unknown }).wallet;
     if (typeof wallet === "string") setCachedName(wallet, mine, storage);

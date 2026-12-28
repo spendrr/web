@@ -48,6 +48,7 @@ export default function ContactSheet({
   schedules,
   onOpenMovement,
   onBlocked,
+  onPay,
   onClose,
 }: {
   // Our own chat key, the other half of the safety code.
@@ -60,6 +61,8 @@ export default function ContactSheet({
   schedules: readonly Schedule[];
   onOpenMovement?: (m: Movement) => void;
   onBlocked: () => void;
+  // The pay sheet for them.
+  onPay: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -163,6 +166,12 @@ export default function ContactSheet({
             </p>
           )}
         </div>
+        {/* As in the conversation: money only to someone the user has accepted. */}
+        {contact?.accepted && !contact.blocked && contact.address && (
+          <button type="button" className="primary sht-wide" onClick={() => closeThen(onPay)}>
+            {t("Odeslat")}
+          </button>
+        )}
         {contact?.accepted && me && (
           <div className="cht-profile-list">
             <button type="button" className="cht-profile-row" onClick={() => setShowCode((v) => !v)} aria-expanded={showCode}>
@@ -254,7 +263,7 @@ export default function ContactSheet({
         ) : (
           <button
             type="button"
-            className="secondary sht-wide cht-danger"
+            className="sht-link cht-block"
             onClick={() =>
               closeThen(() => {
                 blockContact(peer);

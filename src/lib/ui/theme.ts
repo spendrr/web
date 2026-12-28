@@ -6,8 +6,8 @@ const STORAGE_KEY = "btc-wallet-theme";
 
 // Must match index.html's static <meta name="theme-color"> values (those
 // only cover the instant-first-paint case, before this module runs).
-const DARK_THEME_COLOR = "#100e0a";
-const LIGHT_THEME_COLOR = "#f2ede4";
+const DARK_THEME_COLOR = "#0c0c0e";
+const LIGHT_THEME_COLOR = "#f3f3f4";
 
 const darkMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 

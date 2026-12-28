@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import { isDone, type GiftRowStatus, type ScanExpiry } from "../lib/gift/giftScan";
+import { Chevron } from "./ui/glyphs";
 import "./SentGiftsView.css";
 
 export interface GiftRowData {
@@ -64,10 +65,7 @@ export default function SentGiftsView({
 
   return (
     <>
-      <div className="sgv-head">
-        <h3 className="settings-subhead">{t("Odeslané dárky")}</h3>
-        {checking && <span className="sgv-checking">{t("ověřuji…")}</span>}
-      </div>
+      {checking && <p className="sgv-checking">{t("ověřuji…")}</p>}
 
       {open.length > 0 && (
         <div className="settings-group">
@@ -116,7 +114,10 @@ export default function SentGiftsView({
 
       {done.length > 0 && (
         <details className="sgv-done" open={open.length === 0}>
-          <summary>{tf(t("Dokončené ({n})"), { n: done.length })}</summary>
+          <summary>
+            {tf(t("Dokončené ({n})"), { n: done.length })}
+            <Chevron />
+          </summary>
           <div className="settings-group">
             {done.map((r) => (
               <div className="sgv-done-row" key={r.id}>

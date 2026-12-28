@@ -86,9 +86,9 @@ import { getSliding, putSliding, touchSliding, type SlidingRead } from "./kvSlid
 import { cachedNameLookup, invalidateNameLookup } from "./nameLookupCache";
 import { NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, currentNameSnapshot, invalidateNameSnapshot } from "./nameSnapshot";
 import { wrapNameFile } from "../src/lib/names/nameHashSet";
-import { feesFromEsplora, type RecommendedFees } from "./feeEstimates";
+import { feesFromEsplora, recommendedFees, type NetworkFees } from "./feeEstimates";
 import { cachedUpstream, type CachedResult } from "./upstreamCache";
-import { upstreamSignal } from "./upstream";
+import { firstAnswer, upstreamSignal } from "./upstream";
 import { relayConfigured, relayHealthy, verifyHook } from "./pushRelay";
 import { LN_HOOK_MAX_BODY_BYTES, publishPaidMarker, verifyLnHook } from "./lnPaid";
 import { buildStatusReport, sendStatusReport } from "./statusReport";
@@ -329,13 +329,32 @@ const ALLOWED_DAYS = new Set(["1", "7", "30", "90", "365"]);
 // "Poplatky v síti" widget can read fee estimates without going anywhere
 // near the wallet Worker's own request queue (see handleFeesProxy below).
 // mempool.second.tech is a plain esplora with no /api/v1/fees/recommended, so mempool.space is asked first
-// and the esplora's own /fee-estimates (converted, worker/feeEstimates.ts) stands in when it fails.
-const FEES_PRIMARY = "https://mempool.space/api/v1/fees/recommended";
-const FEES_FALLBACK_ESPLORA = "https://mempool.second.tech/api/fee-estimates";
-// The tip block for the v2 fee widget. Esplora's /api/blocks (newest first)
-// exists on both hosts.
-const TIP_BLOCKS_PRIMARY = "https://mempool.second.tech/api/blocks";
-const TIP_BLOCKS_FALLBACK = "https://mempool.space/api/blocks";
+// and the esplora's own /fee-estimates (converted, worker/feeEstimates.ts) stands in when it fails or says nothing.
+const FEES_ESPLORA = "https://mempool.second.tech/api/fee-estimates";
+const FEES_SOURCES = ["https://mempool.space/api/v1/fees/recommended", FEES_ESPLORA];
+// The two estimate differently, so the second one speaks only when the first is really slow.
+const FEES_HEAD_START_MS = 1_000;
+
+async function askFees(url: string, signal: AbortSignal): Promise<NetworkFees | null> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) return null;
+  const data: unknown = await res.json();
+  return url === FEES_ESPLORA ? feesFromEsplora(data) : recommendedFees(data);
+}
+
+const networkFees = () => firstAnswer(FEES_SOURCES, askFees, FEES_HEAD_START_MS, FEES_FETCH_TIMEOUT_MS);
+
+// The latest blocks for the network card: esplora's /api/blocks (newest first), the same facts from every host.
+// second.tech is last, it takes seconds for this one.
+const TIP_BLOCKS_SOURCES = ["https://mempool.space/api/blocks", "https://blockstream.info/api/blocks", "https://mempool.second.tech/api/blocks"];
+const TIP_BLOCKS_HEAD_START_MS = 500;
+
+async function askTipBlocks(url: string, signal: AbortSignal): Promise<string | null> {
+  const res = await fetch(url, { signal });
+  return res.ok ? pickTipBlock(await res.json()) : null;
+}
+
+const latestBlocks = () => firstAnswer(TIP_BLOCKS_SOURCES, askTipBlocks, TIP_BLOCKS_HEAD_START_MS, FEES_FETCH_TIMEOUT_MS);
 
 // The seam between the payment/expiry-check logic in mailboxShared.ts (moved
 // there — see its own top-of-file comment for why — but otherwise unchanged
@@ -921,19 +940,9 @@ async function handleFeesProxy(request: Request, env: Env): Promise<Response> {
     inFlight: feesRequestsInFlight,
     allowMiss: async () => (await env.PRICE_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) })).success,
     fetcher: async () => {
-      let res: Response | null = null;
-      let failure: unknown;
-      try {
-        res = await fetch(FEES_PRIMARY, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-        if (res.ok) return { status: res.status, body: await res.text() };
-      } catch (e) {
-        res = null;
-        failure = e;
-      }
-      const estimated = await fetchEsploraFees();
-      if (estimated) return { status: 200, body: JSON.stringify(estimated) };
-      if (!res) throw failure;
-      return { status: res.status, body: await res.text() };
+      const fees = await networkFees();
+      if (fees) return { status: 200, body: JSON.stringify(fees) };
+      return { status: 502, body: JSON.stringify({ error: "Upstream fee source unreachable." }) };
     },
   });
   return new Response(result.body, {
@@ -942,9 +951,9 @@ async function handleFeesProxy(request: Request, env: Env): Promise<Response> {
   });
 }
 
-// Last mined block for Settings' v2 fee widget: height, timestamp, tx_count
-// and weight of the newest block, nothing else (the upstream list is ten full
-// block objects). Same shape as handleFeesProxy: shared edge cache, per-IP
+// Last mined block for Settings' network card: height, timestamp, tx_count and
+// weight of the newest block, plus `recent`, the [height, timestamp] of the
+// upstream's ten, newest first (the waits between blocks are drawn from it). Same shape as handleFeesProxy: shared edge cache, per-IP
 // limit only on a miss, one upstream fetch per isolate at a time.
 const TIP_CACHE_KEY = new Request("https://fees-cache.internal/tip");
 const TIP_CACHE_TTL_SECONDS = 30;
@@ -952,6 +961,7 @@ const tipRequestsInFlight = new Map<string, Promise<CachedResult>>();
 const bip353InFlight = new Map<string, Promise<CachedResult>>();
 const TIP_STALE_TTL_SECONDS = 15 * 60;
 const TIP_FAILURE_TTL_SECONDS = 15;
+const TIP_RECENT_BLOCKS = 10;
 
 function pickTipBlock(data: unknown): string | null {
   if (!Array.isArray(data) || data.length === 0) return null;
@@ -959,7 +969,14 @@ function pickTipBlock(data: unknown): string | null {
   const { height, timestamp, tx_count, weight } = b;
   const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   if (!ok(height) || !ok(timestamp) || !ok(tx_count) || !ok(weight)) return null;
-  return JSON.stringify({ height, timestamp, tx_count, weight });
+  // Only an unbroken run: across a missing height a wait would be two blocks long.
+  const recent: [number, number][] = [];
+  for (const item of data.slice(0, TIP_RECENT_BLOCKS) as (Record<string, unknown> | null)[]) {
+    if (!item || !ok(item.timestamp) || item.height !== (height as number) - recent.length) break;
+    recent.push([item.height, item.timestamp as number]);
+  }
+  // When it was seen: a copy served later from the cache must not pass for a fresh look.
+  return JSON.stringify({ height, timestamp, tx_count, weight, recent, at: Date.now() });
 }
 
 async function handleTipBlock(request: Request, env: Env): Promise<Response> {
@@ -973,16 +990,8 @@ async function handleTipBlock(request: Request, env: Env): Promise<Response> {
     inFlight: tipRequestsInFlight,
     allowMiss: async () => (await env.PRICE_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) })).success,
     fetcher: async () => {
-      for (const source of [TIP_BLOCKS_PRIMARY, TIP_BLOCKS_FALLBACK]) {
-        try {
-          const res = await fetch(source, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-          if (!res.ok) continue;
-          const body = pickTipBlock(await res.json());
-          if (body) return { status: 200, body };
-        } catch {
-          // try the next source
-        }
-      }
+      const body = await latestBlocks();
+      if (body) return { status: 200, body };
       return { status: 502, body: JSON.stringify({ error: "Upstream block source unreachable." }) };
     },
   });
@@ -1008,61 +1017,27 @@ async function putPublicChainJson(env: Env, key: string, value: Record<string, u
   });
 }
 
-// Fees every 2nd minute, the block every 5th: one upstream call and one write
-// each, never both in a tick unless the minutes coincide.
-// The first source that answers with usable numbers.
-async function fetchPublicFees(): Promise<{ fastestFee: number; halfHourFee: number; economyFee: number } | null> {
-  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
-  try {
-    const res = await fetch(FEES_PRIMARY, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-    if (res.ok) {
-      const data = (await res.json()) as Record<string, unknown>;
-      const { fastestFee, halfHourFee, economyFee } = data;
-      if (ok(fastestFee) && ok(halfHourFee) && ok(economyFee)) return { fastestFee, halfHourFee, economyFee };
-    }
-  } catch {
-    // the esplora next
-  }
-  const estimated = await fetchEsploraFees();
-  if (!estimated) return null;
-  const { fastestFee, halfHourFee, economyFee } = estimated;
-  return { fastestFee, halfHourFee, economyFee };
-}
-
-async function fetchEsploraFees(): Promise<RecommendedFees | null> {
-  try {
-    const res = await fetch(FEES_FALLBACK_ESPLORA, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-    return res.ok ? feesFromEsplora(await res.json()) : null;
-  } catch {
-    return null;
-  }
-}
-
+// Fees on even minutes, the block on odd ones: one upstream call and one write
+// a tick. The card counts the wait since the last block, so an older copy would
+// keep counting past a block that has come.
 export async function publishPublicChainData(env: Env, scheduledTime: number): Promise<void> {
   if (!env.PRICE_PUBLIC) return;
   const minute = Math.floor(scheduledTime / 60_000);
   try {
     if (minute % 2 === 0) {
-      const fees = await fetchPublicFees();
-      if (fees) await putPublicChainJson(env, PUBLIC_FEES_KEY, fees);
+      const fees = await networkFees();
+      if (fees) {
+        const { fastestFee, halfHourFee, economyFee } = fees;
+        await putPublicChainJson(env, PUBLIC_FEES_KEY, { fastestFee, halfHourFee, economyFee });
+      }
     }
   } catch (e) {
     console.error("public fees write failed", e instanceof Error ? e.message : e);
   }
   try {
-    if (minute % 5 === 1) {
-      for (const source of [TIP_BLOCKS_PRIMARY, TIP_BLOCKS_FALLBACK]) {
-        try {
-          const res = await fetch(source, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });
-          if (!res.ok) continue;
-          const picked = pickTipBlock(await res.json());
-          if (!picked) continue;
-          await putPublicChainJson(env, PUBLIC_TIP_KEY, JSON.parse(picked) as Record<string, unknown>);
-          break;
-        } catch {
-          // try the next source
-        }
-      }
+    if (minute % 2 === 1) {
+      const picked = await latestBlocks();
+      if (picked) await putPublicChainJson(env, PUBLIC_TIP_KEY, JSON.parse(picked) as Record<string, unknown>);
     }
   } catch (e) {
     console.error("public tip write failed", e instanceof Error ? e.message : e);

@@ -4,10 +4,10 @@
 .rcv {
   align-items: center;
   text-align: center;
-  padding-top: 16px;
+  padding-top: 0;
   /* Pushes the format row to the bottom of the screen instead of right
      under the buttons, so it reads as a way out, not as part of the task. */
-  min-height: calc(100dvh - 190px);
+  min-height: calc(100dvh - 130px - env(safe-area-inset-top, 0px));
 }
 
 .rcv-body {
@@ -155,10 +155,10 @@
   gap: 12px;
   width: 100%;
   margin-top: 16px;
-  padding: 12px 14px;
-  border: var(--border-w) dashed var(--border-soft);
-  border-radius: 12px;
-  background: none;
+  padding: 14px 16px;
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
   box-shadow: none;
   color: var(--text);
   font-size: 13.5px;
@@ -193,27 +193,6 @@
   padding-top: 28px;
   font-size: 13px;
   color: var(--text-dim);
-}
-
-.rcv-format {
-  padding: 6px 4px;
-  margin: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--text-dim);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-color: var(--border-soft);
-  text-underline-offset: 3px;
-}
-
-.rcv-format:hover:not(:disabled),
-.rcv-format:active:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-  color: var(--text-h);
 }
 
 .rcv-paid {

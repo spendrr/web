@@ -483,11 +483,12 @@ export default function ReceiveScreen({
         {body}
       </div>
       {composing ? (
-        <nav className="rcv-formats">
-          <button type="button" className="rcv-format" onClick={withoutAmount}>
-            {t("Zrušit")}
+        <div className="rcv-formats rcv-formats-row">
+          <button type="button" className="rcv-chip" onClick={withoutAmount}>
+            <CloseIcon />
+            {t("Bez částky")}
           </button>
-        </nav>
+        </div>
       ) : (
         formatPicker === "switch" ? (
           <div className="rcv-formats rcv-formats-stack">

@@ -220,7 +220,8 @@ export function RollingDigits({
         const fromDigit = <span className="rd-digit">{from === " " ? "" : from}</span>;
         const toDigit = <span className="rd-digit">{to}</span>;
         return (
-          <span key={i} className="rd-col" ref={rollColRef}>
+          // Its width is the arriving digit's own, so the number does not shift when the plain text takes over.
+          <span key={i} className="rd-col" data-to={to} ref={rollColRef}>
             <span
               className="rd-strip"
               ref={(el) => {

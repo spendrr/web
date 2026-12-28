@@ -17,29 +17,6 @@
   gap: 20px;
 }
 
-.utility-hub-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 0;
-}
-
-/* Only while the Převodník tab is active — see the swipe-to-close comment
-   above <UtilityHub>'s JSX for why. pan-y (not "none"): keeps native
-   vertical scrolling of the page working while leaving
-   horizontal touch movement to the JS pointerdown/pointerup handlers
-   instead of the browser eating it as a native pan (which would fire
-   pointercancel instead — same root cause Dashboard.css's
-   .lock-gesture-area documents for its own gesture). */
-.utility-hub-page--swipeable {
-  touch-action: pan-y;
-  /* The swipe is caught by the page itself, so it has to cover the screen,
-     not just the content: below the rows nothing answered it. */
-  min-height: 100dvh;
-  box-sizing: border-box;
-}
-
 .utility-hub-panel {
   color: var(--text-dim);
   font-size: 14px;
@@ -85,29 +62,6 @@
 
 .utility-hub-submit {
   width: 100%;
-}
-
-
-/* Tabs keep their size from tab to tab: the right slot is always as wide as
-   the pencil, even when it is empty. */
-.utility-hub-header--compact > .utility-hub-header-slot {
-  width: 48px;
-  height: 48px;
-}
-
-.utility-hub-header {
-  transition: opacity 0.2s ease, max-height 0.24s var(--ease-out), margin 0.24s var(--ease-out);
-  max-height: 64px;
-}
-
-/* The customer's checkout: the hub's own chrome fades away and folds up
-   (inert, so nothing in it can be focused behind the QR). */
-.utility-hub-header.utility-hub-header--away {
-  opacity: 0;
-  max-height: 0;
-  margin-top: -20px;
-  overflow: hidden;
-  pointer-events: none;
 }
 
 /* Keyboard focus on the tab switch matches the rest of the hub. */

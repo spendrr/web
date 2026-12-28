@@ -1,7 +1,14 @@
 import { CHANGELOG, changelogItemText, isBetaChangelogItem } from "../lib/changelog";
-import { useT } from "../lib/i18n";
+import { localeFor, useLang, useT, type Lang } from "../lib/i18n";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import "./ChangelogSheet.css";
+
+// An entry's date the way the language writes it. The entries hold the Czech form ("20. 12. 2026").
+function dateText(date: string, lang: Lang): string {
+  const m = /^(\d{1,2})\. (\d{1,2})\. (\d{4})$/.exec(date);
+  if (lang === "cs" || !m) return date;
+  return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).toLocaleDateString(localeFor(lang), { dateStyle: "medium" });
+}
 
 // Settings → O peněžence → Zobrazit changelog: every entry, newest first, on
 // the shared sheet. The list scrolls on its own so the close button stays in
@@ -9,6 +16,7 @@ import "./ChangelogSheet.css";
 // Styling under `clg-`.
 export default function ChangelogSheet({ onClose }: { onClose: () => void }) {
   const t = useT();
+  const lang = useLang();
   const { closing, closeThen } = useSheetClose();
   const close = () => closeThen(onClose);
 
@@ -29,7 +37,10 @@ export default function ChangelogSheet({ onClose }: { onClose: () => void }) {
         <div className="clg-list">
           {CHANGELOG.map((entry, i) => (
             <section key={i} className="clg-entry">
-              <div className="clg-date">{entry.codename ? `${entry.date} · ${entry.codename}` : entry.date}</div>
+              <div className="clg-date">
+                {dateText(entry.date, lang)}
+                {entry.codename && ` · ${entry.codename}`}
+              </div>
               <h3 className="clg-title">{t(entry.title)}</h3>
               <ul className="clg-items">
                 {entry.items.map((item, j) => (

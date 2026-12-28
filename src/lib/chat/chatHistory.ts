@@ -6,7 +6,7 @@ import { noteMovements, type NoteSenders, type ReceiptLike } from "./arrived";
 import { useChat, type StoredMessage } from "./chatClient";
 import { formatAddressValue } from "../send/movementAddress";
 
-export type ChatPaymentInfo = { name?: string; note?: string };
+export type ChatPaymentInfo = { peer: string; name?: string; note?: string };
 
 export function useChatPayments(history: readonly ReceiptLike[]): Map<number, ChatPaymentInfo> {
   const chat = useChat();
@@ -19,7 +19,7 @@ export function useChatPayments(history: readonly ReceiptLike[]): Map<number, Ch
       const p = m?.payload;
       if (!m || p?.t !== "payment") continue;
       const name = chat.contacts[m.peer]?.name;
-      out.set(movementId, { ...(name ? { name } : {}), ...(p.note ? { note: p.note } : {}) });
+      out.set(movementId, { peer: m.peer, ...(name ? { name } : {}), ...(p.note ? { note: p.note } : {}) });
     }
     return out;
   }, [chat.messages, chat.contacts, history]);

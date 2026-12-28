@@ -1,0 +1,39 @@
+/* A label and its value on one line. */
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+
+.info-row:last-child {
+  border-bottom: none;
+}
+
+.info-row strong {
+  color: var(--text-h);
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Only what is copied out or compared letter by letter: a hash, a key's fingerprint, a host. */
+.info-row code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-h);
+  font-weight: 700;
+  word-break: break-all;
+  text-align: right;
+  max-width: 60%;
+}
+
+/* A shortened id (truncateMiddle) fits on one line; the general rule above would break it mid-hash. */
+.info-row .copy-value code {
+  max-width: none;
+  word-break: normal;
+  white-space: nowrap;
+}

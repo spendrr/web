@@ -50,7 +50,7 @@ import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLi
 import { surfaceError } from "../../lib/appErrors";
 import { parseLnurlAuth, type LnurlAuthRequest } from "../../lib/auth/lnurlAuthRequest";
 import { isOffline } from "../../lib/connectivity/connectivity";
-import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
+import { SendConfirmSheet, SendGlyph } from "../sheet/SendConfirmSheet";
 import Avatar from "../Avatar";
 import { NAME_DOMAIN, handleFromProfileUrl, parseHandleDestination } from "../../lib/names/handle";
 import { cachedLookup, lookupName, type LookupOutcome, type NameAbsentStatus } from "../../lib/names/names";
@@ -72,7 +72,7 @@ import { forgetLnAddress, logLnAddress, recentLnAddresses } from "../../lib/send
 import { hideRecentName, isRecentNameHidden } from "../../lib/send/recentHiddenNames";
 import { offerLabel } from "../../lib/send/offerLabel";
 import { decodeLnurlHost } from "../../lib/send/lnurl";
-import { BackIcon } from "../dashboard/icons";
+import PageHeader from "../PageHeader";
 import {
   BigAmountInput,
   LookupStatus,
@@ -590,6 +590,14 @@ export function SendPanel({
   // validationError() still rejects "invalid" regardless of focus, so
   // nothing unsendable becomes sendable by typing quickly.
   const [destinationFocused, setDestinationFocused] = useState(false);
+  // What the search held when the typing rested for a moment, or Enter was pressed: only then is it called invalid
+  // while the field still has the focus, never in the middle of a word.
+  const [restedOn, setRestedOn] = useState("");
+  useEffect(() => {
+    if (destination.trim().length < 8) return;
+    const timer = window.setTimeout(() => setRestedOn(destination), 1200);
+    return () => window.clearTimeout(timer);
+  }, [destination]);
   const [feeEstimate, setFeeEstimate] = useState<FeeEstimate | null>(null);
   // A failed estimate stops the "loading" state of the V2 sheet's fee row.
   const [feeFailed, setFeeFailed] = useState(false);
@@ -1013,7 +1021,7 @@ export function SendPanel({
     if (kind === "lightning-invoice" && amountSats !== undefined) {
       const invoiceAmount = decodeBolt11Amount(normalizeDestination(destination));
       if (invoiceAmount !== null && invoiceAmount !== amountSats) {
-        return tf(t("Faktura už obsahuje částku {amount} sats — smaž zadanou částku, aby se použila ta z faktury."), {
+        return tf(t("Faktura už obsahuje částku {amount} sats. Smaž zadanou částku, aby se použila ta z faktury."), {
           amount: invoiceAmount.toLocaleString(localeFor(lang)),
         });
       }
@@ -2181,7 +2189,7 @@ export function SendPanel({
             />
           </PeopleList>
         );
-      } else if (kind === "invalid" && !destinationFocused && contacts.length === 0 && lnContacts.length === 0) {
+      } else if (kind === "invalid" && (!destinationFocused || restedOn === destination) && contacts.length === 0 && lnContacts.length === 0) {
         result = <LookupStatus problem>{t("Neplatná adresa")}</LookupStatus>;
       }
     }
@@ -2224,7 +2232,12 @@ export function SendPanel({
               )}
             </PeopleList>
           )}
-          {!typing && !searching && recents.length === 0 && <p className="snd-empty">{t("Nedávní příjemci se objeví tady")}</p>}
+          {!typing && !searching && recents.length === 0 && (
+            <div className="snd-empty">
+              <SendGlyph />
+              <p>{t("Nedávní příjemci se objeví tady")}</p>
+            </div>
+          )}
         </div>
         <PickerDock
           value={destination}
@@ -2247,6 +2260,7 @@ export function SendPanel({
           onEnter={() => {
             if (kindReady || nameSettling) goAmount();
             else if (bareName !== null) setDestination(`@${bareName}`);
+            else setRestedOn(destination);
           }}
           onFocus={() => {
             window.clearTimeout(searchCloseTimer.current);
@@ -2386,16 +2400,13 @@ export function SendPanel({
       <>
         <div ref={sndRef} className={`panel snd${quickHold ? " is-quick-hold" : ""}`}>
           {/* While searching it leaves the search first; pressing it must not blur the field before the click. */}
-          <button
-            type="button"
-            className="subview-back"
-            onPointerDown={(e) => {
+          <PageHeader
+            title={t("Odeslat")}
+            onBackPointerDown={(e) => {
               if (searching) e.preventDefault();
             }}
-            onClick={step === "amount" ? goWho : searching ? closeSearch : onExit}>
-            <BackIcon />
-            {t("Zpět")}
-          </button>
+            onBack={step === "amount" ? goWho : searching ? closeSearch : onExit}
+          />
           <div key={step} className={`snd-step snd-step--${stepDir}`}>
             {step === "amount" ? howMuch : who}
           </div>

@@ -188,7 +188,7 @@ export default function GiftComposeModal({
       if (isWalletCallTimeout(e)) {
         setErrorMsg(
           t(
-            "Nevíme, jestli se dárek odeslal. Zkontroluj historii peněženky, než to zkusíš znovu — druhý pokus by mohl poslat bitcoiny podruhé.",
+            "Nevíme, jestli se dárek odeslal. Zkontroluj historii peněženky, než to zkusíš znovu, druhý pokus by mohl poslat bitcoiny podruhé.",
           ),
         );
         setPhase("indeterminate");

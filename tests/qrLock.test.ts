@@ -167,7 +167,7 @@ describe("following a moving code", () => {
     const goal = speed * 1.5;
     expect(Math.abs(a.cx - goal)).toBeLessThan(5);
     // Without it the spring trails by roughly damping / stiffness × speed.
-    expect(goal - b.cx).toBeGreaterThan(10);
+    expect(goal - b.cx).toBeGreaterThan(6);
   });
 
   it("carries the last sighting forward, then stops", () => {

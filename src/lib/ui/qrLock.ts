@@ -61,10 +61,10 @@ export function nearestQuarterTurn(angle: number, from: number): number {
 const KEYS = ["cx", "cy", "side", "angle"] as const;
 const ZERO: LockBox = { cx: 0, cy: 0, side: 0, angle: 0 };
 
-// Slightly underdamped (damping ratio ~0.62): lands in ~0.4 s with a small
+// Slightly underdamped (damping ratio ~0.64): lands in ~0.2 s with a small
 // overshoot, the feel of the old one-shot EASE.spring snap, but it can be
 // retargeted mid-flight without a jump because position and velocity carry.
-export const LOCK_SPRING = { stiffness: 260, damping: 20 };
+export const LOCK_SPRING = { stiffness: 900, damping: 38 };
 // Integration substep; keeps the spring stable however long a frame took.
 const MAX_SUBSTEP_S = 1 / 120;
 

@@ -86,8 +86,7 @@
   /* A scanner needs dark-on-light regardless of the app's theme, so this
      tile brings its own white rather than using the surface token. */
   background: white;
-  border: 2.5px solid transparent;
-  box-shadow: 2px 2px 0 #8a8a8a;
+  border: var(--border-w) solid var(--line);
 }
 
 /* An <a>, not a <button>: the tap has to be a real navigation for the OS to

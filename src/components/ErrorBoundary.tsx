@@ -1,6 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { ErrorCircleIcon } from "./BannerIcons";
+import markCream from "../assets/header-mark-cream.png";
+import markInk from "../assets/header-mark-ink.png";
 import { translate } from "../lib/i18n";
+import "./UnlockScreen.css";
 
 interface Props {
   children: ReactNode;
@@ -24,18 +26,17 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.error) {
       return (
-        <div className="centered-screen">
-          <h1>{translate("Něco se pokazilo")}</h1>
-          <p className="muted">
-            {translate(
-              "Aplikace narazila na neočekávanou chybu. Tvůj seed phrase je bezpečně uložený — zkus stránku načíst znovu.",
-            )}
-          </p>
-          <div className="banner banner-danger">
-            <ErrorCircleIcon />
-            <span>{this.state.error.message}</span>
-          </div>
-          <button onClick={() => window.location.reload()}>{translate("Načíst znovu")}</button>
+        // The unlock screen's layout: it is the calm one, and its styles are here whatever part of the app went down.
+        <div className="unl">
+          <img className="unl-mark is-ink" src={markInk} alt="" />
+          <img className="unl-mark is-cream" src={markCream} alt="" />
+          <h1 className="unl-title">{translate("Něco se pokazilo")}</h1>
+          <p className="unl-line unl-why">{translate("Seed phrase zůstává bezpečně uložená. Načti stránku znovu.")}</p>
+          <button type="button" className="primary unl-plain" onClick={() => window.location.reload()}>
+            {translate("Načíst znovu")}
+          </button>
+          {/* For a bug report. */}
+          <code className="unl-code unl-foot">{this.state.error.message}</code>
         </div>
       );
     }

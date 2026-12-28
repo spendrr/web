@@ -22,9 +22,11 @@ import {
 } from "react";
 import { fiatToSats, formatFiat, satsToFiat } from "../../lib/price";
 import type { FiatCurrency } from "../../lib/currency";
+import { keyboardCover, takesText } from "../../lib/ui/keyboardCover";
+import { holdKeyboardOverlay, virtualKeyboard } from "../../lib/ui/keyboardOverlay";
 import { hapticTap } from "../../lib/ui/haptics";
 import { useBackLayer } from "../../lib/ui/backLayers";
-import { getDesignVersion, useDesignVersion } from "../../lib/ui/designVersion";
+import { getDesignVersion } from "../../lib/ui/designVersion";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { useT } from "../../lib/i18n";
 import { useSheetSpring, whenSheetLanded } from "./useSheetSpring";
@@ -102,7 +104,8 @@ export function Sheet({
   className?: string;
   children: ReactNode;
 }) {
-  const keyboardInset = useKeyboardInset();
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const { up: keyboardUp, inset: keyboardInset } = useSheetKeyboard(backdropRef);
   // System back dismisses like the backdrop; no backdrop action (mid-send)
   // means back does nothing. Released once the exit animation starts.
   useBackLayer(!closing, onBackdrop);
@@ -117,7 +120,8 @@ export function Sheet({
   useSheetSpring(spring, sheetRef, dimRef, !!closing, onBackdrop);
   const sheet = (
     <div
-      className={`sht-backdrop${spring ? " is-spring" : ""}${closing ? " is-closing" : ""}${keyboardInset > 80 ? " has-keyboard" : ""}`}
+      ref={backdropRef}
+      className={`sht-backdrop${spring ? " is-spring" : ""}${closing ? " is-closing" : ""}${keyboardUp ? " has-keyboard" : ""}`}
       style={{ ["--kb" as string]: `${keyboardInset}px` }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onBackdrop?.();
@@ -194,6 +198,8 @@ export function Collapse({ open, children }: { open: boolean; children: ReactNod
   );
 }
 
+const FOCUS_LEFT_MS = 300;
+
 // How much of the layout viewport the on-screen keyboard currently covers.
 // Android Chrome's default (interactive-widget=resizes-visual) and iOS
 // Safari both overlay the keyboard on the page instead of shrinking it, so
@@ -201,21 +207,91 @@ export function Collapse({ open, children }: { open: boolean; children: ReactNod
 // visualViewport shows what's actually visible; the sheet is lifted by the
 // difference. Kept local to the sheet rather than changing the app-wide
 // viewport meta, which would reflow every other screen.
+// Nothing while no text field has the focus (keyboardCover.ts).
 export function useKeyboardInset(): number {
   const [inset, setInset] = useState(0);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const update = () => setInset(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+    let timer: number | undefined;
+    // What the browser reports with no keyboard up. Not always 0 (keyboardCover.ts), and still there for a moment
+    // after the tap on a field: that is no keyboard yet.
+    let idle = 0;
+    const update = () => {
+      const missing = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      if (!takesText(document.activeElement)) idle = missing;
+      setInset(missing === idle ? 0 : keyboardCover(window.innerHeight, vv, document.activeElement));
+    };
+    // After the tap that took the focus away has done its work: the page must not move from under it. The tapped button
+    // gets the focus before the finger's click arrives, so that counts as leaving too, not as a new field.
+    const left = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(update, FOCUS_LEFT_MS);
+    };
+    const entered = () => (takesText(document.activeElement) ? update() : left());
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
+    document.addEventListener("focusin", entered);
+    document.addEventListener("focusout", left);
     return () => {
+      window.clearTimeout(timer);
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
+      document.removeEventListener("focusin", entered);
+      document.removeEventListener("focusout", left);
     };
   }, []);
   return inset;
+}
+
+// A little over the sheet's own move with the keyboard (PaySheet.css).
+const KEYBOARD_MOVE_MS = 400;
+
+// The sheet and the keyboard as one motion. Chrome: the keyboard lies over the page (keyboardOverlay.ts) and the sheet
+// follows it in CSS, `inset` stays 0. Elsewhere the page says how much of it is covered. While the sheet moves,
+// AutoHeight steps aside: it measures a frame late and would run a second animation against this one.
+function useSheetKeyboard(backdrop: RefObject<HTMLDivElement | null>): { up: boolean; inset: number } {
+  const covered = useKeyboardInset();
+  const [overlaid, setOverlaid] = useState(false);
+  const [vk] = useState(virtualKeyboard);
+  useLayoutEffect(() => {
+    if (!vk) return;
+    const release = holdKeyboardOverlay(vk);
+    const update = () => setOverlaid(vk.boundingRect.height > 80);
+    vk.addEventListener("geometrychange", update);
+    return () => {
+      vk.removeEventListener("geometrychange", update);
+      // The keyboard may still be on its way down.
+      window.setTimeout(release, KEYBOARD_MOVE_MS);
+    };
+  }, [vk]);
+  const up = vk ? overlaid : covered > 80;
+
+  const wasUp = useRef(up);
+  useLayoutEffect(() => {
+    const el = backdrop.current;
+    if (wasUp.current === up || !el) return;
+    wasUp.current = up;
+    el.dataset.kbMoving = "";
+    // A sheet taller than what is left scrolls inside; the browser does not bring the field up by itself here.
+    const show = () => {
+      const field = document.activeElement;
+      if (field && el.contains(field) && takesText(field as HTMLElement)) field.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    const timer = window.setTimeout(() => {
+      delete el.dataset.kbMoving;
+      if (up) show();
+    }, KEYBOARD_MOVE_MS);
+    if (up) el.addEventListener("focusin", show);
+    return () => {
+      window.clearTimeout(timer);
+      delete el.dataset.kbMoving;
+      el.removeEventListener("focusin", show);
+    };
+  }, [up, backdrop]);
+
+  return { up, inset: vk ? 0 : covered };
 }
 
 // --- Amount entry ------------------------------------------------------------
@@ -228,8 +304,6 @@ export interface AmountEntry {
   sats: number;
   /** What the input should display (sats grouped, fiat as typed). */
   shown: string;
-  /** The "≈ …" line under the input, or null when no rate is known. */
-  secondary: string | null;
   /** The switch's text: "≈ 118 Kč", or at zero just the other unit ("Kč"); null without a rate. */
   other: string | null;
   setText: (raw: string) => void;
@@ -319,16 +393,9 @@ export function useAmountEntry(
   };
 
   const shown = unit === "sats" ? (text ? fmt(Number(text)) : "") : text;
-  const secondary =
-    rate && sats > 0
-      ? unit === "sats"
-        ? `≈ ${formatFiat(satsToFiat(sats, rate), currency)}`
-        : `≈ ${fmt(sats)} sats`
-      : null;
-
   const other = rate ? otherUnitText(unit, sats, rate, currency, fmt) : null;
 
-  return { text, unit, sats, shown, secondary, other, setText, switchUnit, reset, ref, shake, canSwitch: !!rate };
+  return { text, unit, sats, shown, other, setText, switchUnit, reset, ref, shake, canSwitch: !!rate };
 }
 
 export function AmountField({
@@ -357,51 +424,24 @@ export function AmountField({
     return whenSheetLanded(inputRef.current, SHEET_ENTER_MS, () => inputRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const v2 = useDesignVersion() === "v2";
-  if (v2) {
-    return (
-      <AmountLine
-        shown={entry.shown}
-        unitLabel={entry.unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
-        other={entry.other}
-        onSwitch={entry.canSwitch ? entry.switchUnit : undefined}
-        onText={entry.setText}
-        inputMode={entry.unit === "sats" ? "numeric" : "decimal"}
-        over={over}
-        label={label}
-        boxRef={entry.ref}
-        inputRef={inputRef}
-        autoFocus={autoFocus && !deferFocus}
-      />
-    );
-  }
   return (
-    <div className={`sht-amount${over ? " is-over" : ""}`} ref={entry.ref}>
-      <div className="sht-amount-row">
-        <input
-          ref={inputRef}
-          className="sht-amount-input"
-          style={{ fontSize: amountFontSize(entry.shown.length) }}
-          type="text"
-          inputMode={entry.unit === "sats" ? "numeric" : "decimal"}
-          autoComplete="off"
-          aria-label={label}
-          placeholder="0"
-          value={entry.shown}
-          onChange={(e) => entry.setText(e.target.value)}
-          autoFocus={autoFocus && !deferFocus}
-        />
-      </div>
-      <button type="button" className="sht-unit" onClick={entry.switchUnit} disabled={!entry.canSwitch}>
-        {entry.unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
-        {entry.canSwitch && <SwapGlyph />}
-      </button>
-      <p className="sht-secondary">{entry.secondary ?? " "}</p>
-    </div>
+    <AmountLine
+      shown={entry.shown}
+      unitLabel={entry.unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
+      other={entry.other}
+      onSwitch={entry.canSwitch ? entry.switchUnit : undefined}
+      onText={entry.setText}
+      inputMode={entry.unit === "sats" ? "numeric" : "decimal"}
+      over={over}
+      label={label}
+      boxRef={entry.ref}
+      inputRef={inputRef}
+      autoFocus={autoFocus && !deferFocus}
+    />
   );
 }
 
-// V2 amount: the unit right after the number (like the balance on Home), and
+// The amount everywhere one is typed: the unit right after the number (like the balance on Home), and
 // under it the same amount in the other unit, always shown, as the switch.
 export function AmountLine({
   shown,
@@ -594,8 +634,9 @@ export function BigAmount({
   countUp = false,
 }: {
   sats: number;
-  rate: number | null;
-  currency: FiatCurrency;
+  // Without them there is no second line.
+  rate?: number | null;
+  currency?: FiatCurrency;
   fmt: (n: number) => string;
   countUp?: boolean;
 }) {
@@ -605,7 +646,7 @@ export function BigAmount({
       <div className="sht-bigamount-sats">
         {fmt(shown)} <span className="sht-bigamount-unit">sats</span>
       </div>
-      {rate && sats > 0 && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(sats, rate), currency)}</div>}
+      {rate && currency && sats > 0 && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(sats, rate), currency)}</div>}
     </div>
   );
 }

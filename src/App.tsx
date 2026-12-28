@@ -1,5 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { flushSync } from "react-dom";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { lazyReady } from "./lib/ui/lazyReady";
 import { encryptMnemonic, loadVault, saveVault } from "./lib/vault/crypto";
@@ -34,9 +33,13 @@ import {
   markDeviceVaultChosen,
 } from "./lib/vault/deviceVault";
 import { PASSWORD_SETUP_EVENT, type PasswordSetupReason } from "./lib/vault/vaultAccess";
+import FlowPage, { KeyMark } from "./components/FlowPage";
+import CheckRow from "./components/ui/CheckRow";
+import NoteBox from "./components/ui/NoteBox";
 import { PasswordMark } from "./components/PasswordMark";
 import { QuillMark } from "./components/QuillMark";
 import { UNLOCK_SHAKE } from "./lib/ui/shake";
+import { withUnlockFlight } from "./lib/ui/unlockFlight";
 import { COARSE_POINTER } from "./lib/ui/touch";
 import { isAutoLockEnabled } from "./lib/vault/autoLock";
 import { clearAllLocalWalletState } from "./lib/vault/resetLocalState";
@@ -60,7 +63,8 @@ import {
 import { restoreIntentForOnboarding, shouldAttemptRestore } from "./lib/backup/restoreDecision";
 
 import type { AppShortcut } from "./components/Dashboard";
-import { ErrorCircleIcon, EyeIcon, WarningIcon } from "./components/BannerIcons";
+import { ErrorCircleIcon } from "./components/BannerIcons";
+import UnlockForm, { DeviceLockScreen, OpeningScreen } from "./components/UnlockScreen";
 import { isPasswordStrong, passwordProblem, passwordStrengthLevel } from "./lib/vault/password";
 import { decodeGiftFragment, isGiftPath, type GiftLinkParams } from "./lib/gift/giftLink";
 import { decodeRequestFragment, isRequestPath, type PaymentRequestParams } from "./lib/send/paymentRequest";
@@ -76,7 +80,7 @@ import { describeError } from "./lib/appErrors";
 import { getLang, useT } from "./lib/i18n";
 import { WALLET_OPEN_ELSEWHERE, walletTabLock } from "./lib/wallet/walletTabLock";
 import { isIosBrowserTab, requestPersistentStorage } from "./lib/vault/storageProtection";
-import { hapticError, hapticSuccess, hapticTap } from "./lib/ui/haptics";
+import { hapticSuccess, hapticTap } from "./lib/ui/haptics";
 import { sessionEngineMode } from "./lib/refreshEngine/mode";
 
 const Dashboard = lazyReady(() => import("./components/Dashboard"));
@@ -102,18 +106,14 @@ const ONCHAIN_SCANNED_KEY = "btc-wallet-onchain-scanned";
 // One-time flag for resetOnchainWalletDb()'s repair below — see that
 // function's own comment in bark.ts for what it fixes and why.
 const ONCHAIN_BLOAT_FIX_KEY = "btc-wallet-onchain-bloat-fixed-v1";
-// How long the unlock screen's padlock gets to visibly swing open before the
-// dashboard replaces it (V2 unlock screen only). Only ever spent *after* the
-// wallet is already open, never before the password is verified, so the
-// animation can't claim a success that hasn't happened.
-const UNLOCK_CELEBRATION_MS = 500;
+// How long the ring around the avatar gets to close before the dashboard
+// replaces the unlock screen. Only ever spent *after* the wallet is already
+// open, never before the password is verified, so it can't claim a success that
+// hasn't happened.
+const UNLOCK_CELEBRATION_MS = 280;
 
 // The query keys of the manifest's app shortcuts (public/manifest*.json).
 const APP_SHORTCUTS: readonly AppShortcut[] = ["pay", "scan", "receive"];
-
-// A lock by hand (the lock button): the unlock screen comes in with the padlock
-// still open, this long, and then it closes (the unlock played backwards).
-const LOCK_CLOSE_DELAY_MS = 220;
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -195,11 +195,11 @@ function App() {
   // lingers across into an unrelated future lock.
   const [workerLostReason, setWorkerLostReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // True while the V2 unlock screen's padlock plays its opening transition
-  // (the wallet is already open by then).
+  // True while the unlock screen's ring closes (the wallet is already open by
+  // then).
   const [unlockOpened, setUnlockOpened] = useState(false);
-  // Set by the V2 unlock paths only: play the padlock-opening celebration
-  // before swapping to the dashboard.
+  // Set by the unlock paths only: let the ring close before swapping to the
+  // dashboard.
   const celebrateUnlockRef = useRef(false);
   // Opened from an app shortcut (manifest `shortcuts`): its screen opens once the wallet is.
   const [shortcut, setShortcut] = useState<AppShortcut | null>(null);
@@ -209,7 +209,6 @@ function App() {
   // The fingerprint dialog is open: busy (nothing else may start), but not yet unlocking.
   const [awaitingFinger, setAwaitingFinger] = useState(false);
   const biometricPendingRef = useRef(false);
-  const lockCloseTimerRef = useRef<number | null>(null);
   // The "skip the backup?" sheet on the backup intro.
   const [skipBackupSheet, setSkipBackupSheet] = useState(false);
   // True only for the very first Dashboard mount right after the user
@@ -810,7 +809,7 @@ function App() {
     const dashboardReady = Dashboard.preload().catch(() => {});
     if (celebrateUnlockRef.current) {
       // The wallet is open for real at this point — this only delays the
-      // swap to the dashboard so the padlock can finish opening. Wait for the
+      // swap to the dashboard so the ring can close. Wait for the
       // Dashboard chunk alongside the timer so flushSync never suspends mid-transition.
       setUnlockOpened(true);
       hapticSuccess();
@@ -818,22 +817,22 @@ function App() {
       await Promise.all([new Promise((r) => setTimeout(r, reduced ? 200 : UNLOCK_CELEBRATION_MS)), dashboardReady]);
       const openedWallet = wallet;
       const enter = () => setScreen({ kind: "ready", wallet: openedWallet });
-      if (!reduced && !document.hidden && document.startViewTransition) {
-        const transition = document.startViewTransition(() => flushSync(enter));
-        // The browser skips the animation (rejecting these) e.g. when the
-        // tab goes hidden mid-transition; the swap itself still happens.
-        transition.ready.catch(() => {});
-        transition.finished.catch(() => {});
+      if (!reduced && !document.hidden && "startViewTransition" in document) {
         // Awaited so the caller's `finally` (busy/phase reset) can't
-        // re-render the unlock screen back to a closed padlock before the
+        // re-render the unlock screen back to an open ring before the
         // transition has snapshotted it.
-        await transition.updateCallbackDone.catch(enter);
+        await withUnlockFlight(enter).updateCallbackDone.catch(enter);
       } else {
         enter();
       }
     } else {
       await dashboardReady;
-      setScreen({ kind: "ready", wallet });
+      const openedWallet = wallet;
+      const enter = () => setScreen({ kind: "ready", wallet: openedWallet });
+      // A wallet without a password that opened by itself: its face is on the screen, so it flies too.
+      const fly = screenRef.current.kind === "unlock" && !prefersReducedMotion() && !document.hidden && "startViewTransition" in document;
+      if (fly) await withUnlockFlight(enter).updateCallbackDone.catch(enter);
+      else enter();
     }
     // initialScan() finds pre-existing onchain history that a fresh
     // OnchainWallet instance wouldn't otherwise know about (sync() only
@@ -1028,8 +1027,8 @@ function App() {
   );
 
   // The user's own lock (the lock button), never an auto-lock: a press, the
-  // dashboard crossfades into a padlock that closes. A plain swap with reduced
-  // motion.
+  // dashboard crossfades into the unlock screen and the avatar flies back to its
+  // middle. A plain swap with reduced motion.
   const lockByHand = useCallback(() => {
     if (loadVault() === null && hasDeviceVault()) setDeviceLocked(true);
     autoBiometricRef.current = false;
@@ -1039,22 +1038,8 @@ function App() {
       return;
     }
     hapticTap();
-    const enter = () => {
-      setUnlockOpened(true);
-      plain();
-    };
-    if (lockCloseTimerRef.current !== null) window.clearTimeout(lockCloseTimerRef.current);
-    lockCloseTimerRef.current = window.setTimeout(() => {
-      lockCloseTimerRef.current = null;
-      setUnlockOpened(false);
-    }, LOCK_CLOSE_DELAY_MS);
-    if (document.startViewTransition) {
-      const transition = document.startViewTransition(() => flushSync(enter));
-      transition.ready.catch(() => {});
-      transition.finished.catch(() => {});
-    } else {
-      enter();
-    }
+    if ("startViewTransition" in document) withUnlockFlight(plain);
+    else plain();
   }, []);
 
   // `auto`: asked without a tap, so a cancelled or refused dialog just leaves the button, with no error.
@@ -1399,18 +1384,14 @@ function App() {
 
   if (screen.kind === "loading") {
     return (
-      <div className="centered-screen">
-        <Brand />
-        <div className="spinner" role="status" aria-label={t("Načítám")} />
-      </div>
+      // Nobody's face yet for somebody new: the welcome screen brings the name with it.
+      loadVault() !== null || hasDeviceVault() ? <OpeningScreen /> : <div className="unl" role="status" aria-label={t("Načítám")} />
     );
   }
 
   if (screen.kind === "onboarding") {
     return (
       <div className="centered-screen onboarding-screen wl-host">
-        <div className="onboarding-glow onboarding-glow-1" />
-        <div className="onboarding-glow onboarding-glow-2" />
         <Suspense fallback={null}>
           <Welcome
             busy={busy}
@@ -1437,33 +1418,22 @@ function App() {
 
   if (screen.kind === "backup-intro") {
     return (
-      <div className="centered-screen">
-        <div className="auth-card backup-intro">
-          {/* door-key-icon.svg, supplied by the project owner (Downloads, 2026-11-01), the outline is
-              thinned by the mask (3 units off every edge) and the colour comes from the text. Per the site it comes from, its icons may be used in commercial projects without
-              attribution (as quoted by the owner; the file itself carries no licence). */}
-          <span className="sht-mark bk-mark" aria-hidden="true">
-            <svg viewBox="0 0 118.74 122.88">
-              <defs>
-                <mask id="bk-key-thin">
-                  <path d="M70,9.81c.14.13.27.26.4.4a34.29,34.29,0,0,1-.21,48.19l-.06.07L100,88.38h0L111.62,100h0l7.12,7.12-11.62,11.61L100,111.62,88.74,122.88,77.12,111.26,88.38,100l-6.14-6.14-13,13L57.65,95.21l13-13L58.47,70.09l-.07.06A34.22,34.22,0,0,1,10,21.75L21.75,10A34.28,34.28,0,0,1,70,9.81ZM61.31,34.2a15.32,15.32,0,0,0-4.47-10.87h0a15.45,15.45,0,0,0-21.76,0L23.32,35.07A15.39,15.39,0,0,0,45.08,56.83L56.83,45.08A15.35,15.35,0,0,0,61.31,34.2Z" fill="#fff" stroke="#000" strokeWidth="6" strokeLinejoin="round" />
-                </mask>
-              </defs>
-              <rect width="118.74" height="122.88" fill="currentColor" mask="url(#bk-key-thin)" />
-            </svg>
-          </span>
-          <h1>{t("Zálohuj peněženku")}</h1>
-          <p className="muted">{t("12 slov obnoví peněženku, když přijdeš o telefon. Kdo je má, má i tvoje peníze.")}</p>
-          <div className="stack">
-            <button onClick={() => setScreen({ kind: "backup-words", mnemonic: screen.mnemonic })}>
-              {t("Ukázat slova")}
-            </button>
-            <button className="secondary" disabled={busy} onClick={() => setSkipBackupSheet(true)}>
-              {t("Později")}
-            </button>
-          </div>
+      <>
+        <FlowPage
+          mark={<KeyMark />}
+          title={t("Zálohuj peněženku")}
+          lead={t("12 slov obnoví peněženku, když přijdeš o telefon. Kdo je má, má i tvoje peníze.")}
+          foot={
+            <>
+              <button onClick={() => setScreen({ kind: "backup-words", mnemonic: screen.mnemonic })}>{t("Ukázat slova")}</button>
+              <button className="secondary" disabled={busy} onClick={() => setSkipBackupSheet(true)}>
+                {t("Později")}
+              </button>
+            </>
+          }
+        >
           {error && <p className="error">{error}</p>}
-        </div>
+        </FlowPage>
         {openElsewhere && (
           <Suspense fallback={null}>
             <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
@@ -1484,21 +1454,18 @@ function App() {
             />
           </Suspense>
         )}
-      </div>
+      </>
     );
   }
 
   if (screen.kind === "backup-words") {
     const words = screen.mnemonic.split(" ");
     return (
-      <div className="centered-screen">
-        <div className="auth-card">
-          <QuillMark />
-          <h1>{t("Zapiš si 12 slov")}</h1>
-          <p className="pw-note is-warn">
-            <span className="pw-note-tab">{t("Pozor")}</span>
+      <>
+        <FlowPage mark={<QuillMark />} title={t("Zapiš si 12 slov")}>
+          <NoteBox label={t("Pozor")} warn>
             {t("Jen s nimi obnovíš peněženku. Napiš je na papír a nikomu je neukazuj.")}
-          </p>
+          </NoteBox>
           <Suspense fallback={null}>
             <MnemonicGrid
               tiles
@@ -1512,13 +1479,13 @@ function App() {
             />
           </Suspense>
           {error && <p className="error">{error}</p>}
-        </div>
+        </FlowPage>
         {openElsewhere && (
           <Suspense fallback={null}>
             <WalletOpenElsewhereSheet onClose={() => setOpenElsewhere(false)} />
           </Suspense>
         )}
-      </div>
+      </>
     );
   }
 
@@ -1616,31 +1583,19 @@ function App() {
   }
 
   if (screen.kind === "unlock" && loadVault() === null && hasDeviceVault()) {
+    const opening = !error && (busy || !deviceAttemptRef.current);
     return (
       <>
-        <div className="centered-screen">
-          <Brand />
-          {!error && (busy || !deviceAttemptRef.current) ? (
-            <div className="spinner" role="status" aria-label={t("Otevírám…")} />
-          ) : (
-            <>
-              {error && <p className="error">{error}</p>}
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  deviceAttemptRef.current = true;
-                  void unlockDevice();
-                }}
-              >
-                {t("Zkusit znovu")}
-              </button>
-              <button type="button" className="secondary" onClick={requestReset}>
-                {t("Smazat peněženku")}
-              </button>
-            </>
-          )}
-        </div>
+        <OpeningScreen
+          busy={opening}
+          // Turned away without an error of its own: another window has the wallet.
+          error={opening ? null : (error ?? t("Je otevřená v jiném okně nebo aplikaci."))}
+          onRetry={() => {
+            deviceAttemptRef.current = true;
+            void unlockDevice();
+          }}
+          onDelete={requestReset}
+        />
         {showResetConfirm && (
           <Suspense fallback={null}>
             <DeleteWalletSheet pendingExit={resetPendingExit} onConfirm={resetWallet} onCancel={() => setShowResetConfirm(false)} />
@@ -1784,8 +1739,11 @@ function SetPasswordForm({
     [],
   );
   return (
-    <form
-      className="centered-screen"
+    <FlowPage
+      mark={<PasswordMark level={skip ? 0 : level} bad={bad} done={done} markRef={markRef} />}
+      title={t("Nastav heslo")}
+      lead={t("Zašifruje peněženku v tomto zařízení. Nikdo ho za tebe neobnoví.")}
+      onBack={onCancel}
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || done || !canSubmit) return;
@@ -1800,321 +1758,41 @@ function SetPasswordForm({
         }, 520);
       }}
     >
-      <div className="auth-card">
-        <PasswordMark level={skip ? 0 : level} bad={bad} done={done} markRef={markRef} />
-        <h1>{t("Nastav heslo")}</h1>
-        <p className="muted">{t("Zašifruje peněženku v tomto zařízení. Nikdo ho za tebe neobnoví.")}</p>
-        {!skip && (
-          <div className="field-group">
-            <PasswordField value={password} onChange={setPassword} placeholder={t("Heslo")} autoFocus={!COARSE_POINTER} autoComplete="new-password" />
-            <PasswordField value={confirmPw} onChange={setConfirmPw} placeholder={t("Heslo znovu")} autoComplete="new-password" />
-          </div>
-        )}
-        <label className="ex-check">
-          <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
-          {t("Přeskočit heslo")}
-        </label>
-        {skip && (
-          <p className="pw-note is-warn">
-            <span className="pw-note-tab">{t("Pozor")}</span>
-            {t("Peněženku otevře každý s odemčeným telefonem. Větší platby si vyžádají nastavení hesla.")}
-          </p>
-        )}
-        {!skip && mismatch && <p className="error">{t("Hesla se neshodují.")}</p>}
-        {/* The hint names the specific weakness the estimator found (a
-            common word, a keyboard run, a date, ...) rather than reciting a
-            character-class rule — there is no such rule any more, and
-            "add a capital letter" is advice that doesn't help against the
-            attack this gate exists for. See lib/passwordStrength.ts. */}
-        {!skip && !mismatch && problem && (
-          <p className="pw-note">
-            <span className="pw-note-tab">{t("Tip")}</span>
-            {t(problem)}
-          </p>
-        )}
-        {error && (
-          <div className="banner banner-danger">
-            <ErrorCircleIcon />
-            <span>{error}</span>
-          </div>
-        )}
-        <div className="stack">
-          <button type="submit" disabled={busy || done || !canSubmit}>
-            {busy ? t("Zakládám peněženku…") : t("Vytvořit peněženku")}
-          </button>
-          <button type="button" className="secondary" onClick={onCancel}>
-            {t("Zpět")}
-          </button>
+      {!skip && (
+        <div className="field-group">
+          <PasswordField value={password} onChange={setPassword} placeholder={t("Heslo")} autoFocus={!COARSE_POINTER} autoComplete="new-password" />
+          <PasswordField value={confirmPw} onChange={setConfirmPw} placeholder={t("Heslo znovu")} autoComplete="new-password" />
         </div>
-      </div>
-    </form>
-  );
-}
-
-function FingerprintIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path
-        d="M12 3.5c-4.7 0-8.5 3.8-8.5 8.5 0 2.3 0 4.2-1 6M12 3.5c4.7 0 8.5 3.8 8.5 8.5 0 1.7-.1 3-.4 4M8 20.5c1-1.5 1.5-3.5 1.5-6a2.5 2.5 0 0 1 5 0c0 1 0 1.8-.2 2.5M6 18c.6-1.5 1-3.3 1-6a5 5 0 0 1 10 0c0 .7 0 1.3-.1 1.9"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-type UnlockFormProps = {
-  onSubmit: (password: string) => void;
-  onReset: () => void;
-  onBiometric?: () => void;
-  onAutoBiometric?: () => void;
-  error: string | null;
-  workerLostReason: string | null;
-  busy: boolean;
-  awaitingFinger: boolean;
-  opened: boolean;
-};
-
-// Thin outline padlock, proportioned like SF Symbols' lock. The shackle is clipped at the body's top edge and
-// its left leg is shorter than the right, so opening is one straight upward
-// slide (a CSS transition, see .unlock-lock in App.css): the left leg lifts
-// clear while the right one stays attached to the body.
-function UnlockLock({ state }: { state: "idle" | "busy" | "open" }) {
-  return (
-    <div className={`unlock-lock is-${state}`} aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <clipPath id="unlock-shackle-clip">
-            <rect x="0" y="-8" width="24" height="18.5" />
-          </clipPath>
-        </defs>
-        <g clipPath="url(#unlock-shackle-clip)">
-          <path className="unlock-shackle" d="M7.5 10.5V8.5a4.5 4.5 0 0 1 9 0V13" />
-        </g>
-        <rect x="4" y="10.5" width="16" height="11" rx="3.5" />
-      </svg>
-      <span className="unlock-progress" />
-    </div>
-  );
-}
-
-// Unlock screen: animated padlock, real progress line, biometric first when
-// enrolled, password reveal + Caps Lock hint. (The old V1 screen was removed
-// once this one shipped to everyone.)
-// Mostly the plain label, sometimes a greeting by time of day or a welcome back.
-function unlockHeading(): string {
-  const welcome = "Vítej zpět";
-  const r = Math.random();
-  if (r < 0.3) return "Odemknout peněženku";
-  if (r < 0.6) return welcome;
-  const h = new Date().getHours();
-  if (h >= 5 && h < 10) return "Dobré ráno";
-  if (h >= 18 && h < 23) return "Dobrý večer";
-  return welcome;
-}
-
-// The unlock screen of a passwordless wallet after a deliberate lock: the same padlock and heading as UnlockForm, with
-// no password field and one button. (A cold start opens such a wallet by itself, see the deviceAttemptRef effect.)
-function DeviceLockScreen({
-  opened,
-  disabled,
-  onUnlock,
-  onSetPassword,
-}: {
-  opened: boolean;
-  disabled: boolean;
-  onUnlock: () => void;
-  onSetPassword: () => void;
-}) {
-  const t = useT();
-  const [heading] = useState(unlockHeading);
-  return (
-    <div className="centered-screen unlock-v2">
-      <Brand />
-      <UnlockLock state={opened ? "open" : "idle"} />
-      <div className="auth-card">
-        <h1>{t(heading)}</h1>
-        <div className="stack">
-          <button type="button" disabled={disabled} onClick={onUnlock}>
-            {t("Odemknout")}
-          </button>
+      )}
+      <CheckRow checked={skip} onChange={setSkip}>
+        {t("Přeskočit heslo")}
+      </CheckRow>
+      {skip && (
+        <NoteBox label={t("Pozor")} warn>
+          {t("Peněženku otevře každý s odemčeným telefonem. Větší platby si vyžádají nastavení hesla.")}
+        </NoteBox>
+      )}
+      {!skip && mismatch && <p className="error">{t("Hesla se neshodují.")}</p>}
+      {/* The hint names the specific weakness the estimator found (a
+          common word, a keyboard run, a date, ...) rather than reciting a
+          character-class rule — there is no such rule any more, and
+          "add a capital letter" is advice that doesn't help against the
+          attack this gate exists for. See lib/passwordStrength.ts. */}
+      {!skip && !mismatch && problem && (
+        <NoteBox label={t("Tip")}>
+          {t(problem)}
+        </NoteBox>
+      )}
+      {error && (
+        <div className="banner banner-danger">
+          <ErrorCircleIcon />
+          <span>{error}</span>
         </div>
-      </div>
-      <button type="button" className="forgot-password-link" disabled={disabled} onClick={onSetPassword}>
-        {t("Nastavit heslo")}
+      )}
+      <button type="submit" disabled={busy || done || !canSubmit}>
+        {busy ? t("Zakládám peněženku…") : t("Vytvořit peněženku")}
       </button>
-    </div>
-  );
-}
-
-// Typing, paste, drop and composition all arrive as an InputEvent with one of
-// these inputTypes; autofill arrives as a plain Event or "insertReplacementText".
-function isAutofillInput(ev: Event): boolean {
-  if (!(ev instanceof InputEvent)) return true;
-  return ev.inputType === "insertReplacementText" || ev.inputType === "";
-}
-
-function UnlockForm({
-  onSubmit,
-  onReset,
-  onBiometric,
-  onAutoBiometric,
-  error,
-  workerLostReason,
-  busy,
-  awaitingFinger,
-  opened,
-}: UnlockFormProps) {
-  const t = useT();
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [capsLock, setCapsLock] = useState(false);
-  // With a biometric credential enrolled, the fingerprint is the one-tap
-  // path and the password field waits behind "Použít heslo". Asked for by
-  // itself where App allows it (onAutoBiometric); the button stays for a
-  // browser that refuses a prompt without a tap.
-  const [usePassword, setUsePassword] = useState(!onBiometric);
-
-  // Only for a page the user is looking at: a hidden or unfocused one waits.
-  useEffect(() => {
-    if (!onAutoBiometric || usePassword) return;
-    let timer: number | undefined;
-    // A zero timeout, not a direct call: a cleanup that runs right away (StrictMode) must be able to cancel it.
-    const attempt = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (document.visibilityState === "visible" && document.hasFocus()) onAutoBiometric();
-      }, 0);
-    };
-    attempt();
-    window.addEventListener("focus", attempt);
-    document.addEventListener("visibilitychange", attempt);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", attempt);
-      document.removeEventListener("visibilitychange", attempt);
-    };
-  }, [onAutoBiometric, usePassword]);
-  const shakeRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!error) return;
-    hapticError();
-    if (!prefersReducedMotion()) {
-      shakeRef.current?.animate(UNLOCK_SHAKE, { duration: 480, easing: "linear" });
-    }
-  }, [error]);
-
-  const unlocking = busy && !awaitingFinger;
-  const lockState = opened ? "open" : unlocking ? "busy" : "idle";
-  // Picked once per mount so the heading does not change while typing.
-  const [heading] = useState(unlockHeading);
-
-  const readCapsLock = (e: KeyboardEvent<HTMLInputElement>) => setCapsLock(e.getModifierState("CapsLock"));
-
-  return (
-    <form
-      className="centered-screen unlock-v2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!busy && password) onSubmit(password);
-      }}
-    >
-      {/* No glow of its own: #root's ambient glow shows through, the same as
-          on the home screen behind it, so unlocking changes nothing but the
-          content. */}
-      <Brand />
-      <UnlockLock state={lockState} />
-      <div className="auth-card">
-        <h1>{t(heading)}</h1>
-        {usePassword && (
-          <>
-            <div className="unlock-password" ref={shakeRef}>
-              <input
-                type={showPassword ? "text" : "password"}
-                placeholder={t("Heslo")}
-                value={password}
-                autoFocus
-                autoComplete="current-password"
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setPassword(next);
-                  // A password manager fills the whole field in one non-typing
-                  // event into an empty field: submit it right away. Typing,
-                  // paste and edits never match, so nothing is sent unseen.
-                  if (!busy && password === "" && next !== "" && isAutofillInput(e.nativeEvent)) onSubmit(next);
-                }}
-                onKeyDown={readCapsLock}
-                onKeyUp={readCapsLock}
-                onBlur={() => setCapsLock(false)}
-              />
-              <button
-                type="button"
-                className="unlock-reveal"
-                aria-label={showPassword ? t("Skrýt heslo") : t("Zobrazit heslo")}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((v) => !v)}
-              >
-                <EyeIcon crossed={showPassword} />
-              </button>
-            </div>
-            {capsLock && <p className="unlock-caps">{t("Máš zapnutý Caps Lock.")}</p>}
-          </>
-        )}
-        {workerLostReason && (
-          <div className="banner banner-warning">
-            <WarningIcon />
-            <span>
-              {t(
-                "Peněženka se restartovala. Data jsou v pořádku, stačí se přihlásit.",
-              )}
-              <br />
-              <code className="worker-lost-reason">{workerLostReason}</code>
-            </span>
-          </div>
-        )}
-        {error && (
-          <div className="banner banner-danger">
-            <ErrorCircleIcon />
-            <span>{error}</span>
-          </div>
-        )}
-        <div className="stack">
-          {usePassword ? (
-            <>
-              <button type="submit" disabled={busy || !password} aria-busy={unlocking}>
-                {unlocking ? t("Odemykám") : t("Odemknout")}
-              </button>
-              {onBiometric && (
-                <button type="button" className="secondary" disabled={unlocking} onClick={onBiometric}>
-                  <span className="btn-icon-row">
-                    <FingerprintIcon />
-                    {t("Odemknout otiskem")}
-                  </span>
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <button type="button" disabled={unlocking} aria-busy={unlocking} onClick={onBiometric}>
-                <span className="btn-icon-row">
-                  <FingerprintIcon />
-                  {unlocking ? t("Odemykám") : t("Odemknout otiskem")}
-                </span>
-              </button>
-              <button type="button" className="unlock-text-link" disabled={busy} onClick={() => setUsePassword(true)}>
-                {t("Použít heslo")}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-      <button type="button" className="forgot-password-link forgot-password-plain" onClick={onReset}>
-        {t("Zapomenuté heslo?")}
-      </button>
-    </form>
+    </FlowPage>
   );
 }
 

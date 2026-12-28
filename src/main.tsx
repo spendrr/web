@@ -8,7 +8,6 @@ import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary.tsx'
 import { applyTheme, getThemePreference } from './lib/ui/theme.ts'
 import { applyColorTheme, getColorTheme } from './lib/ui/colorTheme.ts'
-import { applyBgGlow, getBgGlowEnabled } from './lib/ui/bgGlow.ts'
 import { hapticTap } from './lib/ui/haptics.ts'
 import { applyDesignVersion, getDesignVersion } from './lib/ui/designVersion.ts'
 import { initOfflineCacheSync } from './lib/offlineCache.ts'
@@ -20,7 +19,6 @@ import { warmOwnPhoto } from './lib/names/photo.ts'
 // system-default colors first.
 applyTheme(getThemePreference())
 applyColorTheme(getColorTheme())
-applyBgGlow(getBgGlowEnabled())
 applyDesignVersion(getDesignVersion())
 initOfflineCacheSync()
 initMotionDesign()

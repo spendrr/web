@@ -5,6 +5,7 @@ import { Screen, Sheet, StatusMark, WaitingDots, useSheetClose } from "./sheet/P
 import { useT } from "../lib/i18n";
 import { hapticTap } from "../lib/ui/haptics";
 import { createDarknessTracker, meanLuma } from "../lib/ui/sceneDarkness";
+import { takeCamera } from "../lib/ui/cameraStart";
 import { isMotionOn, withViewTransition } from "../lib/ui/motion";
 import {
   boxFromCorners,
@@ -35,16 +36,6 @@ const DETECTOR_INTERVAL_MS = 50;
 // this keeps the per-tick cost where it was while jsQR gets the larger
 // visible-only crop (readFrame).
 const INVERTED_EVERY = 3;
-// The browser default is 640x480, where a dense Lightning invoice held at a
-// comfortable distance gets 2-3 px per module. 4:3 like that default, so the
-// square preview keeps its framing (a 16:9 mode crops the sensor and would
-// look zoomed in); `ideal`, so a camera without the mode picks its closest.
-const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
-  facingMode: { ideal: "environment" },
-  width: { ideal: 1280 },
-  height: { ideal: 960 },
-  aspectRatio: { ideal: 4 / 3 },
-};
 // A code already in view when the camera starts can decode on the very first
 // frame, closing the modal before the preview ever visibly appeared — which
 // reads as a glitch rather than a scan. The result is held until the preview
@@ -65,6 +56,10 @@ const DARK_SAMPLE_INTERVAL_MS = 500;
 // again this often so they follow the code as the hand moves. A spring fills
 // the frames in between; decoding every frame would compete with it.
 const LOCK_TRACK_INTERVAL_MS = 80;
+// How long the brackets stay on a found code before the result is handed over, and the flight after that. Just long
+// enough to see that this code was read: the person is waiting for the payment.
+const LOCK_HOLD_MS = 240;
+const LOCK_FLIGHT_MS = 300; // motion.css, scan-lock
 // How far the brackets sit outside the code's own corners.
 const LOCK_PAD = 20;
 
@@ -272,8 +267,8 @@ export default function QrScannerModal({
       try {
         ringRef.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: "forwards" });
         lock.querySelector(".qr-lock-flash")?.animate([{ opacity: 0 }, { opacity: 0.75, offset: 0.25 }, { opacity: 0 }], {
-          duration: 320,
-          delay: 380,
+          duration: 220,
+          delay: 130,
           easing: "ease-out",
         });
       } catch {
@@ -299,14 +294,15 @@ export default function QrScannerModal({
         lockRafRef.current = requestAnimationFrame(follow);
       };
       lockRafRef.current = requestAnimationFrame(follow);
-      window.setTimeout(hapticTap, 400);
-      return 620;
+      return LOCK_HOLD_MS;
     };
 
     // `inversion`: how jsQR should look for the same code while tracking it,
     // i.e. the pass that found it (either, when BarcodeDetector did).
     const handleResult = (data: string, corners: Point[] | undefined, inversion: Inversion) => {
       doneRef.current = true;
+      // Felt at the moment it is read, not when the picture has caught up.
+      hapticTap();
       const finish = () => {
         resultTimerRef.current = null;
         if (cancelled) return;
@@ -342,7 +338,7 @@ export default function QrScannerModal({
               const el = document.querySelector(".destination-row input.just-scanned");
               return el ? { el } : null;
             },
-            duration: 480,
+            duration: LOCK_FLIGHT_MS,
           },
         );
       };
@@ -515,8 +511,7 @@ export default function QrScannerModal({
       }
     }
 
-    navigator.mediaDevices
-      .getUserMedia({ video: CAMERA_CONSTRAINTS, audio: false })
+    takeCamera()
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());

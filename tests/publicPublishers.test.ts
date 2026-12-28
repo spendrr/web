@@ -37,10 +37,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Minutes whose index is even (fees) and ends in 1 mod 5 (tip): index % 10 === 6.
-const FEES_AND_TIP = 29_000_006 * 60_000;
+// Fees on even minutes, the last block on odd ones.
 const FEES_ONLY = 29_000_000 * 60_000;
-const NEITHER = 29_000_003 * 60_000; // odd, and 3 mod 5
+const TIP_ONLY = 29_000_001 * 60_000;
 
 const BLOCKS = [{ height: 900_000, timestamp: 1_800_000_000, tx_count: 3000, weight: 3_990_000, extra: "dropped" }];
 
@@ -84,20 +83,21 @@ describe("publishPublicChainData", () => {
     expect(puts.size).toBe(0);
   });
 
-  it("writes the last block on its own minutes, trimmed to four fields", async () => {
+  it("writes the last block on its own minutes, trimmed", async () => {
     stubUpstreams();
-    await publishPublicChainData(env(), FEES_AND_TIP);
+    await publishPublicChainData(env(), TIP_ONLY);
+    expect(puts.has("fees.json")).toBe(false);
     const tip = JSON.parse(puts.get("tip.json")?.body ?? "null");
-    expect(tip).toMatchObject({ height: 900_000, timestamp: 1_800_000_000, tx_count: 3000, weight: 3_990_000 });
+    expect(tip).toMatchObject({ height: 900_000, timestamp: 1_800_000_000, tx_count: 3000, weight: 3_990_000, recent: [[900_000, 1_800_000_000]] });
     expect(tip.extra).toBeUndefined();
     expect(typeof tip.at).toBe("number");
   });
 
-  it("does nothing on a minute that is neither, and without the bucket", async () => {
+  it("does nothing without the bucket", async () => {
     stubUpstreams();
-    await publishPublicChainData(env(), NEITHER);
+    await publishPublicChainData({} as never, FEES_ONLY);
+    await publishPublicChainData({} as never, TIP_ONLY);
     expect(fetched).toEqual([]);
-    await publishPublicChainData({} as never, FEES_AND_TIP);
     expect(puts.size).toBe(0);
   });
 

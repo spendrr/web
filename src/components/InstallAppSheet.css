@@ -75,7 +75,7 @@
 }
 
 .ias-step.is-active .ias-n {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ias-step.is-active .ias-text {
@@ -137,8 +137,8 @@
   height: 825px;
   transform: scale(0.3077);
   transform-origin: 0 0;
-  background: #f2ede4;
-  color: #0f0d09;
+  background: #f3f3f4;
+  color: #0b0b0d;
   font-family: var(--sans);
 }
 
@@ -182,7 +182,7 @@
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
-  border: 1.7px solid color-mix(in srgb, #16130d 30%, transparent);
+  border: 1.7px solid color-mix(in srgb, #111113 30%, transparent);
 }
 
 .ias-mini-fiat {
@@ -193,7 +193,7 @@
   text-align: center;
   font-size: 15px;
   font-weight: 700;
-  color: #55503f;
+  color: #52525a;
 }
 
 .ias-mini-actions {
@@ -217,11 +217,11 @@
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: #0f0d09;
+  color: #0b0b0d;
   background: #fff;
-  border: 2.5px solid #16130d;
+  border: 1.75px solid #111113;
   border-radius: 20px;
-  box-shadow: 2px 2px 0 #16130d;
+  box-shadow: 2px 2px 0 #111113;
 }
 
 .ias-mini-scan {
@@ -231,10 +231,10 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  color: #16130d;
-  background: #e89540;
-  border: 2.5px solid #16130d;
-  box-shadow: 2px 2px 0 #16130d;
+  color: #fff;
+  background: #7c3aed;
+  border: 1.75px solid #111113;
+  box-shadow: 2px 2px 0 #111113;
 }
 
 .ias-mini-btn svg,
@@ -250,7 +250,7 @@
 }
 
 .ias-mini-btn svg {
-  color: #55503f;
+  color: #52525a;
 }
 
 .ias-mini-scan svg {
@@ -272,9 +272,7 @@
 }
 
 .ias-mini-heading span {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #e89540;
+  font-weight: 600;
 }
 
 .ias-mini-card {
@@ -284,7 +282,7 @@
   right: 20px;
   overflow: hidden;
   background: #fff;
-  border: 1.9px solid color-mix(in srgb, #16130d 30%, transparent);
+  border: 1.5px solid color-mix(in srgb, #111113 20%, transparent);
   border-radius: 16px;
 }
 
@@ -296,26 +294,19 @@
 }
 
 .ias-mini-row + .ias-mini-row {
-  border-top: 1.9px solid color-mix(in srgb, #16130d 30%, transparent);
+  border-top: 1.5px solid color-mix(in srgb, #111113 20%, transparent);
 }
 
-/* design-v2.css's light history tile: pastel, ink arrow, ink outline and shadow. */
+/* design-v2.css's history tile. */
 .ias-mini-ico {
   flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  margin-right: 4px;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  color: #16130d;
-  background: #dfb7b0;
-  border: 2px solid #16130d;
-  box-shadow: 1.75px 1.75px 0 #16130d;
-}
-
-.ias-mini-ico.is-in {
-  background: #beddc1;
+  color: #0b0b0d;
+  background: #e9e9ec;
 }
 
 .ias-mini-ico svg {
@@ -341,7 +332,7 @@
 .ias-mini-text i {
   font-size: 14px;
   font-style: normal;
-  color: #55503f;
+  color: #52525a;
 }
 
 .ias-mini-amount.is-in {
@@ -362,8 +353,8 @@
   align-items: center;
   padding: 4px;
   transform: translateX(-50%);
-  background: #f2ede4;
-  border: 1.7px solid color-mix(in srgb, #16130d 30%, transparent);
+  background: #f3f3f4;
+  border: 1.7px solid color-mix(in srgb, #111113 30%, transparent);
   border-radius: 999px;
 }
 
@@ -381,7 +372,7 @@
 .ias-mini-bar i {
   width: 1.5px;
   height: 22px;
-  background: color-mix(in srgb, #16130d 18%, transparent);
+  background: color-mix(in srgb, #111113 18%, transparent);
 }
 
 .ias-mini-bar svg {

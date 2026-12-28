@@ -537,7 +537,7 @@ let watchdogOverrideCount = 0;
 // take a while — it checks every locally revealed address every time
 // (start_sync_with_revealed_spks_at) — such as Dashboard's own 30s
 // background onchain-balance poll, EmergencyExit's balance check, and
-// Settings' "Onchain transakce" sync button. A per-call override on just one
+// Settings' "On-chain transakce" sync button. A per-call override on just one
 // caller isn't enough: while it runs, an unrelated caller sharing the same
 // worker queue can sit queued long enough to trip its own default 25s
 // watchdog and call resetWorker() — tearing down the whole worker and

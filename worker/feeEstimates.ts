@@ -9,6 +9,17 @@ export interface RecommendedFees {
   minimumFee: number;
 }
 
+// What the app reads.
+export type NetworkFees = Pick<RecommendedFees, "fastestFee" | "halfHourFee" | "economyFee">;
+
+// mempool.space's own answer as it came, only when the numbers the app reads are usable.
+export function recommendedFees(data: unknown): NetworkFees | null {
+  if (typeof data !== "object" || data === null) return null;
+  const f = data as Record<string, unknown>;
+  const ok = (v: unknown) => typeof v === "number" && v > 0 && v < 100_000;
+  return ok(f.fastestFee) && ok(f.halfHourFee) && ok(f.economyFee) ? (data as NetworkFees) : null;
+}
+
 export function feesFromEsplora(data: unknown): RecommendedFees | null {
   if (typeof data !== "object" || data === null) return null;
   const rate = (target: number): number | null => {

@@ -27,7 +27,7 @@ export function useCopyLink(link: string | null): { copied: boolean; copy: () =>
         setError(null);
         setCopied(true);
       })
-      .catch(() => setError(t("Kopírování selhalo — zkopíruj odkaz ručně.")));
+      .catch(() => setError(t("Kopírování selhalo. Zkopíruj odkaz ručně.")));
   };
   return { copied, copy, error };
 }

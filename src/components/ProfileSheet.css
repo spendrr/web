@@ -104,47 +104,13 @@
   text-align: center;
 }
 
-/* Registered screen: positioning context for the corner close button, and the
-   same vertical rhythm as the other sheet screens. */
+/* Registered screen: the same vertical rhythm as the other sheet screens. */
 .prf-body {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
   width: 100%;
-}
-
-.prf-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  margin: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-ring);
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-
-.prf-close {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-}
-
-/* Same as .shl-link-btn: the global button:hover shadow does not belong on
-   these round icon buttons either. */
-.prf-close:hover:not(:disabled),
-.prf-close:active:not(:disabled),
-button.prf-close:disabled {
-  transform: none;
-  box-shadow: none;
 }
 
 /* Lightning-address opt-in, below the main @handle QR (beta). */

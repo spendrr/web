@@ -420,7 +420,7 @@ export default function GiftClaimModal({
 function GiftNote({ message }: { message: string }) {
   return (
     <div className="gft-note">
-      <p className="gft-note-body">{message}</p>
+      <p className="gft-note-body">“{message}”</p>
     </div>
   );
 }

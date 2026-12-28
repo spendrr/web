@@ -273,7 +273,7 @@
   /* Fixed light thumb regardless of theme, like an iOS switch — the thumb
      sits on top of a colored track either way, so tying it to --surface
      made it go near-black in dark mode instead of reading as a knob. */
-  background: #fffdf9;
+  background: #ffffff;
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.25),
     0 0 0 1.5px rgba(22, 19, 13, 0.18);
@@ -304,29 +304,10 @@
   color: var(--text-h);
 }
 
-/* ---- History palette + card tone ("Grafitová" card / "Sytější" red-green
-   from the design exploration mockup). Scoped to the history list only —
-   --success/--danger/--history-in stay exactly as they are everywhere else
-   (error toasts, delete confirmations, etc.); only the history row's own
-   icon/ring/tag/amount colors read from these instead. */
+/* ---- History card ---- */
 :root {
-  --v2-card-bg: #ffffff;
-  /* Experiment: the bottom bar's outline colour (the header icons' 30 % ink). */
-  --v2-card-border: color-mix(in srgb, var(--border) 30%, transparent);
-  --v2-in: #2f7d3a;
-  --v2-out: #c4281c;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --v2-card-bg: #1a1712;
-    --v2-in: #6fe07a;
-    --v2-out: #ff6b5c;
-  }
-}
-[data-theme="dark"] {
-  --v2-card-bg: #1a1712;
-  --v2-in: #6fe07a;
-  --v2-out: #ff6b5c;
+  --v2-card-bg: var(--surface);
+  --v2-card-border: var(--line);
 }
 
 /* ---- History rows as individual "chunky" cards (mockup: "Duotone karta"),
@@ -349,7 +330,7 @@
      mockup) — the full-contrast --border reads too heavy now that the card
      has its own fill. Icon border/ring below is untouched: this only
      restyles the outer card outline, not the icon or arrow glyphs inside. */
-  border: 1.9px solid var(--v2-card-border);
+  border: var(--border-w) solid var(--v2-card-border);
   border-radius: 16px;
   /* Flush by default — no offset shadow — same size outline the card had
      at the moment of a click (shadow collapsed, card flush) before this;
@@ -367,7 +348,7 @@
    (Dashboard.css .history-item:last-child) — each row is its own card here,
    so all of them keep the full border. */
 .history-list .history-item:last-child {
-  border-bottom: 1.9px solid var(--v2-card-border);
+  border-bottom: 1px solid var(--v2-card-border);
 }
 
 @media (hover: hover) {
@@ -397,20 +378,6 @@
   }
 }
 
-.history-list .history-icon {
-  width: 46px;
-  height: 46px;
-  box-shadow: 1.7px 1.7px 0 var(--border);
-  /* Anchors the status ring (HistoryIconRing); Dashboard.css never positions
-     this element, so it's safe to set. */
-  position: relative;
-}
-
-.history-list .history-icon svg {
-  width: 18px;
-  height: 18px;
-}
-
 /* Two overlapping layers so the pending -> confirmed flourish (below) can
    crossfade between them without touching the arrow glyphs themselves —
    .history-icon-arrow-layer just wraps the existing HistoryReceiveIcon/
@@ -433,18 +400,6 @@
 .history-list .history-icon-check-layer path {
   stroke-dasharray: 18;
   stroke-dashoffset: 18;
-}
-
-/* Icon fill color — the "Sytější" pick from the design mockup instead of
-   the app-wide --history-in (deliberately muted olive elsewhere) / --danger
-   tokens, which read as too dull against this card's new graphite
-   background. Backgrounds (--history-in-bg/--danger-bg, Dashboard.css)
-   stay the same soft wash either way. */
-.history-list .history-icon.in {
-  color: var(--v2-in);
-}
-.history-list .history-icon.out {
-  color: var(--v2-out);
 }
 
 /* Pending -> confirmed flourish: the arrow fades out, a checkmark draws in
@@ -520,72 +475,50 @@
   }
 }
 
-/* ---- "G" history icon (beta 2026-09-26, V1 2026-10-05). A round pastel tile with an ink
-   arrow, ink outline and a hard shadow, picked from mockups over the tinted
-   circle above. The arrows stay diagonal (HistoryReceiveIcon /
-   HistorySendIcon). The status
-   ring is HistoryIconRing's SVG: a capsule that follows tile + shadow at
-   the same distance all round (see its comment); only its dashes run. ---- */
-/* Light mode: a pastel tile (#97cf9d / #df988e at +0.065 OKLCH lightness and
-   55% chroma, set by the user on sliders) with an ink arrow, ink outline and
-   ink shadow. The outline is ink, not var(--border): that one turns light in
-   dark mode and drew a white rim around the tile.
-   Dark mode: a saturated deep green / red tile with a cream arrow, and an
-   outline + shadow of a lighter tint of the tile's own hue (not cream, which
-   glared on the dark card), shadow 1.4px. The check flourish follows the
-   arrow via currentColor. HISTORY_TILE_SHADOW in Dashboard.tsx stays 1.75
-   (the ring is 0.35px off the shadow in dark, not visible). */
+/* ---- The row's mark ----
+   A person's avatar when the wallet knows who it was, else a quiet grey sign on a plain disc: down-left
+   for money in (the same arrow as the Přijmout button), up-right for money out, two turning arrows for a
+   refresh. The disc is filled, not outlined: a ring with an arrow in it reads as a button here. It is as
+   large as an avatar with its ring, so the marks are one size down the list. Direction is said by the sign
+   and the colour of the amount, so the disc stays neutral and red is left for a payment that failed. A
+   payment still waiting has the dashed HistoryIconRing around it, which draws its disc too (keep its
+   HISTORY_TILE in step). ---- */
 .history-list .history-icon {
-  --g-in-bg: #beddc1;
-  --g-in-ink: #16130d;
-  --g-in-edge: #16130d;
-  --g-out-bg: #dfb7b0;
-  --g-out-ink: #16130d;
-  --g-out-edge: #16130d;
-  --g-shadow: 1.75px;
-  width: 44px;
-  height: 44px;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  /* The ring reaches 4.5px past the tile's edge; keeps it off the text. */
+  margin-right: 2px;
+  border: 0;
   border-radius: 50%;
-  border: 2px solid;
-  /* The ring reaches 4.75px past the tile's right edge; keeps it off the text. */
-  margin-right: 4px;
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1.5px var(--surface-2);
+  color: var(--text);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .history-list .history-icon {
-    --g-in-bg: #2c5a34;
-    --g-in-ink: #f3ecde;
-    --g-in-edge: #4c8656;
-    --g-out-bg: #7a2e27;
-    --g-out-ink: #f3ecde;
-    --g-out-edge: #b45c52;
-    --g-shadow: 1.4px;
-  }
+.history-list .history-icon.is-person {
+  background: none;
+  box-shadow: 0 0 0 1.5px var(--border-ring);
 }
-[data-theme="dark"] .history-list .history-icon {
-  --g-in-bg: #2c5a34;
-  --g-in-ink: #f3ecde;
-  --g-in-edge: #4c8656;
-  --g-out-bg: #7a2e27;
-  --g-out-ink: #f3ecde;
-  --g-out-edge: #b45c52;
-  --g-shadow: 1.4px;
+.history-list .history-icon.is-failed {
+  background: var(--danger-bg);
+  box-shadow: 0 0 0 1.5px var(--danger-bg);
+  color: var(--danger);
 }
-.history-list .history-icon.in {
-  background: var(--g-in-bg);
-  color: var(--g-in-ink);
-  border-color: var(--g-in-edge);
-  box-shadow: var(--g-shadow) var(--g-shadow) 0 var(--g-in-edge);
+.history-list .history-icon.is-pending {
+  background: none;
+  box-shadow: none;
 }
-.history-list .history-icon.out {
-  background: var(--g-out-bg);
-  color: var(--g-out-ink);
-  border-color: var(--g-out-edge);
-  box-shadow: var(--g-shadow) var(--g-shadow) 0 var(--g-out-edge);
+/* Above HistoryIconRing, which brings the disc of a payment that waits. */
+.history-list .history-icon-arrow-layer {
+  position: relative;
+}
+.history-list .history-icon-ring-disc {
+  fill: var(--surface-2);
 }
 .history-list .history-icon-arrow-layer svg,
 .history-list .history-icon-check-layer svg {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
 }
 .history-list .history-icon-ring-g {
   /* Box and offset are set inline by HistoryIconRing (computed from the
@@ -594,19 +527,19 @@
   pointer-events: none;
   overflow: visible;
 }
-.history-list .history-icon-ring-g path {
+.history-list .history-icon-ring-dash {
   stroke-width: 2;
-  stroke: var(--v2-in);
+  stroke: var(--success);
 }
-.history-list .history-icon-ring-g--pending path {
+.history-list .history-icon-ring-g--pending .history-icon-ring-dash {
   stroke: var(--accent);
   /* 20 dashes over pathLength 100 (was 10, user asked for denser). The
      period must divide 100 or the seam shows a short dash. */
   stroke-dasharray: 3 2;
   animation: history-icon-ring-run 14s linear infinite;
 }
-.history-list .history-icon-ring-g--failed path {
-  stroke: var(--v2-out);
+.history-list .history-icon-ring-g--failed .history-icon-ring-dash {
+  stroke: var(--danger);
 }
 @keyframes history-icon-ring-run {
   from {
@@ -617,20 +550,21 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .history-list .history-icon-ring-g--pending path {
+  .history-list .history-icon-ring-g--pending .history-icon-ring-dash {
     animation: none;
   }
 }
 
 .history-list .history-kind {
-  font-size: 16.5px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* .history-info's own time text — .muted.small (App.css) is used all over
    the app, so this stays scoped to inside .history-info rather than
    bumping that shared class everywhere. */
 .history-list .history-info .muted.small {
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 /* Scoped to .history-item, not bare .amount — .modal-amount (TxDetailModal,
@@ -641,11 +575,12 @@
    the cascade there regardless of v2 by sheer source order — a pre-existing
    V1 issue, not something this change touches or fixes. */
 .history-list .history-item .amount {
-  font-size: 16.5px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .history-list .history-item .amount.positive {
-  color: var(--v2-in);
+  color: var(--success);
 }
 
 /* Failed/canceled: what was attempted, struck out, in the muted ink. */
@@ -685,7 +620,7 @@
 
 /* Freestanding text (not on their own -bg pill) already reads fine in both
    themes — same tokens .link-btn/.history-icon already use as plain text
-   color. confirmed/failed use the same --v2-in/--v2-out as the icon and
+   color. confirmed/failed use the same --success/--danger as the icon and
    ring above for one consistent color per state; pending stays --accent
    (unrelated to this red/green pass). */
 .history-list .onchain-status-tag--confirmed {
@@ -702,84 +637,62 @@
 }
 
 .history-list .onchain-status-tag--failed {
-  color: var(--v2-out);
+  color: var(--danger);
 }
 
-/* "Zobrazit vše" (Dashboard.tsx's dayGroups) wraps each day in
-   .history-day-group. In v1 that's the only card in the list, so it gets
-   the bordered-card look; here every .history-item is already its own card
-   (v2 rules above), so the group itself becomes the card instead and the
-   rows inside flatten back to plain dividers — otherwise a card would sit
-   inside a card for no reason. */
+/* "Zobrazit vše": each day is a heading of the page with one card of rows under it. */
 .history-list.history-list--grouped {
-  gap: 14px;
+  /* The first day starts as high as the first heading in Settings. */
+  padding-top: 0;
+  gap: 22px;
 }
 
 .history-list .history-day-group {
-  background: var(--v2-card-bg);
-  border: 1.9px solid var(--v2-card-border);
-  border-radius: 16px;
-  overflow: hidden;
-  /* Days far off screen skip layout and paint (a long history is hundreds of
-     rows). Safe with the clip above: paint containment adds none. `auto`
-     remembers the real height once a day has been drawn, so the scrollbar
-     settles; the first guess is one header plus a few rows. */
+  background: none;
+  border: 0;
+  border-radius: 0;
+  /* Days far off screen skip layout and paint (a long history is hundreds of rows). `auto` remembers the
+     real height once a day has been drawn, so the scrollbar settles; the first guess is one heading plus
+     a few rows. */
   content-visibility: auto;
   contain-intrinsic-size: auto 240px;
 }
 
 .history-list .history-day-header {
-  padding: 12px 18px;
+  padding: 0 2px 8px;
   background: transparent;
-  border-bottom: 1.9px solid var(--v2-card-border);
+  border-bottom: 0;
 }
 
-.history-list .history-day-group .history-item {
-  border: none;
-  border-radius: 0;
-  border-bottom: 1.9px solid var(--v2-card-border);
-  box-shadow: none;
-  padding: 14px 18px;
-}
-
-.history-list .history-day-group .history-item:last-child {
-  border-bottom: none;
-}
-
-@media (hover: hover) {
-  .history-list .history-day-group .history-item:hover:not(:disabled) {
-    transform: none;
-    box-shadow: none;
-  }
-}
-
-/* Shipped to V1 2026-09-11 (mergedCard in Dashboard.tsx, no longer gated on
-   isBeta): the home recent-activity list wrapped in one bordered box — same
-   outer shell as a .history-day-group, no day-header. Unlike
-   .history-day-group, the rows here KEEP the full standalone chunky-card
-   padding (from the base .history-list .history-item rule) — only their
-   individual border/radius is dropped for a shared divider, so the box
-   reads like "Zobrazit vše" without the rows getting visibly smaller. */
-.history-list .history-home-bundle {
+.history-list .history-day-rows {
   background: var(--v2-card-bg);
-  border: 1.9px solid var(--v2-card-border);
+  border: var(--border-w) solid var(--v2-card-border);
   border-radius: 16px;
   overflow: hidden;
 }
 
-.history-list .history-home-bundle .history-item {
+/* The home list: the same card of rows, without a day heading. */
+.history-list .history-home-bundle {
+  background: var(--v2-card-bg);
+  border: var(--border-w) solid var(--v2-card-border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.history-list :is(.history-home-bundle, .history-day-rows) .history-item {
   border: none;
   border-radius: 0;
-  border-bottom: 1.9px solid var(--v2-card-border);
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--v2-card-border);
   box-shadow: none;
 }
 
-.history-list .history-home-bundle .history-item:last-child {
+.history-list :is(.history-home-bundle, .history-day-rows) .history-item:last-child {
   border-bottom: none;
 }
 
 @media (hover: hover) {
-  .history-list .history-home-bundle .history-item:hover:not(:disabled) {
+  .history-list :is(.history-home-bundle, .history-day-rows) .history-item:hover:not(:disabled) {
     transform: none;
     box-shadow: none;
   }
@@ -832,7 +745,7 @@
 }
 
 :root :is(button:not([class]), button[class="secondary"], button[class="danger"], button[class="primary"], button.sht-wide, button.small:not(.icon-btn)):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 3px;
 }
 

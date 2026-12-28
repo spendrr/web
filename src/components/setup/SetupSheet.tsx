@@ -5,11 +5,11 @@ import { useT } from "../../lib/i18n";
 import {
   isSetupFinished,
   nextSetupStep,
-  setupHomeRow,
   type SetupStep,
   type SetupStepId,
 } from "../../lib/setup/setupSteps";
 import { Sheet, useSheetClose } from "../sheet/PaySheet";
+import { Chevron } from "../ui/glyphs";
 import "./SetupSheet.css";
 
 
@@ -107,9 +107,7 @@ export default function SetupSheet({
                   <button type="button" className="sus-tap" onClick={() => onAction(s.id)}>
                     <StepIcon id={s.id} />
                     <span className="sus-title">{label}</span>
-                    <svg className="sus-chevron" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="m9 18 6-6-6-6" />
-                    </svg>
+                    <Chevron />
                   </button>
                 ) : (
                   <div className="sus-static">
@@ -151,30 +149,5 @@ export default function SetupSheet({
         )}
       </div>
     </Sheet>
-  );
-}
-
-// The home screen line, where the "Chybí záloha" banner is today. While the seed is not backed up it says so and its
-// button opens the backup itself; otherwise it opens the sheet (setupHomeRow).
-export function SetupRow({
-  steps,
-  onOpen,
-  onBackup,
-}: {
-  steps: SetupStep[];
-  onOpen: () => void;
-  onBackup: () => void;
-}) {
-  const t = useT();
-  const row = setupHomeRow(steps);
-  if (!row) return null;
-  const backup = row.kind === "backup";
-  return (
-    <div className={`setup-row${backup ? " is-warn" : ""}`}>
-      <strong>{backup ? t("Chybí záloha") : t("Nastavení nedokončené")}</strong>
-      <button type="button" className="secondary small setup-row-btn" onClick={backup ? onBackup : onOpen}>
-        {backup ? t("Zálohovat") : t("Dokončit")}
-      </button>
-    </div>
   );
 }

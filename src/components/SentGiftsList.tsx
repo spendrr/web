@@ -23,6 +23,8 @@ import { useT } from "../lib/i18n";
 import { surfaceError } from "../lib/appErrors";
 import { TIMEOUT_MESSAGE, withTimeout } from "../lib/wallet/walletCall";
 import { ErrorCircleIcon } from "./BannerIcons";
+import { GiftIcon } from "./SettingsIcons";
+import EmptyNote from "./ui/EmptyNote";
 import SentGiftsView, { type GiftRowData } from "./SentGiftsView";
 import GiftReadySheet from "./GiftReadySheet";
 import { useDesignVersion } from "../lib/ui/designVersion";
@@ -198,8 +200,8 @@ export default function SentGiftsList({
 
   return (
     <div className="settings-body">
-      {!encryptionKey && (
-        <p className="muted">{t("Zálohy jsou pro tuto relaci nedostupné. Správu dárků nelze zobrazit.")}</p>
+      {!encryptionKey && gifts.length > 0 && (
+        <p className="settings-note">{t("Zálohy jsou pro tuto relaci nedostupné. Správu dárků nelze zobrazit.")}</p>
       )}
       {error && (
         <div className="banner banner-danger">
@@ -207,7 +209,7 @@ export default function SentGiftsList({
           <span>{error}</span>
         </div>
       )}
-      {gifts.length === 0 && <p className="muted">{t("Zatím jsi žádný dárkový odkaz nevytvořil.")}</p>}
+      {gifts.length === 0 && <EmptyNote icon={<GiftIcon />}>{t("Zatím žádné odeslané dárky.")}</EmptyNote>}
       <SentGiftsView
         rows={rows}
         checking={looking !== null || queued.length > 0}

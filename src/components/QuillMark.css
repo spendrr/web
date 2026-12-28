@@ -1,0 +1,49 @@
+/* The quill and the scroll above the seed words. The drawing is animated from QuillMark.tsx (the nib rides the curve
+   being drawn), so only the look is here. The quill's origin is its nib, in the SVG's own units. */
+.sht-mark.qm-mark {
+  align-self: center;
+  width: 112px;
+  height: 112px;
+  color: var(--text);
+}
+
+.qm-mark svg {
+  overflow: visible;
+}
+
+.qm-feather {
+  fill: currentColor;
+}
+
+/* Lucide's 2-unit line on its 24 grid, scaled by 10.667: .75 comes out as the 8 units the wave lines use. */
+.qm-scroll {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.qm-under {
+  fill: var(--surface);
+  stroke: var(--surface);
+  stroke-width: 11;
+  stroke-linejoin: round;
+}
+
+/* The thin feather is scaled down to .34, which would leave its line a fraction of the paper's; the stroke (13.5 in
+   the icon's own units, so about 4.5 after scaling) brings it level. */
+.qm-feather {
+  stroke: currentColor;
+  stroke-width: 13.5;
+  stroke-linejoin: round;
+}
+
+.qm-dash {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}

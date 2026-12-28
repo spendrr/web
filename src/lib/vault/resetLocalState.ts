@@ -19,6 +19,8 @@ import { clearPushSlots } from "../chat/pushSlots";
 import { setChatPushSettings } from "../chat/chatEnabled";
 import { clearLnComments } from "../names/lnComments";
 import { clearQuickPay } from "../send/quickPay";
+import { HOME_LINE_KEY } from "../home/homeLine";
+import { forgetLockFace } from "../ui/lockFace";
 
 const ONCHAIN_SCANNED_KEY = "btc-wallet-onchain-scanned";
 const LAST_SEEN_MOVEMENT_KEY = "btc-wallet-last-seen-movement-id";
@@ -41,6 +43,8 @@ export async function clearAllLocalWalletState(): Promise<void> {
   // against a number left behind by whatever wallet used to be on this
   // device and plays a meaningless (and possibly alarming) roll animation.
   localStorage.removeItem(LAST_SEEN_BALANCE_KEY);
+  localStorage.removeItem(HOME_LINE_KEY);
+  forgetLockFace();
   clearStoredReceiveAddress();
   // Gift-link recipient leftovers, both keyed to the wallet being thrown
   // away. The pending password is the important one: it is a vault password

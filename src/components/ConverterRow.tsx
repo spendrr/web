@@ -3,6 +3,7 @@ import type { FiatCurrency } from "../lib/currency";
 import { satsToFiat } from "../lib/price";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import { useAmountEntry } from "./sheet/PaySheet";
+import { virtualKeyboard } from "../lib/ui/keyboardOverlay";
 import "./ConverterRow.css";
 
 // The price sheet's converter (sats <-> the chosen currency): the typed side, the swap button, the result.
@@ -24,15 +25,12 @@ export function ConverterRow({ rate, currency }: { rate: number; currency: FiatC
   const [turns, setTurns] = useState(0);
   useEffect(() => {
     const vv = window.visualViewport;
-    // Chrome: let the keyboard cover the page instead of scrolling it to the field, which the sheet then
-    // fights. The sheet moves by env(keyboard-inset-height) instead (Dashboard.css).
-    const vk = (navigator as { virtualKeyboard?: EventTarget & { overlaysContent: boolean; boundingRect: DOMRect } })
-      .virtualKeyboard;
-    if (vk) vk.overlaysContent = true;
+    // The sheet lays it over the page where it can (keyboardOverlay.ts).
+    const vk = virtualKeyboard();
     // The keyboard itself, not focus, folds the chart: it then moves together with the sheet, and it comes
     // back when Android hides the keyboard but leaves the field focused.
     const update = () => {
-      const covered = (vk?.boundingRect.height ?? 0) > 80 || (!!vv && window.innerHeight - vv.height > 80);
+      const covered = vk ? vk.boundingRect.height > 80 : !!vv && window.innerHeight - vv.height > 80;
       inputRef.current?.closest(".sht-sheet")?.toggleAttribute("data-typing", covered);
     };
     vv?.addEventListener("resize", update);
@@ -40,7 +38,6 @@ export function ConverterRow({ rate, currency }: { rate: number; currency: FiatC
     return () => {
       vv?.removeEventListener("resize", update);
       vk?.removeEventListener("geometrychange", update);
-      if (vk) vk.overlaysContent = false;
     };
   }, []);
   // The two sides visibly trade places: each new value slides in from where it just was. Animated, not remounted,

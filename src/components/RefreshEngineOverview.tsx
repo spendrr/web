@@ -124,7 +124,7 @@ function useFmt() {
     t,
     sats: (n: number) => `${n.toLocaleString(locale)} sats`,
     clock: (at: number) =>
-      new Date(at).toLocaleString(locale, { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }),
+      new Date(at).toLocaleString(locale, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }),
     when: (blocks: number) => approxTime(blocks, t),
   };
 }
@@ -481,7 +481,7 @@ function CheckRow({ entry }: { entry: LogEntry }) {
   const { t, clock } = useFmt();
   const locale = localeFor(useLang());
   const count = entry.count ?? 1;
-  const time = (at: number) => new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const time = (at: number) => new Date(at).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   const span = entry.until && entry.until !== entry.at ? `${clock(entry.at)}–${time(entry.until)}` : clock(entry.at);
   const outcome = entry.note ? t(CHECK_OUTCOME[entry.note] ?? entry.note) : "";
   return (

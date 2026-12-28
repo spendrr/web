@@ -2,10 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { btcRatesUpdatedAt, fetchBtcPriceHistory, fetchBtcRates, formatFiat, type PriceRange, type PricePoint } from "../lib/price";
 import type { FiatCurrency } from "../lib/currency";
 import { getLang, localeFor, tf, useT } from "../lib/i18n";
+import { percentText } from "../lib/ui/percent";
 import { BTC_PATH } from "./BitcoinMark";
 import { ConverterRow } from "./ConverterRow";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
-import "./ProfileSheet.css"; // .prf-close, the corner close button
+import SheetClose from "./sheet/SheetClose";
 
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 90;
@@ -55,7 +56,7 @@ function formatFiatCompact(amount: number, currency: FiatCurrency): string {
 function formatScrubDate(t: number, range: PriceRange): string {
   const d = new Date(t);
   if (range === "1d" || range === "7d") {
-    return d.toLocaleString(localeFor(getLang()), { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleString(localeFor(getLang()), { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
   }
   return d.toLocaleDateString(localeFor(getLang()), { day: "numeric", month: "long", year: range === "1y" ? "numeric" : undefined });
 }
@@ -324,7 +325,7 @@ function usePriceWidget(currency: FiatCurrency) {
       <div className="btc-chart-axis" aria-hidden="true">
         <span>
           {range === "1d"
-            ? new Date(history[0].t).toLocaleTimeString(localeFor(getLang()), { hour: "2-digit", minute: "2-digit" })
+            ? new Date(history[0].t).toLocaleTimeString(localeFor(getLang()), { hour: "numeric", minute: "2-digit" })
             : new Date(history[0].t).toLocaleDateString(localeFor(getLang()), {
                 day: "numeric",
                 month: "numeric",
@@ -421,11 +422,7 @@ function PriceSheet({ currency, onClose }: Props) {
   return (
     <Sheet closing={closing} onBackdrop={close} screenKey="price" className="btc-sheet">
       <Screen className="btc-sheet-stack">
-        <button type="button" className="prf-close" onClick={close} aria-label={t("Zavřít")}>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
-        </button>
+        <SheetClose onClick={close} />
         <h2 className="sht-title btc-sheet-title">
           <BitcoinLogo />
           Bitcoin
@@ -451,7 +448,7 @@ function PriceSheet({ currency, onClose }: Props) {
                     <>
                       {" · "}
                       <span className={`amount ${sincePct >= 0 ? "positive" : "negative"}`}>
-                        {sincePct >= 0 ? "▲" : "▼"} {Math.abs(sincePct).toFixed(1).replace(".", ",")} % {t("od té doby")}
+                        {sincePct >= 0 ? "▲" : "▼"} {percentText(sincePct)} {t("od té doby")}
                       </span>
                     </>
                   )}
@@ -460,7 +457,7 @@ function PriceSheet({ currency, onClose }: Props) {
                 <div className="btc-price-change">
                   {w.changePct !== null ? (
                     <span className={`amount ${w.isUp ? "positive" : "negative"}`}>
-                      {w.isUp ? "▲" : "▼"} {Math.abs(w.changePct).toFixed(1).replace(".", ",")} %
+                      {w.isUp ? "▲" : "▼"} {percentText(w.changePct)}
                     </span>
                   ) : (
                     "\u00a0"

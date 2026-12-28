@@ -255,14 +255,25 @@
   opacity: 0;
 }
 
-/* The lock frame flies into the destination field it just filled. */
+/* The lock frame flies into the destination field it just filled. The Send page has no such field, there it goes with
+   the scanner. */
 :root[data-scan-lock] .qr-lock:not([hidden]),
 :root[data-scan-lock] .destination-row input.just-scanned {
   view-transition-name: scan-lock;
 }
 :root[data-scan-lock]::view-transition-group(scan-lock) {
-  animation-duration: 480ms;
+  animation-duration: 300ms;
   animation-timing-function: var(--ease-morph);
+}
+/* The scanner goes before the payment comes: the two never show through each other. */
+:root[data-scan-lock]::view-transition {
+  background: var(--bg);
+}
+:root[data-scan-lock]::view-transition-old(root) {
+  animation: 110ms var(--ease-in) both motion-fade-out;
+}
+:root[data-scan-lock]::view-transition-new(root) {
+  animation: 220ms var(--ease-out) 80ms both motion-fade-in;
 }
 
 /* ---- 7. Activity rows come in one after another ---- */
@@ -297,15 +308,15 @@
   object-fit: none;
   object-position: top;
 }
-:root[data-settings-nav] .settings-back {
-  view-transition-name: settings-back;
+:root[data-settings-nav] .page-back {
+  view-transition-name: page-back;
 }
 /* The page is scrolled back to the top inside the transition, so a button that
    was scrolled off the top would otherwise glide in from there. It does not move. */
-:root[data-settings-nav]::view-transition-group(settings-back) {
+:root[data-settings-nav]::view-transition-group(page-back) {
   animation-duration: 0s;
 }
-:root[data-settings-nav] .settings-title {
+:root[data-settings-nav] .page-title {
   view-transition-name: settings-title;
 }
 :root[data-settings-nav]::view-transition-group(settings-title) {

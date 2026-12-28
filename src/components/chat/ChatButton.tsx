@@ -12,11 +12,14 @@ export function ChatButton({
   label,
   className = "secondary small icon-btn icon-btn-chat",
   caption,
+  current,
 }: {
   onOpen: () => void;
   label: string;
   className?: string;
   caption?: ReactNode;
+  // In the side menu of a big screen it opens a column, not a dialog; whether that column is the chat now.
+  current?: boolean;
 }) {
   const t = useT();
   const chat = useChat();
@@ -29,7 +32,8 @@ export function ChatButton({
     <button
       className={className}
       onClick={onOpen}
-      aria-haspopup="dialog"
+      aria-haspopup={current === undefined ? "dialog" : undefined}
+      aria-current={current ? "page" : undefined}
       aria-label={unread > 0 ? `${label}, ${tf(t("{n} nepřečtené"), { n: unread })}` : undefined}
     >
       <span className="cht-btn-icon">

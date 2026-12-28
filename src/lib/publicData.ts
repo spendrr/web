@@ -26,8 +26,8 @@ export function allPublicDataUrls(): string[] {
   return urls;
 }
 
-// How old a copy may be and still be believed. The cron rewrites fees every 2
-// minutes, the block every 5, a chart every 6 minutes (1 day), 30 (7 to 90
+// How old a copy may be and still be believed. The cron rewrites fees and the
+// block every 2 minutes, a chart every 6 minutes (1 day), 30 (7 to 90
 // days) or 60 (1 year); past these it has stopped.
 export const FEES_MAX_AGE_MS = 15 * 60_000;
 // The Lightning address switch is rewritten on every status report tick (5 minutes).

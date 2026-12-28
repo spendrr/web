@@ -1,0 +1,109 @@
+.flow {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 420px;
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Where the back button of every other page is. */
+.flow-back {
+  position: absolute;
+  top: calc(24px + env(safe-area-inset-top, 0px));
+  left: 20px;
+}
+
+/* The mark stands on the same line in every step, and with it the heading. */
+.flow-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: clamp(28px, 28px + (100svh - 640px) * 0.2, 72px);
+}
+
+.flow-mark {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 92px;
+  margin-bottom: 4px;
+}
+
+.flow .flow-mark > .sht-mark {
+  align-self: flex-end;
+  margin: 0;
+}
+
+/* A short phone: smaller marks, so the button under the twelve words is on the screen too. */
+@media (max-height: 640px) {
+  .flow-body {
+    padding-top: 16px;
+  }
+  .flow-mark {
+    height: 52px;
+  }
+  .flow .flow-mark > :is(.bk-mark, .qm-mark) {
+    width: 52px;
+    height: 52px;
+  }
+}
+
+.flow-body > h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  text-align: center;
+}
+
+.flow-body > p {
+  margin: 0;
+}
+
+.flow-body > .flow-lead {
+  margin-bottom: 8px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text);
+}
+
+.flow-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+/* The button under the seed words takes the place the last step's button had. */
+.flow .mnemonic-next {
+  margin-top: auto;
+}
+
+/* A bare grey icon, the sheets' entrance (sht-mark) without their round 76px box. */
+.sht-mark.bk-mark {
+  width: 56px;
+  height: 58px;
+  color: var(--text);
+}
+
+.flow .sht-mark.qm-mark {
+  width: 92px;
+  height: 92px;
+}
+
+/* The drawing covers what is behind it with the page's colour, not a card's. */
+.flow .qm-under {
+  fill: var(--bg);
+  stroke: var(--bg);
+}
+
+/* The tab of a note hides the border behind it, here with the page's colour. */
+.flow .ui-note-tab {
+  background: var(--bg);
+}

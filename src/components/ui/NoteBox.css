@@ -1,0 +1,37 @@
+/* Advice and the skip warning share the fields' outline, dimmer, with a small tab sitting on the border. No pop
+   shadow and no fill: a boxed banner with a shadow read as something to press. The warning's amber is the fixed
+   fee-medium one, not the theme accent, which the red and teal themes push close to danger/success. */
+.ui-note {
+  position: relative;
+  margin: 6px 0 0;
+  padding: 12px 14px 11px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  border: var(--border-w) solid var(--border-soft);
+  border-radius: 14px;
+}
+
+.ui-note-tab {
+  position: absolute;
+  top: -9px;
+  left: 14px;
+  padding: 0 7px;
+  /* Hides the border behind it; has to match the card behind the note. */
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--text-h);
+}
+
+.ui-note.is-warn {
+  border-color: color-mix(in srgb, var(--fee-medium) 60%, var(--border-soft));
+}
+
+/* Pure amber is 2.3:1 on the white light-theme card at this size; mixing in the heading colour keeps it amber
+   but lets it follow the theme (paler in dark, deeper in light). */
+.ui-note.is-warn .ui-note-tab {
+  color: color-mix(in srgb, var(--fee-medium) 55%, var(--text-h));
+}

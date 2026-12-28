@@ -574,7 +574,7 @@ function MiniHome() {
 function MiniRow({ incoming = false, kind, at, amount }: { incoming?: boolean; kind: string; at: Date; amount: string }) {
   const lang = useLang();
   const locale = localeFor(lang);
-  const when = `${at.toLocaleDateString(locale, { day: "numeric", month: "numeric" })} ${at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
+  const when = `${at.toLocaleDateString(locale, { day: "numeric", month: "numeric" })} ${at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })}`;
   return (
     <div className="ias-mini-row">
       <span className={`ias-mini-ico${incoming ? " is-in" : ""}`}>

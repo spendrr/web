@@ -1,11 +1,6 @@
-/* Edit sheet for one limit. Same flat language as the Limity page: hairline edges, left-aligned, ink for the
-   one action. The frame is restyled through the sheet's own class; other sheets keep theirs. */
-/* The frame is lighter than the other sheets' full ink outline: this page is calm, and the heavy edge
-   dwarfed the content. Same colour as the cards on the page. */
+/* Edit sheet for one limit: left-aligned, the rest is the shared sheet's. */
 .sht-sheet.limit-sheet {
-  --limit-edge: color-mix(in srgb, var(--border) 38%, var(--surface));
-  border: 1px solid var(--limit-edge);
-  border-radius: 24px;
+  --limit-edge: var(--line);
 }
 .limit-stack {
   align-items: stretch;
@@ -156,17 +151,7 @@
   box-sizing: border-box;
   height: 52px;
   padding: 0 16px;
-  border: 1px solid var(--limit-edge);
-  border-radius: 14px;
-  box-shadow: none;
-  outline: none;
-  background: var(--surface);
-  font-family: var(--sans);
   font-size: 17px;
-  color: var(--text-h);
-}
-.limit-pw-input:focus {
-  border-color: var(--accent);
 }
 .limit-actions {
   margin-top: 6px;
@@ -222,40 +207,6 @@
   :root .limit-sheet button.limit-chip {
     transition: none;
   }
-}
-
-/* The sheet's two actions keep the ink outline but lose the offset shadow. The selectors outweigh the
-   global button rules (including :hover and :active, which add the shadow and a shift). */
-:root .limit-sheet .limit-actions button.secondary,
-:root .limit-sheet .limit-actions button.secondary:hover,
-:root .limit-sheet .limit-actions button.secondary:active,
-:root .limit-sheet .limit-actions button.primary,
-:root .limit-sheet .limit-actions button.primary:hover,
-:root .limit-sheet .limit-actions button.primary:active {
-  box-shadow: none;
-  transform: none;
-  border-radius: 14px;
-  transition: opacity 0.18s ease, background-color 0.18s ease;
-}
-:root .limit-sheet .limit-actions button.secondary,
-:root .limit-sheet .limit-actions button.secondary:hover,
-:root .limit-sheet .limit-actions button.secondary:active {
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
-  color: var(--text-h);
-}
-:root .limit-sheet .limit-actions button.primary,
-:root .limit-sheet .limit-actions button.primary:hover,
-:root .limit-sheet .limit-actions button.primary:active {
-  border: var(--border-w) solid var(--border);
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-:root .limit-sheet .limit-actions button.primary:disabled {
-  opacity: 0.35;
-}
-:root .limit-sheet .limit-actions button:active:not(:disabled) {
-  opacity: 0.75;
 }
 
 /* A closed password row is zero high but the stack's gap would still be added: take it back, ease it in. */

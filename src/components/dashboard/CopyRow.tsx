@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../lib/i18n";
 import { CopyGlyph } from "../sheet/SendConfirmSheet";
+import "../InfoRow.css";
 
 // Long values (invoices, payment hashes, addresses) render as a middle-truncated
 // monospace snippet with a copy button, instead of the raw string breaking across

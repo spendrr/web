@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useT } from "../lib/i18n";
+import { localeFor, useLang, useT, type Lang } from "../lib/i18n";
 import type { FiatCurrency } from "../lib/currency";
 import { niceFiat } from "../lib/send/fiatDisplay";
 import { acceptLimitText, parseLimitAmount } from "../lib/send/limitAmount";
@@ -50,8 +50,16 @@ function initialText(sats: number | null, rate: number | null): string {
   return group.format(v >= 10 ? Math.round(v) : Math.round(v * 100) / 100);
 }
 
+// The same value as text: with the currency where the language puts it.
+function fiatText(sats: number, rate: number, currency: FiatCurrency, lang: Lang): string {
+  const v = niceFiat(satsToFiat(sats, rate));
+  const shown = v >= 10 ? Math.round(v) : Math.round(v * 100) / 100;
+  return new Intl.NumberFormat(localeFor(lang), { style: "currency", currency: currency.toUpperCase(), currencyDisplay: "narrowSymbol", minimumFractionDigits: Number.isInteger(shown) ? 0 : 2, maximumFractionDigits: 2 }).format(shown);
+}
+
 export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, onClose }: Props) {
   const t = useT();
+  const lang = useLang();
   const { closing, closeThen } = useSheetClose();
   const current = kind === "noPassword" ? limits.noPasswordSats : limits.hardSats;
   // Turning the daily limit on starts from the middle pick, so enabling it is one choice, not a blank field.
@@ -133,10 +141,13 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
     else setError(message);
   };
 
-  const nf = new Intl.NumberFormat("cs-CZ");
+  // The field groups with spaces in both languages: it reads a comma as a decimal one. What is only shown follows the
+  // language.
+  const typedNf = new Intl.NumberFormat("cs-CZ");
+  const nf = new Intl.NumberFormat(localeFor(lang));
   const shownSats = untouched ? current : sats;
   const intro = kind === "noPassword" ? t("Od ní se chce heslo. Platby pod ní se sčítají za 24 h.") : t("Strop všech odeslaných plateb za 24 h, i s heslem.");
-  const nowText = current === null ? null : btcRate === null ? `${nf.format(current)} sats` : `${initialText(current, btcRate)} ${symbol}`;
+  const nowText = current === null ? null : btcRate === null ? `${nf.format(current)} sats` : fiatText(current, btcRate, currency, lang);
   const note = unchanged
     ? nowText === null
       ? t("Denní limit je vypnutý.")
@@ -199,7 +210,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
                 aria-label={`${nf.format(v)} ${symbol}`}
                 disabled={busy}
                 onClick={() => {
-                  setText(nf.format(v));
+                  setText(typedNf.format(v));
                   setError(null);
                 }}
               >
