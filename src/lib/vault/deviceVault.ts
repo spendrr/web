@@ -137,6 +137,39 @@ export async function decryptDeviceVaultBytes(): Promise<Uint8Array> {
   return new Uint8Array(plain);
 }
 
+// A tag over a value kept in localStorage, for a wallet without a password (with one: computeValueTag in crypto.ts).
+// The value sealed under the device key: whoever can only write localStorage cannot make one. The additional data keeps
+// the vault's own ciphertext from ever passing for a tag, and the other way round.
+const TAG_PREFIX = "device-v1:";
+const TAG_AAD = new TextEncoder().encode("spendrr-device-value-tag-v1");
+
+export async function computeDeviceTag(value: string): Promise<string> {
+  const { unwrapKey } = await loadDeviceUnwrap();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: TAG_AAD as BufferSource },
+    unwrapKey,
+    new TextEncoder().encode(value) as BufferSource,
+  );
+  return `${TAG_PREFIX}${toB64(iv.buffer as ArrayBuffer)}.${toB64(sealed)}`;
+}
+
+export async function verifyDeviceTag(value: string, tag: string): Promise<boolean> {
+  if (!tag.startsWith(TAG_PREFIX)) return false;
+  try {
+    const [iv, sealed] = tag.slice(TAG_PREFIX.length).split(".");
+    const { unwrapKey } = await loadDeviceUnwrap();
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromB64(iv) as BufferSource, additionalData: TAG_AAD as BufferSource },
+      unwrapKey,
+      fromB64(sealed) as BufferSource,
+    );
+    return new TextDecoder().decode(plain) === value;
+  } catch {
+    return false;
+  }
+}
+
 export async function clearDeviceVault(): Promise<void> {
   try {
     localStorage.removeItem(VAULT_KEY);

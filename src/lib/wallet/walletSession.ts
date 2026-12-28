@@ -107,6 +107,15 @@ export interface SpendAuth {
   password: string;
 }
 
+// For a wallet that has no password: the user confirmed, there is nothing to type. The worker takes it only for the
+// steps of an exit, and only in a session whose seed the main thread could reach anyway (walletSpendPolicy.ts,
+// exitWithoutPassword). Never for a send.
+export interface NoPasswordAuth {
+  noPassword: true;
+}
+
+export type CallAuth = SpendAuth | NoPasswordAuth;
+
 // Sends at or above this need the password re-entered. Lives here rather
 // than inside SendPanel because the worker enforces the same number: a
 // threshold the UI and the enforcement point could disagree about is worse

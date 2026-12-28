@@ -9,6 +9,8 @@ import type { ExitClaimRecord, ExitCoinView } from "./exitModel";
 import { writeExitNotificationHint } from "./exitNudge";
 import { clearProgressGuard } from "./exitProgressGuard";
 import { rekeyDestinationTag, type RekeyDecision } from "./exitDestinationTag";
+import { computeValueTag } from "../vault/crypto";
+import { verifyDeviceTag } from "../vault/deviceVault";
 import type { EncryptedVault } from "../vault/vaultCrypto";
 
 const DESTINATION_KEY = "btc-wallet-exit-destination-address";
@@ -61,6 +63,16 @@ export async function rekeyStoredExitDestination(
   if (decision.kind === "retag") setExitDestinationTag(decision.tag);
   else if (decision.kind === "clear") clearExitDestinationAddress();
   return decision.kind;
+}
+
+// A wallet that had no password just got one: the address moves from the device key's tag to the password's. Before the
+// device key is deleted, and only an address its tag vouches for; any other has to be entered again.
+export async function adoptExitDestination(password: string, vault: EncryptedVault): Promise<void> {
+  const address = getExitDestinationAddress();
+  if (address === null) return;
+  const tag = getExitDestinationTag();
+  if (tag !== null && (await verifyDeviceTag(address, tag))) setExitDestinationTag(await computeValueTag(address, password, vault));
+  else clearExitDestinationAddress();
 }
 
 // --- claim records -----------------------------------------------------------

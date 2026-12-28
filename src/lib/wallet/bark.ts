@@ -40,7 +40,7 @@ import type {
   LockVtxosArgs,
   UnlockVtxosArgs,
 } from "@secondts/bark";
-import type { PrepareResult, PrepareSource, RefreshAndLockResult, SpendAuth } from "./walletSession";
+import type { PrepareResult, PrepareSource, RefreshAndLockResult, SpendAuth, CallAuth } from "./walletSession";
 import { sendLnurlLogin } from "../lnurl/lnurlClient";
 import { LNURL_AUTH_OUTDATED, LNURL_AUTH_REFUSED, LNURL_AUTH_UNREACHABLE, WALLET_LOCKED_MESSAGE } from "./walletSession";
 import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spendLimits";
@@ -106,7 +106,7 @@ export interface WalletClient {
   // Deliberately an explicit per-call decoration rather than a mode the
   // client is left in: an ambient "authorized" state is exactly the kind of
   // thing that outlives the payment it was meant for.
-  withAuth(auth: SpendAuth): WalletClient;
+  withAuth(auth: CallAuth): WalletClient;
   balance(): Promise<Balance>;
   sync(): Promise<void>;
   maintenance(): Promise<void>;
@@ -1079,7 +1079,7 @@ export async function validateMnemonic(mnemonic: string): Promise<boolean> {
 function makeProxyClient<T extends object>(
   target: "wallet" | "onchain",
   extra: Partial<T> = {},
-  auth?: SpendAuth,
+  auth?: CallAuth,
 ): T {
   const base = { ...extra } as T;
   return new Proxy(base, {
@@ -1099,7 +1099,7 @@ function makeProxyClient<T extends object>(
       if (prop === "then" || typeof prop !== "string") return undefined;
       // Carries the same `extra` (fingerprint/onchainWallet) so the
       // decorated client stays a drop-in for the plain one.
-      if (prop === "withAuth") return (next: SpendAuth) => makeProxyClient<T>(target, extra, next);
+      if (prop === "withAuth") return (next: CallAuth) => makeProxyClient<T>(target, extra, next);
       return (...args: unknown[]) =>
         request(auth ? { type: "call", target, method: prop, args, auth } : { type: "call", target, method: prop, args });
     },

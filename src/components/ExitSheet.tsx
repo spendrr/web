@@ -13,6 +13,7 @@
 //   - done:     bark reported the claim confirmed.
 import { pendingRoundInputIds } from "../lib/wallet/roundInputs";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePasswordless } from "../lib/vault/vaultAccess";
 import type { ArkInfo, ExitCancelFailure } from "@secondts/bark";
 import { pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
 import { isValidMainnetBitcoinAddress } from "../lib/send/bitcoinAddress";
@@ -106,6 +107,61 @@ function AddressInput({ field, t }: { field: ReturnType<typeof useAddressField>;
         </p>
       )}
     </div>
+  );
+}
+
+// The second press must not be the tail of the first.
+const CONFIRM_GUARD_MS = 600;
+
+// What stands behind an exit action: the password, or in a wallet that has none a second press on a
+// button that says what it will do. `what` names it; when that changes under an open question, it has to be asked again.
+function useExitGate(what: string) {
+  const passwordless = usePasswordless();
+  const [password, setPassword] = useState("");
+  const [asked, setAsked] = useState<{ what: string; at: number } | null>(null);
+  const asking = passwordless && asked?.what === what;
+  return {
+    passwordless,
+    password,
+    setPassword,
+    asking,
+    filled: passwordless || password.length > 0,
+    // null: no password in this wallet (exitActions.ts).
+    secret: passwordless ? null : password,
+    press: (run: () => void) => {
+      if (!passwordless) run();
+      else if (!asking || asked === null) setAsked({ what, at: Date.now() });
+      else if (Date.now() - asked.at >= CONFIRM_GUARD_MS) run();
+    },
+    back: () => setAsked(null),
+    reset: () => {
+      setPassword("");
+      setAsked(null);
+    },
+  };
+}
+
+// The place of the password field: the field, or in a wallet without one nothing until it asks, then the whole address
+// where the screen has only shown its ends.
+function ExitGate({ gate, address, onEnter, t }: { gate: ReturnType<typeof useExitGate>; address?: string | null; onEnter: () => void; t: T }) {
+  if (!gate.passwordless) return <PasswordInput value={gate.password} onChange={gate.setPassword} onEnter={onEnter} t={t} />;
+  if (!gate.asking || !address) return null;
+  return (
+    <p className="ex-hint ex-readback ex-readback--ask">
+      <strong>{address.slice(0, 6)}</strong>
+      {address.slice(6, -6)}
+      <strong>{address.slice(-6)}</strong>
+    </p>
+  );
+}
+
+// Under the button while it asks.
+function GateBack({ gate, busy, t }: { gate: ReturnType<typeof useExitGate>; busy: boolean; t: T }) {
+  if (!gate.asking || busy) return null;
+  return (
+    <button type="button" className="sht-link" onClick={gate.back}>
+      {t("Zpět")}
+    </button>
   );
 }
 
@@ -341,7 +397,6 @@ function StartScreen({
   // that tag against the password before trusting it (addressFromStorage).
   const [prefilled] = useState(() => (getExitDestinationTag() !== null ? (getExitDestinationAddress() ?? "") : ""));
   const address = useAddressField(prefilled);
-  const [password, setPassword] = useState("");
   const [ackFees, setAckFees] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -393,6 +448,7 @@ function StartScreen({
     fees.onchainConfirmedSats === 0 &&
     fees.broadcastFeeSats !== null &&
     fees.broadcastFeeSats > 0;
+  const gate = useExitGate(`${startSats}|${startCount}|${address.trimmed}`);
   const canStart =
     !busy &&
     info !== null &&
@@ -400,7 +456,7 @@ function StartScreen({
     // stops a start that the on-chain balance can't carry.
     fees !== null &&
     (noOnchainForFees ||
-      (startCount > 0 && address.valid === true && password.length > 0 && (!underfunded || ackFees)));
+      (startCount > 0 && address.valid === true && gate.filled && (!underfunded || ackFees)));
 
   const submit = async () => {
     if (!canStart) return;
@@ -413,7 +469,7 @@ function StartScreen({
     onCriticalOpChange?.(true);
     try {
       setStartedNothing(false);
-      const { result } = await startExit(wallet, password, address.trimmed, {
+      const { result } = await startExit(wallet, gate.secret, address.trimmed, {
         includeInRound,
         addressFromStorage: prefilled !== "" && address.trimmed === prefilled.trim(),
       });
@@ -432,6 +488,7 @@ function StartScreen({
       if (e instanceof ExitActionError && (e.code === "address-mismatch" || e.code === "unverified-address")) {
         address.setValue("");
       }
+      gate.back();
       setError(errorText(e, t));
     } finally {
       setBusy(false);
@@ -615,24 +672,30 @@ function StartScreen({
           )}
 
           <AddressInput field={address} t={t} />
-          <PasswordInput value={password} onChange={setPassword} onEnter={() => void submit()} t={t} />
+          <ExitGate gate={gate} onEnter={() => void submit()} t={t} />
           {error && <p className="sht-error">{error}</p>}
           {startedNothing && <p className="sht-error">{t("Exit se nespustil pro žádnou minci.")}</p>}
-          <button type="button" className="danger sht-wide" disabled={!canStart} onClick={() => void submit()}>
+          <button type="button" className="danger sht-wide" disabled={!canStart} onClick={() => (noOnchainForFees ? void submit() : gate.press(() => void submit()))}>
             {busy ? (
               <span className="sht-waiting">
                 {t("Spouštím")}
                 <WaitingDots />
               </span>
+            ) : gate.asking ? (
+              t("Ano, spustit exit")
             ) : (
               t("Spustit nouzový exit")
             )}
           </button>
+          <GateBack gate={gate} busy={busy} t={t} />
         </>
       )}
-      <button type="button" className="sht-link" disabled={busy} onClick={onClose}>
-        {t("Zavřít")}
-      </button>
+      {/* One way out at a time: while it asks, that is Back. */}
+      {(!gate.asking || busy) && (
+        <button type="button" className="sht-link" disabled={busy} onClick={onClose}>
+          {t("Zavřít")}
+        </button>
+      )}
     </Screen>
   );
 }
@@ -718,7 +781,7 @@ function ClaimPanel({
   const o = tracker.overview;
   const address = getExitDestinationAddress();
   const hasTag = getExitDestinationTag() !== null;
-  const [password, setPassword] = useState("");
+  const gate = useExitGate(`${o.claimableSats}|${o.claimableIds.join(",")}|${address}`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ClaimOutcome | null>(null);
@@ -742,15 +805,15 @@ function ClaimPanel({
   }, [wallet, idsKey, address]);
 
   const submit = async () => {
-    if (busy || !password) return;
+    if (busy || !gate.filled) return;
     setBusy(true);
     setError(null);
     setOutcome(null);
     onCriticalOpChange?.(true);
     try {
-      const result = await claimExits(wallet, password, o.claimableIds, o.claimableSats);
+      const result = await claimExits(wallet, gate.secret, o.claimableIds, o.claimableSats);
       setOutcome(result);
-      setPassword("");
+      gate.reset();
       await tracker.refresh({ progress: result.kind !== "rejected" });
     } catch (e) {
       setError(errorText(e, t));
@@ -774,8 +837,8 @@ function ClaimPanel({
           tone={address && hasTag ? undefined : "bad"}
         />
       </div>
-      {!hasTag && address && <p className="ex-note">{t("Adresa není potvrzená heslem, nastav ji znovu v „Změnit adresu“.")}</p>}
-      <PasswordInput value={password} onChange={setPassword} onEnter={() => void submit()} t={t} />
+      {!hasTag && address && <p className="ex-note">{t("Adresa není potvrzená, nastav ji znovu v „Změnit adresu“.")}</p>}
+      <ExitGate gate={gate} address={address} onEnter={() => void submit()} t={t} />
       {error && <p className="sht-error">{error}</p>}
       {outcome?.kind === "rejected" && (
         <p className="sht-error">
@@ -784,18 +847,21 @@ function ClaimPanel({
           })}
         </p>
       )}
-      <button type="button" className="sht-wide" disabled={busy || !password || !address} onClick={() => void submit()}>
+      <button type="button" className="sht-wide" disabled={busy || !gate.filled || !address} onClick={() => gate.press(() => void submit())}>
         {busy ? (
           <span className="sht-waiting">
             {t("Odesílám")}
             <WaitingDots />
           </span>
+        ) : gate.asking ? (
+          tf(t("Ano, poslat {amount}"), { amount: formatSats(o.claimableSats, lang) })
         ) : (
           tf(t("Poslat {amount} na moji adresu"), {
             amount: formatSats(o.claimableSats, lang),
           })
         )}
       </button>
+      <GateBack gate={gate} busy={busy} t={t} />
     </div>
   );
 }
@@ -841,15 +907,15 @@ function PendingClaims({ tracker }: { tracker: ExitTracker }) {
 function ChangeAddressPanel({ onDone }: { onDone: () => void }) {
   const t = useT();
   const address = useAddressField("");
-  const [password, setPassword] = useState("");
+  const gate = useExitGate(address.trimmed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
-    if (busy || address.valid !== true || !password) return;
+    if (busy || address.valid !== true || !gate.filled) return;
     setBusy(true);
     setError(null);
     try {
-      await saveExitDestination(address.trimmed, password);
+      await saveExitDestination(address.trimmed, gate.secret);
       onDone();
     } catch (e) {
       setError(errorText(e, t));
@@ -861,16 +927,17 @@ function ChangeAddressPanel({ onDone }: { onDone: () => void }) {
     <div className="ex-panel">
       <p className="ex-note">{t("Platí pro to, co ještě neodešlo.")}</p>
       <AddressInput field={address} t={t} />
-      <PasswordInput value={password} onChange={setPassword} onEnter={() => void submit()} t={t} />
+      <ExitGate gate={gate} onEnter={() => void submit()} t={t} />
       {error && <p className="sht-error">{error}</p>}
       <button
         type="button"
         className="sht-wide"
-        disabled={busy || address.valid !== true || !password}
-        onClick={() => void submit()}
+        disabled={busy || address.valid !== true || !gate.filled}
+        onClick={() => gate.press(() => void submit())}
       >
-        {t("Uložit adresu")}
+        {gate.asking ? t("Ano, uložit adresu") : t("Uložit adresu")}
       </button>
+      <GateBack gate={gate} busy={busy} t={t} />
     </div>
   );
 }
@@ -891,7 +958,6 @@ function AddCoinsPanel({
   const [plan, setPlan] = useState<ExitStartPlan | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [includeInRound, setIncludeInRound, arkDown] = useIncludeInRound();
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -904,13 +970,15 @@ function AddCoinsPanel({
     };
   }, [wallet]);
   const addSats = plan ? plan.sats - (includeInRound ? 0 : plan.inRoundSats) : 0;
+  const destination = getExitDestinationAddress();
+  const gate = useExitGate(`${addSats}|${destination}`);
   const submit = async () => {
-    if (busy || !password || addSats <= 0) return;
+    if (busy || !gate.filled || addSats <= 0) return;
     setBusy(true);
     setError(null);
     onCriticalOpChange?.(true);
     try {
-      const { result } = await startExit(wallet, password, null, { includeInRound });
+      const { result } = await startExit(wallet, gate.secret, null, { includeInRound });
       await tracker.refresh();
       if (result.started.length === 0) setError(t("Exit se nespustil pro žádnou minci."));
       else onDone();
@@ -953,13 +1021,12 @@ function AddCoinsPanel({
       {plan.sats === 0 && <p className="ex-note">{t("Mimo exit teď nemáš žádné mince, které by šly přidat.")}</p>}
       {addSats > 0 && (
         <>
-          <PasswordInput value={password} onChange={setPassword} onEnter={() => void submit()} t={t} />
+          <ExitGate gate={gate} address={destination} onEnter={() => void submit()} t={t} />
           {error && <p className="sht-error">{error}</p>}
-          <button type="button" className="danger sht-wide" disabled={busy || !password} onClick={() => void submit()}>
-            {tf(t("Přidat {amount} do exitu"), {
-              amount: formatSats(addSats, lang),
-            })}
+          <button type="button" className="danger sht-wide" disabled={busy || !gate.filled} onClick={() => gate.press(() => void submit())}>
+            {gate.asking ? tf(t("Ano, přidat {amount}"), { amount: formatSats(addSats, lang) }) : tf(t("Přidat {amount} do exitu"), { amount: formatSats(addSats, lang) })}
           </button>
+          <GateBack gate={gate} busy={busy} t={t} />
         </>
       )}
     </div>
@@ -981,7 +1048,6 @@ function CancelPanel({
   const lang = useLang();
   const o = tracker.overview;
   const [busy, setBusy] = useState(false);
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [failures, setFailures] = useState<string[]>([]);
   // progressExits() could broadcast the very step being canceled; the SDK
@@ -993,15 +1059,16 @@ function CancelPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setPaused is stable
   }, []);
   const cancelableSats = o.coins.filter((c) => c.cancelable).reduce((a, c) => a + c.amountSats, 0);
+  const gate = useExitGate(o.cancelableIds.join(","));
   const submit = async () => {
-    if (busy || !password) return;
+    if (busy || !gate.filled) return;
     setBusy(true);
     setError(null);
     setFailures([]);
     onCriticalOpChange?.(true);
     try {
-      const { failed } = await cancelExits(wallet, password, o.cancelableIds);
-      setPassword("");
+      const { failed } = await cancelExits(wallet, gate.secret, o.cancelableIds);
+      gate.reset();
       await tracker.refresh();
       if (failed.length > 0) {
         setFailures(failed.map((f) => (typeof f.reason === "string" ? f.reason : describeCancelFailure(f.reason, t))));
@@ -1030,11 +1097,12 @@ function CancelPanel({
           })}
         </p>
       )}
-      <PasswordInput value={password} onChange={setPassword} onEnter={() => void submit()} t={t} />
+      <ExitGate gate={gate} onEnter={() => void submit()} t={t} />
       {error && <p className="sht-error">{error}</p>}
-      <button type="button" className="danger sht-wide" disabled={busy || !password} onClick={() => void submit()}>
-        {t("Zrušit exit těchto mincí")}
+      <button type="button" className="danger sht-wide" disabled={busy || !gate.filled} onClick={() => gate.press(() => void submit())}>
+        {gate.asking ? t("Ano, zrušit exit") : t("Zrušit exit těchto mincí")}
       </button>
+      <GateBack gate={gate} busy={busy} t={t} />
     </div>
   );
 }
@@ -1152,7 +1220,7 @@ function ProgressScreen({
         <div className="ex-destination">
           <span>{t("Na adresu")}</span>
           <strong>{shortAddress(address)}</strong>
-          {!hasTag && <em className="ex-badge ex-badge--bad">{t("nepotvrzená heslem")}</em>}
+          {!hasTag && <em className="ex-badge ex-badge--bad">{t("nepotvrzená")}</em>}
         </div>
       )}
 

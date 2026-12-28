@@ -151,6 +151,23 @@ export const WALLET_ALWAYS_AUTH_METHODS: ReadonlySet<string> = new Set([
   "cancelExit",
 ]);
 
+// The steps of an exit a wallet without a password may take on the user's confirmation alone. There the seed itself is
+// within reach of the main thread, so asking for a password first would stop nobody but the owner, at the moment they
+// need their money out. `passwordBoundary` is the worker's own knowledge of how the session was opened: a session
+// opened with the password never gets here, whatever the message says.
+export const EXIT_WITHOUT_PASSWORD_METHODS: ReadonlySet<string> = new Set([
+  "startExitForCoins",
+  "cancelExit",
+  "drainExits",
+  "signExitClaimInputs",
+  "broadcastTx",
+]);
+
+export function exitWithoutPassword(method: string, auth: unknown, passwordBoundary: boolean): boolean {
+  if (passwordBoundary || typeof auth !== "object" || auth === null) return false;
+  return (auth as { noPassword?: unknown }).noPassword === true && EXIT_WITHOUT_PASSWORD_METHODS.has(method);
+}
+
 // --- onchain target --------------------------------------------------------
 
 // The onchain sub-wallet is read-only from the app's side — boarding is done

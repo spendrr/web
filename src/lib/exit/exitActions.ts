@@ -7,6 +7,7 @@ import { pendingRoundInputIds } from "../wallet/roundInputs";
 import type { ExitCancelFailure } from "@secondts/bark";
 import { extractTxFromPsbt, pushWorkerWatchdogOverride, type WalletClient } from "../wallet/bark";
 import { computeValueTag, loadVault, verifyValueTag, verifyVaultPassword } from "../vault/crypto";
+import { computeDeviceTag, hasDeviceVault, verifyDeviceTag } from "../vault/deviceVault";
 import { loadVaultOrPrompt } from "../vault/vaultAccess";
 import {
   getExitDestinationAddress,
@@ -22,7 +23,7 @@ import { classifyBroadcastError, type ExitClaimRecord } from "./exitModel";
 import { EXIT_ROUND_INPUTS_UNKNOWN, planExitStart, type ExitStartPlan, type ExitStartResult } from "./exitLocks";
 import { releaseEngineBatchesFor } from "../refreshEngine/runner";
 import { SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../wallet/walletCall";
-import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED } from "../wallet/walletSession";
+import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED, type CallAuth } from "../wallet/walletSession";
 
 export type ExitActionErrorCode =
   | "no-vault"
@@ -51,20 +52,41 @@ function isAuthError(e: unknown): boolean {
   return m === SPEND_AUTH_FAILED || m === SPEND_AUTH_REQUIRED;
 }
 
-async function requirePassword(password: string) {
+// How the user stands behind an action: the password, or in a wallet that has none (null) their confirmation on the
+// screen. The destination is tagged with the password, there with the device key.
+interface Proof {
+  auth: CallAuth;
+  tag: (address: string) => Promise<string>;
+  verify: (address: string, tag: string) => Promise<boolean>;
+}
+
+async function prove(password: string | null): Promise<Proof> {
+  if (password === null) {
+    // Asked again here: a wallet that has a password by now is not one without.
+    if (loadVault() !== null) throw new ExitActionError("wrong-password");
+    if (!hasDeviceVault()) throw new ExitActionError("no-vault");
+    return { auth: { noPassword: true }, tag: computeDeviceTag, verify: verifyDeviceTag };
+  }
   const vault = loadVaultOrPrompt();
   if (!vault) throw new ExitActionError("no-vault");
   if (!(await verifyVaultPassword(vault, password))) throw new ExitActionError("wrong-password");
-  return vault;
+  return {
+    auth: { vault, password },
+    tag: (address) => computeValueTag(address, password, vault),
+    verify: (address, tag) => verifyValueTag(address, tag, password, vault),
+  };
 }
 
 // Stores the destination together with a tag over it. Unlike before, a tag
 // that can't be computed is an error: an untagged address can't be claimed to.
-export async function saveExitDestination(address: string, password: string): Promise<void> {
-  const vault = await requirePassword(password);
+export async function saveExitDestination(address: string, password: string | null): Promise<void> {
+  await storeDestination(address, await prove(password));
+}
+
+async function storeDestination(address: string, proof: Proof): Promise<void> {
   let tag: string;
   try {
-    tag = await computeValueTag(address, password, vault);
+    tag = await proof.tag(address);
   } catch {
     throw new ExitActionError("tag-failed");
   }
@@ -80,20 +102,17 @@ export type DestinationCheck =
   | { kind: "mismatch" };
 
 // Whether the stored address is the one the user set. Needs the password
-// (the tag is keyed by it); call only after requirePassword succeeded.
+// (the tag is keyed by it); call only after prove() succeeded.
 // Returns the address it verified: the claim must pay exactly that string,
 // not a second read of localStorage after the (slow) PBKDF2 check, which
 // anything writing there in between could swap (external audit
 // 2026-09-27, M2).
-async function checkDestination(
-  password: string,
-  vault: NonNullable<ReturnType<typeof loadVault>>,
-): Promise<DestinationCheck> {
+async function checkDestination(proof: Proof): Promise<DestinationCheck> {
   const address = getExitDestinationAddress();
   if (!address) return { kind: "no-address" };
   const tag = getExitDestinationTag();
   if (!tag) return { kind: "unverified" };
-  return (await verifyValueTag(address, tag, password, vault)) ? { kind: "ok", address } : { kind: "mismatch" };
+  return (await proof.verify(address, tag)) ? { kind: "ok", address } : { kind: "mismatch" };
 }
 
 export interface ExitStartOutcome {
@@ -108,7 +127,8 @@ export interface ExitStartOutcome {
 // succeeded in the worker never leaves a running exit without a destination.
 export async function startExit(
   wallet: WalletClient,
-  password: string,
+  // null: a wallet without a password.
+  password: string | null,
   address: string | null,
   // `addressFromStorage`: the field still holds the address the screen
   // prefilled from localStorage, not one the user typed. That one is only
@@ -117,15 +137,15 @@ export async function startExit(
   // valid tag from this very start (external audit 2026-09-27, N2).
   opts: { includeInRound: boolean; addressFromStorage?: boolean },
 ): Promise<ExitStartOutcome> {
-  const vault = await requirePassword(password);
+  const proof = await prove(password);
   if (address !== null && opts.addressFromStorage) {
-    const check = await checkDestination(password, vault);
+    const check = await checkDestination(proof);
     if (check.kind !== "ok" || check.address !== address) {
       clearExitDestinationAddress();
       throw new ExitActionError(check.kind === "unverified" ? "unverified-address" : "address-mismatch");
     }
   } else if (address !== null) {
-    await saveExitDestination(address, password);
+    await storeDestination(address, proof);
   }
   const vtxos = await withTimeout(wallet.vtxos(), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
   // Unknown: planExitStart still holds back every locked coin.
@@ -145,7 +165,7 @@ export async function startExit(
   const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
   try {
     const result = await withTimeout(
-      wallet.withAuth({ vault, password }).startExitForCoins(plan.ids, opts.includeInRound),
+      wallet.withAuth(proof.auth).startExitForCoins(plan.ids, opts.includeInRound),
       SEND_WATCHDOG_MS,
       TIMEOUT_MESSAGE,
     );
@@ -167,11 +187,10 @@ export async function startExit(
 // `failed` with its reason; a thrown call with the error text.
 export async function cancelExits(
   wallet: WalletClient,
-  password: string,
+  password: string | null,
   vtxoIds: readonly string[],
 ): Promise<{ failed: { id: string; reason: ExitCancelFailure | string }[] }> {
-  const vault = await requirePassword(password);
-  const canceler = wallet.withAuth({ vault, password });
+  const canceler = wallet.withAuth((await prove(password)).auth);
   const failed: { id: string; reason: ExitCancelFailure | string }[] = [];
   for (const id of vtxoIds) {
     try {
@@ -197,20 +216,20 @@ export type ClaimOutcome =
 // Builds, signs and broadcasts one claim of `vtxoIds` to the stored address.
 export async function claimExits(
   wallet: WalletClient,
-  password: string,
+  password: string | null,
   vtxoIds: readonly string[],
   amountSats: number,
 ): Promise<ClaimOutcome> {
   // Nothing to claim (bark-ffi refuses an empty list too).
   if (vtxoIds.length === 0) throw new ExitActionError("nothing-to-claim");
-  const vault = await requirePassword(password);
-  const check = await checkDestination(password, vault);
+  const proof = await prove(password);
+  const check = await checkDestination(proof);
   if (check.kind === "no-address") throw new ExitActionError("no-address");
   if (check.kind === "unverified") throw new ExitActionError("unverified-address");
   if (check.kind === "mismatch") throw new ExitActionError("address-mismatch");
   const address = check.address;
 
-  const claimer = wallet.withAuth({ vault, password });
+  const claimer = wallet.withAuth(proof.auth);
   const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
   try {
     let signedPsbt: string;

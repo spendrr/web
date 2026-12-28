@@ -47,7 +47,8 @@ The build must stay reproducible (no timestamps or machine values).
 - `walletSpendPolicy.ts` is an ALLOWLIST. A new wallet method must be classified there (a test enumerates the
   interfaces). Sends at or above `PASSWORD_REQUIRED_THRESHOLD_SATS` need a `SpendAuth`; below it the rolling
   no-password cap applies, charged before the call and never refunded. Exit start/cancel/drain/broadcast always
-  need auth. `progressExits` args are sanitized in the worker.
+  need auth. One exception: a wallet with no password takes the user's confirmation instead (`exitWithoutPassword`), only
+  for these steps and never in a session opened with the password; its destination is tagged with the device key. `progressExits` args are sanitized in the worker.
 - The confirm screen renders a frozen `SendPlan`; `send(plan)` uses exactly that. Do not re-derive inside `send()`.
 - bark's IndexedDB (`btc-wallet-mainnet`) is input with the same trust as `postMessage`: the main thread shares the origin.
   Pending actions (`bark.v1.5`, `bark.v1.14`) are MAC-sealed in the worker (`recordSeal.ts`), including a check that each
