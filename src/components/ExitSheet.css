@@ -361,6 +361,14 @@
   color: var(--text-h);
 }
 
+/* The whole address, asked about (useExitGate). A bc1q one fits a phone's line; a longer one breaks in the middle. */
+.ex-readback--ask {
+  margin: 0;
+  font-size: 11.5px;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .ex-panel {
   width: 100%;
   display: flex;

@@ -147,18 +147,20 @@ export function exitActionErrorText(code: ExitActionErrorCode, t: T): string {
       return t("Není nastavená cílová adresa. Nastav ji níž v „Cílová adresa“.");
     case "unverified-address":
       return t(
-        "Cílová adresa není potvrzená heslem, takže nejde ověřit, že ji nikdo nezměnil. Zadej ji prosím znovu.",
+        "Cílová adresa není potvrzená, takže nejde ověřit, že ji nikdo nezměnil. Zadej ji prosím znovu.",
       );
     case "address-mismatch":
       return t(
-        "Uložená cílová adresa neodpovídá té, kterou jsi potvrdil heslem. Mohla být změněna mimo appku. NEODESÍLEJ a nastav ji prosím znovu.",
+        "Uložená cílová adresa neodpovídá té, kterou jsi potvrdil. Mohla být změněna mimo appku. NEODESÍLEJ a nastav ji prosím znovu.",
       );
     case "tag-failed":
-      return t("Adresu se nepodařilo zabezpečit heslem. Zkus to prosím znovu.");
+      return t("Adresu se nepodařilo zabezpečit. Zkus to prosím znovu.");
     case "nothing-to-claim":
       return t("Teď není co vyzvednout.");
     case "round-inputs-unknown":
       return t("Nepodařilo se zjistit, které mince jsou právě v obnově, tak exit nespouštím. Zkus to za chvíli znovu.");
+    case "coins-changed":
+      return t("Mince se mezitím změnily. Zkontroluj novou částku.");
   }
 }
 

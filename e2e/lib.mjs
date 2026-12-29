@@ -43,7 +43,8 @@ export async function launch() {
   return chromium.launch();
 }
 
-export async function newWallet(browser, label = "wallet", { v2 = process.env.E2E_V2 === "1" } = {}) {
+// `noPassword` ticks "Přeskočit heslo" in onboarding, so the wallet gets a device vault instead of a password one.
+export async function newWallet(browser, label = "wallet", { v2 = process.env.E2E_V2 === "1", noPassword = false } = {}) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
     locale: "cs-CZ",
@@ -56,8 +57,11 @@ export async function newWallet(browser, label = "wallet", { v2 = process.env.E2
   await page.goto(BASE);
   await page.getByRole("button", { name: /^Vytvořit peněženku/i }).click();
   // Password first, then the backup screens (the words are shown after the wallet exists).
-  await page.getByPlaceholder("Heslo", { exact: true }).fill(PASSWORD);
-  await page.getByPlaceholder("Heslo znovu").fill(PASSWORD);
+  if (noPassword) await page.getByText("Přeskočit heslo").click();
+  else {
+    await page.getByPlaceholder("Heslo", { exact: true }).fill(PASSWORD);
+    await page.getByPlaceholder("Heslo znovu").fill(PASSWORD);
+  }
   await page.getByRole("button", { name: /^Vytvořit peněženku/i }).click();
   await page.getByRole("button", { name: /^Ukázat slova$/i }).click();
   const written = page.getByRole("button", { name: /Zapsal jsem si to/i });
@@ -78,7 +82,7 @@ export async function newWallet(browser, label = "wallet", { v2 = process.env.E2
 }
 
 // The setup checklist opens over the home screen of a new wallet.
-async function dismissSetupSheet(page) {
+export async function dismissSetupSheet(page) {
   await page.getByRole("button", { name: /^Později$/ }).click({ timeout: 5_000 }).catch(() => {});
 }
 

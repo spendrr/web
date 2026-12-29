@@ -1,7 +1,8 @@
 import CheckRow from "./ui/CheckRow";
 import NoteBox from "./ui/NoteBox";
 import { useEffect, useRef, useState } from "react";
-import { encryptVaultBytes, saveVault, zeroBytes } from "../lib/vault/crypto";
+import { encryptVaultBytes, saveVault, zeroBytes, type EncryptedVault } from "../lib/vault/crypto";
+import { adoptExitDestination } from "../lib/exit/emergencyExit";
 import { clearDeviceVault, decryptDeviceVaultBytes, markDeviceVaultChosen } from "../lib/vault/deviceVault";
 import { isPasswordStrong, passwordProblem, passwordStrengthLevel } from "../lib/vault/password";
 import { markNeedsSeedBackup, needsSeedBackup } from "../lib/gift/giftStore";
@@ -76,11 +77,13 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
         setStage("seed");
         return;
       }
+      let vaultNow: EncryptedVault;
       try {
         // The words are shown on the next screen; the vault itself is written first.
         const phrase = withWords ? new TextDecoder().decode(bytes) : "";
         const vault = await encryptVaultBytes(bytes, pw);
         saveVault(vault);
+        vaultNow = vault;
         if (withWords) {
           markNeedsSeedBackup();
           setWords(phrase.trim().split(/\s+/));
@@ -88,6 +91,8 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
       } finally {
         zeroBytes(bytes);
       }
+      // Needs the device key, so before it goes. A failure leaves an address the exit will refuse, never a wrong one.
+      await adoptExitDestination(pw, vaultNow).catch((e) => console.error("exit destination", e));
       await clearDeviceVault();
       window.dispatchEvent(new Event(VAULT_PASSWORD_SET_EVENT));
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {

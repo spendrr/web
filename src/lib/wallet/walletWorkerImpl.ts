@@ -65,6 +65,7 @@ import {
   WALLET_ALREADY_OPEN,
   type PrepareResult,
   type PrepareSource,
+  type CallAuth,
   type SpendAuth,
   WALLET_LOCKED_MESSAGE,
   WALLET_NOT_OPEN,
@@ -73,6 +74,7 @@ import {
   WALLET_SEND_METHODS,
   classifyOnchainCall,
   classifyWalletCall,
+  exitWithoutPassword,
   createRefreshSubmitBudget,
   createUnauthorizedSpendBudget,
   isCallTarget,
@@ -115,7 +117,7 @@ export type Request =
   | { id: number; type: "openHeld"; useFallbackChainSource?: boolean; exitChain?: boolean; runDaemon?: boolean }
   // bark records that do not verify (recordSeal.ts): "status" lists them, "accept" signs them after the password.
   | { id: number; type: "recordSeal"; op: { kind: "status" } | { kind: "accept"; auth?: SpendAuth; only: string[] } }
-  | { id: number; type: "call"; target: "wallet" | "onchain"; method: string; args: unknown[]; auth?: SpendAuth }
+  | { id: number; type: "call"; target: "wallet" | "onchain"; method: string; args: unknown[]; auth?: CallAuth }
   | { id: number; type: "close" }
   // A lock (bark.ts closeWallet): answered outside the queue once the worker may be terminated (createLockHalt).
   | { id: number; type: "lockHalt" }
@@ -341,8 +343,8 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 // Throws unless `auth` proves the human re-entered the password for the
 // wallet that is actually open. Never builds a mnemonic string: only the
 // raw bytes, hashed and immediately zeroed.
-async function requireSpendAuth(auth: SpendAuth | undefined): Promise<void> {
-  if (!auth) throw new Error(SPEND_AUTH_REQUIRED);
+async function requireSpendAuth(auth: CallAuth | undefined): Promise<void> {
+  if (!auth || "noPassword" in auth) throw new Error(SPEND_AUTH_REQUIRED);
   if (sessionSeedHash === null) throw new Error(SPEND_AUTH_FAILED);
   let bytes: Uint8Array;
   try {
@@ -477,6 +479,7 @@ async function enforceSpendPolicy(msg: Extract<Request, { type: "call" }>): Prom
       }
       return;
     case "needs-auth":
+      if (msg.target === "wallet" && exitWithoutPassword(msg.method, msg.auth, sessionPasswordBoundary)) return;
       await requireSpendAuth(msg.auth);
       return;
     case "capped":
