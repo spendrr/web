@@ -14,8 +14,8 @@ description = "Public test key of the record-seal WASM check (BIP39 test mnemoni
 regexes = ['''^0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798$''']
 
 [[allowlists]]
-description = "HKDF info string of the receipt key, a public label (src/lib/names/receiptKey.ts)"
-regexes = ['''^spendrr-receipt-key-v1$''']
+description = "HKDF info strings of the Lightning receipts, public labels (src/lib/names/receiptKey.ts, receiptSeal.ts)"
+regexes = ['''^spendrr-receipt-(key|seal)-v1$''']
 
 [[allowlists]]
 description = "NIP-19 example secret key (public test vector from the spec)"
