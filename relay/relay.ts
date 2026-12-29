@@ -44,7 +44,8 @@ const streams = new StreamManager({
 
 const server = createServer((req, res) => {
   apiHandler({ store, streams, hook, token })(req, res).catch((e: unknown) => {
-    console.error("api error", e);
+    // The kind of error only: its message may quote the request, and that names a mailbox.
+    console.error("api error", e instanceof Error ? e.name : typeof e, (e as NodeJS.ErrnoException | null)?.code ?? "");
     if (!res.headersSent) res.writeHead(500);
     res.end();
   });

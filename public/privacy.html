@@ -31,7 +31,7 @@
 
     <main class="legal wrap">
       <h1>Ochrana soukromí</h1>
-      <p class="legal-date">Platné od 20. 12. 2026</p>
+      <p class="legal-date">Platné od 28. 12. 2026</p>
 
       <div class="legal-box">
         <p class="legal-lead"><strong>Krátce:</strong> tvoje klíče a seed phrase nikdy neopustí tvoje zařízení. Nemáme účty, analytiku, reklamu ani sledovací cookies. Na náš server jde jen to, co potřebuje funkce, kterou si sám zapneš.</p>
@@ -47,13 +47,13 @@
       <p>Server běží na Cloudflare. U každé funkce je napsáno, co ukládá a jak dlouho.</p>
 
       <h3>Každý požadavek</h3>
-      <p>IP adresu používáme k omezení zneužití (rate limity). Denní počítadla podle sítě, ze které přicházíš, mažeme nejpozději po 2 dnech. Cloudflare navíc vede technické záznamy o požadavcích po několik dní.</p>
+      <p>IP adresu používáme k omezení zneužití (rate limity). Denní počítadla drží ze sítě, ze které přicházíš, jen klíčovaný otisk (hash), každý den jiný, a mažeme je nejpozději po 2 dnech. Záznamy o jednotlivých požadavcích si neukládáme, jen hlášení o chybách po několik dní, a tvoje identifikátory do nich nepíšeme. Cloudflare, přes který provoz jde, si navíc vede vlastní technické záznamy.</p>
 
       <h3>Upozornění na platby (jen když je zapneš)</h3>
       <p>Adresa pro doručení upozornění od tvého prohlížeče nebo telefonu (push endpoint a jeho klíče), identifikátor tvé Ark schránky a výška bloku, kdy vyprší tvoje nejbližší mince. Mažeme po vypnutí upozornění, když endpoint přestane platit, nebo po 40 dnech, kdy aplikaci neotevřeš. Samotné doručení zajišťuje push služba tvého prohlížeče (Apple, Google, Mozilla), v Android aplikaci Google Firebase. Aby upozornění přišlo hned, hlídá tvoji schránku náš pomocný server (relay): zná její identifikátor a oprávnění ji číst, nic jiného.</p>
 
       <h3>@jméno (jen když si ho vybereš)</h3>
-      <p>Jméno, identifikátor tvé Ark schránky, tvoje Ark adresa a čas vytvoření, změny a poslední aktivity. <strong>@jméno je veřejné:</strong> kdokoli podle něj zjistí tvoji Ark adresu a otevře profil na spendrr.app/@jméno. Po uvolnění jména ho držíme ještě 30 dní, aby ho nikdo hned nepřevzal. Jméno, u kterého rok neprojevíš aktivitu, může převzít někdo jiný.</p>
+      <p>Jméno, identifikátor tvé Ark schránky, tvoje Ark adresa a čas vytvoření, změny a poslední aktivity zaokrouhlený na týden. <strong>@jméno je veřejné:</strong> kdokoli podle něj zjistí tvoji Ark adresu a otevře profil na spendrr.app/@jméno. Po uvolnění jména ho držíme ještě 30 dní, aby ho nikdo hned nepřevzal. Jméno, u kterého rok neprojevíš aktivitu, může převzít někdo jiný.</p>
 
       <h3>Profilová fotka (jen když ji nahraješ, beta)</h3>
       <p>Zmenšená fotka bez metadat. <strong>Je veřejná.</strong> Držíme ji, dokud ji neodebereš, neuvolníš jméno nebo ji nesmažeme za porušení pravidel. Server, který ji doručuje, vidí IP adresu toho, kdo si ji zobrazuje.</p>

@@ -19,7 +19,8 @@
 //   - Inactivity. Every authorized call from a mailbox (set, mine) counts as a
 //     sign of life and refreshes `lastSeenAt`; the app sends one by itself about
 //     once a week while the wallet has a name. A name whose owner has shown
-//     nothing for NAME_INACTIVITY_MS may be taken over by someone else. It is
+//     nothing for NAME_INACTIVITY_MS may be taken over by someone else (never
+//     sooner, and up to a week later: see NAME_TIME_STEP_MS). It is
 //     never deleted or made unresolvable: it keeps resolving to its owner until
 //     someone actually takes it, so a quiet but alive wallet is not cut off.
 //   - Reserved names (handle.ts) belong to nobody, except that a name can be
@@ -50,9 +51,11 @@ export const NAME_MAX_CHANGES = 10;
 // purpose: a taken-over name pays whoever now holds it, so this is about
 // abandoned names, not sleepy ones.
 export const NAME_INACTIVITY_MS = 365 * 24 * 60 * 60 * 1000;
-// Sign-of-life writes are throttled to this, so the weekly touch (or a busy
-// profile screen) is not a storage write every time.
-export const NAME_TOUCH_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// The times on a name's and a mailbox's record are kept to the week they fall in: enough for the
+// rule above, and they do not say when somebody uses the app. It also makes the
+// sign of life at most one storage write a week, however often the app asks.
+export const NAME_TIME_STEP_MS = 7 * 24 * 60 * 60 * 1000;
+const weekOf = (ms: number): number => Math.floor(ms / NAME_TIME_STEP_MS) * NAME_TIME_STEP_MS;
 
 // Same shape the client already accepts for a payment-request address
 // (src/lib/send/paymentRequest.ts), plus a floor so "ark1" alone isn't a record.
@@ -145,6 +148,8 @@ export interface NameRecord {
   name: string;
   mailboxId: string;
   address: string;
+  // These three to the week (putRecord). Older records get there at their
+  // owner's next sign of life.
   createdAt: number;
   updatedAt: number;
   // Last sign of life from the owner. Records written before this existed have
@@ -182,7 +187,7 @@ interface Banned {
 
 interface MailboxRecord {
   name: string | null;
-  // Timestamps (ms) of claims and renames, pruned to the window.
+  // When it claimed or renamed, to the week (putMailbox), pruned to the window.
   changes: number[];
 }
 
@@ -286,8 +291,26 @@ export class NameRegistryCore {
     return m.changes.filter((t) => t > cutoff);
   }
 
-  private lastSeen(record: NameRecord): number {
-    return record.lastSeenAt ?? record.updatedAt;
+  // The last moment the owner may have been here: the end of the week on record,
+  // so that the rounding only ever works for the owner.
+  private lastSeenAtMost(record: NameRecord): number {
+    return weekOf(record.lastSeenAt ?? record.updatedAt) + NAME_TIME_STEP_MS;
+  }
+
+  // The only way a name's record is written: no exact time gets past here.
+  private putRecord(record: NameRecord): Promise<void> {
+    return this.storage.put(nameKey(record.name), {
+      ...record,
+      createdAt: weekOf(record.createdAt),
+      updatedAt: weekOf(record.updatedAt),
+      ...(record.lastSeenAt !== undefined ? { lastSeenAt: weekOf(record.lastSeenAt) } : {}),
+    } satisfies NameRecord);
+  }
+
+  // The same for the mailbox's side. A change counts from the start of its week,
+  // so it leaves the window up to a week early.
+  private putMailbox(mailboxId: string, record: MailboxRecord): Promise<void> {
+    return this.storage.put(mailboxKey(mailboxId), { ...record, changes: record.changes.map(weekOf) } satisfies MailboxRecord);
   }
 
   // Someone else may take this name over: its owner has shown no sign of life
@@ -295,7 +318,7 @@ export class NameRegistryCore {
   // lapses, the configuration is what says who holds it.
   private isAbandoned(record: NameRecord): boolean {
     if (record.alias || isReservedName(record.name)) return false;
-    return this.now() - this.lastSeen(record) > NAME_INACTIVITY_MS;
+    return this.now() - this.lastSeenAtMost(record) > NAME_INACTIVITY_MS;
   }
 
   private static dayOf(ms: number): string {
@@ -422,7 +445,7 @@ export class NameRegistryCore {
         await this.touchRecord(existing);
         return { ok: true, action: "unchanged", name, address };
       }
-      await this.storage.put(nameKey(name), { ...existing, address, updatedAt: now, lastSeenAt: now });
+      await this.putRecord({ ...existing, address, updatedAt: now, lastSeenAt: now });
       return { ok: true, action: "address-updated", name, address };
     }
 
@@ -461,7 +484,7 @@ export class NameRegistryCore {
     const droppedPhoto = existing && existing.mailboxId !== mailboxId ? existing.photo : undefined;
     const writes: Promise<unknown>[] = [
       ...budgetWrites,
-      this.storage.put(nameKey(name), {
+      this.putRecord({
         name,
         mailboxId,
         address,
@@ -469,8 +492,8 @@ export class NameRegistryCore {
         updatedAt: now,
         lastSeenAt: now,
         ...(photo ? { photo } : {}),
-      } satisfies NameRecord),
-      this.storage.put(mailboxKey(mailboxId), { name, changes: m ? [...recent, now] : [] } satisfies MailboxRecord),
+      }),
+      this.putMailbox(mailboxId, { name, changes: m ? [...recent, now] : [] }),
     ];
     if (q) writes.push(this.storage.delete(quarantineKey(name)));
     if (existing) {
@@ -478,7 +501,7 @@ export class NameRegistryCore {
       // stops owning it. No quarantine, it was already unclaimed by them.
       const old = await this.storage.get<MailboxRecord>(mailboxKey(existing.mailboxId));
       if (old && old.name === name) {
-        writes.push(this.storage.put(mailboxKey(existing.mailboxId), { name: null, changes: old.changes }));
+        writes.push(this.putMailbox(existing.mailboxId, { name: null, changes: old.changes }));
       }
     }
     if (previousName) {
@@ -503,7 +526,7 @@ export class NameRegistryCore {
       this.storage.delete(nameKey(m.name)),
       this.storage.put(quarantineKey(m.name), { until: now + NAME_QUARANTINE_MS, mailboxId } satisfies Quarantine),
       // Keep the history of claims and renames, so claiming again stays limited.
-      this.storage.put(mailboxKey(mailboxId), { name: null, changes: this.recentChanges(m) } satisfies MailboxRecord),
+      this.putMailbox(mailboxId, { name: null, changes: this.recentChanges(m) }),
     ]);
     return { ok: true, name: m.name, ...(droppedPhoto ? { droppedPhoto } : {}) };
   }
@@ -515,6 +538,9 @@ export class NameRegistryCore {
     const record = await this.storage.get<NameRecord>(nameKey(m.name));
     if (!record) return null;
     await this.touchRecord(record);
+    // Changes past the window, or written before they were rounded, go here: one write each time, and none otherwise.
+    const changes = this.recentChanges(m);
+    if (changes.length !== m.changes.length || changes.some((t) => t !== weekOf(t))) await this.putMailbox(mailboxId, { ...m, changes });
     return {
       name: record.name,
       address: record.address,
@@ -534,7 +560,7 @@ export class NameRegistryCore {
     const record = await this.storage.get<NameRecord>(nameKey(m.name));
     if (!record || record.mailboxId !== mailboxId) return { ok: false, error: "no-name" };
     if (record.chatPubkey === chatPubkey) return { ok: true, chatPubkey };
-    await this.storage.put(nameKey(record.name), { ...record, chatPubkey, updatedAt: this.now() });
+    await this.putRecord({ ...record, chatPubkey, updatedAt: this.now() });
     return { ok: true, chatPubkey };
   }
 
@@ -548,7 +574,7 @@ export class NameRegistryCore {
     const record = await this.storage.get<NameRecord>(nameKey(m.name));
     if (!record || record.mailboxId !== mailboxId) return { ok: false, error: "no-name" };
     if ((record.lnAddress === true) === enabled) return { ok: true, lnAddress: enabled };
-    await this.storage.put(nameKey(record.name), { ...record, lnAddress: enabled, updatedAt: this.now() });
+    await this.putRecord({ ...record, lnAddress: enabled, updatedAt: this.now() });
     return { ok: true, lnAddress: enabled };
   }
 
@@ -575,7 +601,7 @@ export class NameRegistryCore {
     } else if (!old) {
       return { ok: true, name: record.name };
     }
-    await this.storage.put(nameKey(record.name), { ...rest, ...(photo ? { photo } : {}), updatedAt: now });
+    await this.putRecord({ ...rest, ...(photo ? { photo } : {}), updatedAt: now });
     return { ok: true, name: record.name, ...(old ? { droppedPhoto: old } : {}) };
   }
 
@@ -591,7 +617,7 @@ export class NameRegistryCore {
     if (!record) return { ok: false, error: "no-name" };
     const { photo, ...rest } = record;
     if (options.ban) await this.storage.put(photoBanKey(record.mailboxId), { at: this.now() });
-    if (photo) await this.storage.put(nameKey(record.name), { ...rest, updatedAt: this.now() });
+    if (photo) await this.putRecord({ ...rest, updatedAt: this.now() });
     return { ok: true, ...(photo ? { droppedPhoto: photo } : {}) };
   }
 
@@ -615,9 +641,9 @@ export class NameRegistryCore {
 
   private async touchRecord(record: NameRecord): Promise<void> {
     if (record.alias) return;
-    const now = this.now();
-    if (now - this.lastSeen(record) < NAME_TOUCH_MIN_INTERVAL_MS) return;
-    await this.storage.put(nameKey(record.name), { ...record, lastSeenAt: now });
+    const week = weekOf(this.now());
+    if (record.lastSeenAt === week) return;
+    await this.putRecord({ ...record, lastSeenAt: week });
   }
 
   // One-time use of an authorization. `hash` is the digest of the authorization
@@ -707,7 +733,7 @@ export class NameRegistryCore {
       writes.push(this.storage.delete(nameKey(name)));
       const m = await this.storage.get<MailboxRecord>(mailboxKey(record.mailboxId));
       if (m && m.name === name) {
-        writes.push(this.storage.put(mailboxKey(record.mailboxId), { name: null, changes: m.changes }));
+        writes.push(this.putMailbox(record.mailboxId, { name: null, changes: m.changes }));
       }
       if (options.ban) writes.push(this.storage.put(bannedKey(record.mailboxId), { at: now } satisfies Banned));
     }
@@ -752,7 +778,7 @@ export class NameRegistryCore {
       alias: true,
       ...(input.lnAddress !== undefined ? { lnAddress: input.lnAddress } : {}),
     };
-    await Promise.all([this.storage.put(nameKey(name), record), this.storage.delete(quarantineKey(name))]);
+    await Promise.all([this.putRecord(record), this.storage.delete(quarantineKey(name))]);
     return { ok: true, record };
   }
 

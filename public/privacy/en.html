@@ -30,7 +30,7 @@
 
     <main class="legal wrap">
       <h1>Privacy</h1>
-      <p class="legal-date">Effective 20 December 2026</p>
+      <p class="legal-date">Effective 28 December 2026</p>
 
       <div class="legal-box">
         <p class="legal-lead"><strong>In short:</strong> your keys and seed phrase never leave your device. No accounts, no analytics, no ads, no tracking cookies. Our server only gets what a feature you switch on needs.</p>
@@ -46,13 +46,13 @@
       <p>The server runs on Cloudflare. For each feature, here is what it stores and for how long.</p>
 
       <h3>Every request</h3>
-      <p>We use your IP address to limit abuse (rate limits). Daily counters keyed by the network you come from are deleted within 2 days. Cloudflare also keeps technical request logs for a few days.</p>
+      <p>We use your IP address to limit abuse (rate limits). Of the network you come from, the daily counters hold only a keyed fingerprint (hash), a different one every day, and we delete them within 2 days. We don't keep records of individual requests, only error reports for a few days, and we don't write your identifiers into those. Cloudflare, which carries the traffic, also keeps technical logs of its own.</p>
 
       <h3>Payment notifications (only if you turn them on)</h3>
       <p>The delivery address your browser or phone gives us (push endpoint and its keys), your Ark mailbox identifier, and the block height at which your next coin expires. Deleted when you turn notifications off, when the endpoint stops working, or after 40 days without opening the app. Delivery itself goes through your browser's push service (Apple, Google, Mozilla), or Google Firebase in the Android app. So that a notification arrives right away, a helper server of ours (the relay) watches your mailbox: it knows the mailbox identifier and the permission to read it, nothing else.</p>
 
       <h3>@name (only if you pick one)</h3>
-      <p>The name, your Ark mailbox identifier, your Ark address, and when it was created, changed and last active. <strong>An @name is public:</strong> anyone can look up your Ark address by it and open your profile at spendrr.app/@name. After you release a name we hold it for 30 more days so nobody grabs it right away. A name with no activity for a year can be taken by someone else.</p>
+      <p>The name, your Ark mailbox identifier, your Ark address, and when it was created, changed and last active, rounded to the week. <strong>An @name is public:</strong> anyone can look up your Ark address by it and open your profile at spendrr.app/@name. After you release a name we hold it for 30 more days so nobody grabs it right away. A name with no activity for a year can be taken by someone else.</p>
 
       <h3>Profile photo (only if you upload one, beta)</h3>
       <p>A downscaled picture without metadata. <strong>It is public.</strong> We keep it until you remove it, release the name, or we delete it for breaking the rules. The server delivering it sees the IP address of whoever views it.</p>

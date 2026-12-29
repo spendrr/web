@@ -13,6 +13,7 @@
 // The marker says nothing but that the invoice is settled: no amount, no name,
 // no preimage. The hash is 256 bits and only the payer and the recipient have
 // it. LUD-21 verify stays for every other wallet.
+import { errText } from "./log";
 import { hookSignature, sameText } from "./pushRelay";
 
 export const PAID_MARKER_PREFIX = "paid/";
@@ -43,7 +44,7 @@ export async function publishPaidMarker(bucket: PublicBucket | undefined, hash: 
       httpMetadata: { contentType: "application/json", cacheControl: PAID_MARKER_CACHE_CONTROL },
     });
   } catch (e) {
-    console.error("paid marker write failed", e instanceof Error ? e.message : e);
+    console.error("paid marker write failed", errText(e));
   }
 }
 

@@ -10,6 +10,7 @@
 import { AVATAR_PUBLIC_ENGINE, avatarAddressHash, avatarObjectKey } from "../src/lib/names/avatarKey";
 import { avatarPng, isAvatarAddress } from "./avatarPng";
 import type { Env } from "./index";
+import { errText } from "./log";
 
 export async function ensurePublicAvatar(env: Pick<Env, "PRICE_PUBLIC">, address: string): Promise<void> {
   const bucket = env.PRICE_PUBLIC;
@@ -22,6 +23,6 @@ export async function ensurePublicAvatar(env: Pick<Env, "PRICE_PUBLIC">, address
       httpMetadata: { contentType: "image/png", cacheControl: "public, max-age=31536000, immutable" },
     });
   } catch (e) {
-    console.error("public avatar write failed", e instanceof Error ? e.message : e);
+    console.error("public avatar write failed", errText(e));
   }
 }

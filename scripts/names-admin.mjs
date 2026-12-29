@@ -4,7 +4,7 @@
 //
 //   NAMES_ADMIN_TOKEN=...  node scripts/names-admin.mjs <command> [args]
 //
-//   get <name>                      the record (owner mailbox, address, last seen), plus blocked / abandoned
+//   get <name>                      the record (owner mailbox, address, last seen to the week), plus blocked / abandoned
 //   list [--after <name>] [--limit <n>]   every registered name, in order, page by page
 //   assign <name> --mailbox <id> --address <ark address> [--ln-address]   an extra name (an alias) pointing at an address, outside the one-name-per-mailbox rule; --ln-address also opts it into Lightning payments
 //   remove <name> [--ban] [--reason <text>]   take a name away and block it for good; --ban also bars its holder's mailbox

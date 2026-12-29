@@ -14,8 +14,19 @@ compatibility_date = "2026-08-29"
 workers_dev = false
 preview_urls = false
 
+# Our own log lines and uncaught errors are kept, records of requests are not: an
+# invocation log is the URL plus the headers, client IP included. Traces carry
+# URLs too, so they are off by name and not by default.
 [observability]
 enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = false
 
 [assets]
 directory = "./dist"

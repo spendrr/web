@@ -42,6 +42,7 @@ import type { Env, PushSubscriptionRecord, RecordStore } from "./index";
 import { applyHeightUpdate } from "./pushHeight";
 import { applyReminder, dueReminders, isRemindAt, isStaleReminder, REMINDER_BLOB_RE, REMINDER_RETRY_SECONDS, REMINDERS_PER_ALARM } from "./reminder";
 import { relayConfigured, relayRegister, relayUnregister, SWEEP_INTERVAL_MS } from "./pushRelay";
+import { errText, logTag } from "./log";
 import { paymentsFields, paymentsFlagFromBody, paymentsOn } from "./pushPayments";
 
 interface DurableObjectStorage {
@@ -174,7 +175,7 @@ export class MailboxWatcher {
       const record = await store.get();
       if (!record || record.authExpiresAt <= now || !paymentsOn(record)) return false;
       return checkMailboxForPayments(this.env, mailboxId, record, store).catch((e) => {
-        console.error("checkMailboxForPayments failed", mailboxId, e instanceof Error ? e.stack : e);
+        console.error("checkMailboxForPayments failed", logTag(mailboxId), errText(e, true));
         return false;
       });
     });
@@ -574,7 +575,7 @@ export class MailboxWatcher {
           // The app may have set another reminder while the push was in flight.
           const fresh = await store.get();
           if (!result.ok) {
-            console.error("push send (reminder) failed", mailboxId, result.status);
+            console.error("push send (reminder) failed", logTag(mailboxId), result.status);
             // Kept until it goes stale, but out of the due set for a while so
             // reminders that would go out are not starved by ones that keep failing.
             if (fresh && fresh.remindAt === record.remindAt) await this.setReminderIndex(mailboxId, now + REMINDER_RETRY_SECONDS);
@@ -593,7 +594,7 @@ export class MailboxWatcher {
           await relayUnregister(this.env, mailboxId, await this.shardName());
         }
       } catch (e) {
-        console.error("reminder failed", mailboxId, e instanceof Error ? e.message : e);
+        console.error("reminder failed", logTag(mailboxId), errText(e));
       }
     }
     return sent;
@@ -647,7 +648,7 @@ export class MailboxWatcher {
     try {
       await this.runChecks();
     } catch (e) {
-      console.error("mailbox alarm failed", e instanceof Error ? e.stack : e);
+      console.error("mailbox alarm failed", errText(e, true));
     } finally {
       await this.rescheduleAlarm();
     }
@@ -667,7 +668,7 @@ export class MailboxWatcher {
     try {
       budget -= await this.sendDueReminders(now);
     } catch (e) {
-      console.error("reminders failed", e instanceof Error ? e.message : e);
+      console.error("reminders failed", errText(e));
     }
     if (queue.length > 0) {
       const known = new Set(ids);
@@ -708,7 +709,7 @@ export class MailboxWatcher {
       );
       results.forEach((r, j) => {
         if (r.status === "rejected") {
-          console.error("mailbox check failed", batch[j], r.reason instanceof Error ? r.reason.stack : r.reason);
+          console.error("mailbox check failed", logTag(batch[j]), errText(r.reason, true));
         }
       });
     }
@@ -725,7 +726,7 @@ export class MailboxWatcher {
     try {
       remaining = (await this.readIds()).length;
     } catch (e) {
-      console.error("mailbox alarm: could not read ids, scheduling anyway", e instanceof Error ? e.message : e);
+      console.error("mailbox alarm: could not read ids, scheduling anyway", errText(e));
     }
     if (remaining > 0) {
       let queued = false;
@@ -777,7 +778,7 @@ export class MailboxWatcher {
       try {
         await checkVtxoExpiry(this.env, mailboxId, record, getTipHeight, getCurrentPriceUsd, store);
       } catch (e) {
-        console.error("checkVtxoExpiry failed", mailboxId, e instanceof Error ? e.stack : e);
+        console.error("checkVtxoExpiry failed", logTag(mailboxId), errText(e, true));
       }
     }
   }

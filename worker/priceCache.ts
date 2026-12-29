@@ -12,6 +12,7 @@
 // index.ts — is the only way around that.
 
 import type { Env } from "./index";
+import { errText } from "./log";
 import { upstreamSignal } from "./upstream";
 import {
   appendRing,
@@ -284,7 +285,7 @@ async function publishPublicPrice(env: Env, body: string): Promise<void> {
       httpMetadata: { contentType: "application/json", cacheControl: `public, max-age=${PUBLIC_PRICE_MAX_AGE_SECONDS}` },
     });
   } catch (e) {
-    console.error("public price write failed", e instanceof Error ? e.message : e);
+    console.error("public price write failed", errText(e));
   }
 }
 
@@ -330,7 +331,7 @@ export async function refreshSimplePriceIfStale(env: Env): Promise<void> {
     });
     await publishPublicPrice(env, body);
   } catch (e) {
-    console.error("price refresh error", e instanceof Error ? e.message : e);
+    console.error("price refresh error", errText(e));
   }
 }
 
@@ -457,7 +458,7 @@ export async function refreshHistoryIfStale(env: Env): Promise<void> {
       }
     }
   } catch (e) {
-    console.error("price history refresh error", e instanceof Error ? e.message : e);
+    console.error("price history refresh error", errText(e));
   }
 }
 
@@ -525,6 +526,6 @@ export async function publishPublicHistoryStep(env: Env, scheduledTime: number):
       });
     }
   } catch (e) {
-    console.error("public history write failed", e instanceof Error ? e.message : e);
+    console.error("public history write failed", errText(e));
   }
 }

@@ -13,6 +13,7 @@ import { mailboxAuthorizationProblem } from "./names";
 import { authorizationExpiry } from "./mailboxProto";
 import { sendWebPush, type PushSubscriptionKeys } from "./webPush";
 import { isFcmEndpoint, sendFcm, type PushMessage } from "./fcm";
+import { errText, hostText, logTag } from "./log";
 import { upstreamSignal } from "./upstream";
 import { fetchSimplePriceCached } from "./priceCache";
 import type { Env, PushSubscriptionRecord, RecordStore } from "./index";
@@ -289,7 +290,7 @@ async function sendPush(
   try {
     return await sendPushOnce(env, subscription, msg);
   } catch (e) {
-    console.error("push transport threw", e instanceof Error ? e.message : e);
+    console.error("push transport threw", errText(e));
     return { ok: false, status: 0, shouldDeleteSubscription: false };
   }
 }
@@ -441,7 +442,7 @@ export async function checkMailboxForPayments(
   // to actually surface it.
   // One line per read that moved the checkpoint, success included: without it
   // a push that never left looks the same as one the phone never showed.
-  if (changed) console.log("mailbox read", mailboxId.slice(0, 10), `payments ${events.length}`);
+  if (changed) console.log("mailbox read", logTag(mailboxId), `payments ${events.length}`);
   if (events.length > 0) {
     const fcm = isFcmEndpoint(record.subscription.endpoint);
     for (const event of events) {
@@ -454,9 +455,9 @@ export async function checkMailboxForPayments(
         ? { title: "Spendrr", body }
         : { title: "Spendrr", body, type: "payment", ...(sats ? { data: { sats: String(sats) } } : {}) };
       const sendResult = await sendPush(env, record.subscription, message);
-      console.log("push sent", mailboxId.slice(0, 10), sendResult.status, new URL(record.subscription.endpoint).host);
+      console.log("push sent", logTag(mailboxId), sendResult.status, hostText(record.subscription.endpoint));
       if (!sendResult.ok) {
-        console.error("push send failed", mailboxId, sendResult.status);
+        console.error("push send failed", logTag(mailboxId), sendResult.status);
       }
       if (sendResult.shouldDeleteSubscription) {
         // Gone (404/410 from the push service) — this mailbox's Durable
@@ -545,7 +546,7 @@ export async function checkVtxoExpiry(
     return;
   }
   if (!sendResult.ok) {
-    console.error("push send (expiry) failed", mailboxId, sendResult.status);
+    console.error("push send (expiry) failed", logTag(mailboxId), sendResult.status);
     return; // Don't mark as sent, retry next time.
   }
 

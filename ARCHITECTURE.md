@@ -129,6 +129,11 @@ The build must stay reproducible (no timestamps or machine values).
 - Limiters: per-IP keys go through `bumpRateLimitKey` (IPv6 /64); abuse-sensitive per-source counters use
   `guardPrefix` (IPv6 /48). New-wallet daily caps have a per-source share (`allowNewUnderCaps`). Read bodies
   with `readBodyCapped`; spend the limiter before reading a large body. Every uncaught exception is a 503.
+- No log line of the Worker or the relay points at a person: an id goes through `logTag`, an error through `errText`
+  (`worker/log.ts`), and `tests/logLines.test.ts` fails on any other value. Requests are not recorded
+  (`invocation_logs = false`); watch them live with `wrangler tail`. A daily counter knows a network only by
+  `dailySourceTag` (keyed, another key every day, derived from `CHAT_PUSH_SEAL_KEY`). The times on a @name record are
+  to the week and written only by `putRecord`.
 - Mailbox authorizations are proven by `probeMailboxAuthorization` (status header, not the body). Name writes
   use `proveNameMailbox` (fresh, one-time); `mine` does not count against the KV-backed daily write cap.
 - @handles: owner = mailbox key. Reserved names are decided by the registry, not the HTTP handler.

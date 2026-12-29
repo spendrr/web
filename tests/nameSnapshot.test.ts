@@ -221,7 +221,7 @@ describe("NameRegistry /snapshot (the Durable Object)", () => {
     const storage = new MemoryStorage();
     const registry = new NameRegistry({ storage }, null);
     await post(registry, "/set", { name: "pavel", mailboxId: MB1, address: A });
-    vi.setSystemTime(1_000_000 + 2 * 24 * 60 * 60 * 1000); // past the sign-of-life throttle
+    vi.setSystemTime(1_000_000 + 8 * 24 * 60 * 60 * 1000); // the next week, so the sign of life is written
     await snapshotOf(registry);
     const before = storage.lists;
     const seen = (storage.data.get("n:pavel") as { lastSeenAt: number }).lastSeenAt;

@@ -1,6 +1,7 @@
 // Opt-in profile photos of @handle owners (R2 bucket PROFILE_PHOTOS, public).
 // Every upload gets a new random key, so a replaced photo needs no cache purge
 // and removing one person's file can never remove another's.
+import { errText } from "./log";
 
 export const PHOTO_SIZE_PX = 256;
 export const PHOTO_MAX_BYTES = 50_000;
@@ -77,12 +78,13 @@ export async function putPhoto(bucket: PhotoBucket, id: string, jpeg: Uint8Array
 }
 
 // Never throws: the registry no longer points at the file, so a failure leaves
-// an orphan to be removed by hand (the log names it).
+// an orphan to be removed by hand. The one id a log line carries, on purpose:
+// somebody asked for this photo to go, and without its name nobody could finish that.
 export async function deletePhoto(bucket: PhotoBucket | undefined, id: string | undefined): Promise<void> {
   if (!bucket || !id) return;
   try {
     await bucket.delete(photoObjectKey(id));
   } catch (e) {
-    console.error("photo delete failed", photoObjectKey(id), e instanceof Error ? e.message : e);
+    console.error("photo delete failed", photoObjectKey(id), errText(e));
   }
 }

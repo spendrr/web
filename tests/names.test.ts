@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import {
   ARK_ADDRESS_MAX_CHARS,
@@ -10,7 +10,7 @@ import {
   NAME_PROOF_MAX_FUTURE_S,
   NAME_PROOF_MEMORY_MS,
   NAME_QUARANTINE_MS,
-  NAME_TOUCH_MIN_INTERVAL_MS,
+  NAME_TIME_STEP_MS,
   NameRegistryCore,
   isPlausibleArkAddress,
   mailboxAuthorizationFreshness,
@@ -19,6 +19,7 @@ import {
   type NameStorage,
 } from "../worker/names";
 import { NAME_PROOF_LIFETIME_S } from "../src/lib/names/names";
+import { NAME_TOUCH_INTERVAL_MS } from "../src/lib/names/nameTouch";
 import { PUSH_AUTH_CLOCK_SKEW_SECONDS, PUSH_AUTH_MAX_LIFETIME_SECONDS } from "../worker/mailboxShared";
 import { PUSH_AUTH_LIFETIME_S } from "../src/lib/notifications";
 
@@ -298,7 +299,7 @@ describe("inactivity", () => {
     await core.set({ name: "pavel", mailboxId: MB1, address: A });
     advance(NAME_INACTIVITY_MS - 1000);
     expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toEqual({ ok: false, error: "taken" });
-    advance(2000);
+    advance(NAME_TIME_STEP_MS + 2000);
     expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toMatchObject({ ok: true, action: "claimed" });
     expect(await core.lookup("pavel")).toMatchObject({ address: B });
     // the old owner no longer has a name, and is told so rather than shown someone else's
@@ -314,24 +315,115 @@ describe("inactivity", () => {
     expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toEqual({ ok: false, error: "taken" });
   });
 
-  it("does not write on every sign of life", async () => {
+  it("writes a sign of life at most once a week, however often the owner asks", async () => {
     const { core, storage, advance } = setup();
     await core.set({ name: "pavel", mailboxId: MB1, address: A });
-    const before = JSON.stringify(storage.data.get("n:pavel"));
-    advance(NAME_TOUCH_MIN_INTERVAL_MS - 1000);
+    const put = vi.spyOn(storage, "put");
+    for (let h = 0; h < 6 * 24; h++) {
+      advance(60 * 60 * 1000);
+      await core.mine(MB1);
+    }
+    expect(put).not.toHaveBeenCalled(); // setup starts at the beginning of a week
+    advance(24 * 60 * 60 * 1000);
     await core.mine(MB1);
-    expect(JSON.stringify(storage.data.get("n:pavel"))).toBe(before);
-    advance(2000);
     await core.mine(MB1);
-    expect(JSON.stringify(storage.data.get("n:pavel"))).not.toBe(before);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  // The rounding must never cost an owner their name early: whatever the moment of the last visit inside its week,
+  // nobody takes the name before a full year, and somebody can a week after that.
+  it("never lapses before a full year since the last visit, and always within a week after it", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 5 * NAME_TIME_STEP_MS }),
+        fc.integer({ min: 0, max: 5 * NAME_TIME_STEP_MS }),
+        async (start, later) => {
+          const { core, advance } = setup();
+          advance(start);
+          await core.set({ name: "pavel", mailboxId: MB1, address: A });
+          advance(later);
+          await core.mine(MB1);
+          advance(NAME_INACTIVITY_MS);
+          expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toEqual({ ok: false, error: "taken" });
+          advance(NAME_TIME_STEP_MS + 1);
+          expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toMatchObject({ ok: true });
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  // The app touches its name about once a week (nameTouch.ts).
+  it("a wallet opened once a week keeps its name for years", async () => {
+    const { core, advance } = setup();
+    advance(3 * 24 * 60 * 60 * 1000 + 12345);
+    await core.set({ name: "pavel", mailboxId: MB1, address: A });
+    for (let w = 0; w < 120; w++) {
+      advance(NAME_TOUCH_INTERVAL_MS + 3 * 60 * 60 * 1000);
+      await core.mine(MB1);
+      expect((await core.adminGet("pavel")).abandoned).toBe(false);
+      expect(await core.set({ name: "pavel", mailboxId: MB2, address: B })).toEqual({ ok: false, error: "taken" });
+    }
   });
 
   it("treats a record written before lastSeenAt existed as last seen when it was updated", async () => {
     const { core, storage, advance } = setup();
     storage.data.set("n:old_name", { name: "old_name", mailboxId: MB1, address: A, createdAt: 1, updatedAt: 1_000_000 });
     storage.data.set("m:" + MB1, { name: "old_name", changes: [] });
-    advance(NAME_INACTIVITY_MS + 10);
+    advance(NAME_INACTIVITY_MS - 10);
+    expect(await core.set({ name: "old_name", mailboxId: MB2, address: B })).toEqual({ ok: false, error: "taken" });
+    advance(NAME_TIME_STEP_MS + 20);
     expect(await core.set({ name: "old_name", mailboxId: MB2, address: B })).toMatchObject({ ok: true });
+  });
+});
+
+describe("times on a record", () => {
+  const TIMES = ["createdAt", "updatedAt", "lastSeenAt"] as const;
+  const exactTimes = (storage: MemoryStorage) =>
+    [...storage.data.entries()]
+      .flatMap(([k, v]): (readonly [string, number | undefined])[] =>
+        k.startsWith("n:")
+          ? TIMES.map((t) => [`${k}.${t}`, (v as Record<string, number>)[t]] as const)
+          : k.startsWith("m:")
+            ? (v as { changes: number[] }).changes.map((ms) => [`${k}.changes`, ms] as const)
+            : [],
+      )
+      .filter(([, ms]) => ms !== undefined && ms % NAME_TIME_STEP_MS !== 0);
+
+  it("are kept to the week by everything that writes one", async () => {
+    const { core, storage, advance } = setup();
+    const step = async (run: () => Promise<unknown>) => {
+      advance(9 * 24 * 60 * 60 * 1000 + 7 * 60 * 1000 + 11);
+      await run();
+      expect(exactTimes(storage)).toEqual([]);
+    };
+    await step(() => core.set({ name: "pavel", mailboxId: MB1, address: A }));
+    await step(() => core.set({ name: "pavel", mailboxId: MB1, address: B }));
+    await step(() => core.set({ name: "pavel", mailboxId: MB1, address: B }));
+    await step(() => core.mine(MB1));
+    await step(() => core.setChatPubkey(MB1, "c".repeat(64)));
+    await step(() => core.setLnAddress(MB1, true));
+    await step(() => core.setPhoto(MB1, "d".repeat(32)));
+    await step(() => core.adminRemovePhoto("pavel"));
+    await step(() => core.set({ name: "petr", mailboxId: MB1, address: B }));
+    expect((storage.data.get("m:" + MB1) as { changes: number[] }).changes).toHaveLength(1);
+    await step(() => core.adminAssign({ name: "donate", mailboxId: MB2, address: A }));
+    await step(() => core.adminAssign({ name: "donate", mailboxId: MB2, address: B }));
+    expect([...storage.data.keys()].filter((k) => k.startsWith("n:"))).toEqual(["n:petr", "n:donate"]);
+  });
+
+  it("of an older record are rounded at the owner's next sign of life, even in the same week", async () => {
+    const { core, storage, advance } = setup();
+    const seen = 1_000_000 + 5 * 60 * 1000;
+    storage.data.set("n:old_name", { name: "old_name", mailboxId: MB1, address: A, createdAt: 77, updatedAt: 1_000_123, lastSeenAt: seen });
+    storage.data.set("m:" + MB1, { name: "old_name", changes: [seen] });
+    advance(60 * 60 * 1000);
+    expect(await core.mine(MB1)).toMatchObject({ name: "old_name", address: A });
+    expect(exactTimes(storage)).toEqual([]);
+    expect((storage.data.get("m:" + MB1) as { changes: number[] }).changes).toHaveLength(1); // still counted
+    const put = vi.spyOn(storage, "put");
+    await core.mine(MB1);
+    expect(put).not.toHaveBeenCalled();
   });
 });
 
@@ -381,7 +473,7 @@ describe("moderation", () => {
     const { core, advance } = setup();
     await core.set({ name: "pavel", mailboxId: MB1, address: A });
     expect(await core.adminGet("pavel")).toMatchObject({ record: { mailboxId: MB1 }, blocked: false, abandoned: false });
-    advance(NAME_INACTIVITY_MS + 10);
+    advance(NAME_INACTIVITY_MS + NAME_TIME_STEP_MS);
     expect((await core.adminGet("pavel")).abandoned).toBe(true);
     expect(await core.adminGet("nope_nope")).toEqual({ record: null, blocked: false, abandoned: false });
   });
@@ -748,7 +840,7 @@ describe("Lightning address opt-in (lnAddress)", () => {
     const { core, advance } = setup();
     await core.set({ name: "pavel", mailboxId: MB1, address: A });
     await core.setLnAddress(MB1, true);
-    advance(NAME_INACTIVITY_MS + 1);
+    advance(NAME_INACTIVITY_MS + NAME_TIME_STEP_MS);
     await core.set({ name: "pavel", mailboxId: MB2, address: B });
     expect(await core.mine(MB2)).toMatchObject({ lnAddress: false });
     expect(await core.lnAddressTarget("pavel")).toBeNull();
@@ -787,7 +879,7 @@ describe("chatPubkey", () => {
     await core.set({ name: "petr", mailboxId: MB1, address: B });
     expect(await core.lookup("petr")).not.toHaveProperty("chatPubkey");
     await core.setChatPubkey(MB1, K2);
-    advance(NAME_INACTIVITY_MS + 1);
+    advance(NAME_INACTIVITY_MS + NAME_TIME_STEP_MS);
     await core.set({ name: "petr", mailboxId: MB2, address: C });
     expect(await core.lookup("petr")).not.toHaveProperty("chatPubkey");
   });

@@ -10,6 +10,7 @@
 // A token cannot be revoked here; the recipient rotates its push subscription
 // instead (the old endpoint dies with it), and tokens expire.
 import { FCM_ENDPOINT_PREFIX, isFcmEndpoint, isValidFcmToken, sendFcm } from "./fcm";
+import { errText } from "./log";
 import { isKnownPushEndpoint, VAPID_PUBLIC_KEY, VAPID_SUBJECT } from "./mailboxShared";
 import { sendWebPush } from "./webPush";
 
@@ -174,7 +175,7 @@ export async function sendChatPush(env: ChatPushEnv, opened: OpenedToken, blob: 
     );
     return r.ok ? "sent" : r.shouldDeleteSubscription ? "gone" : "failed";
   } catch (e) {
-    console.error("chat push threw", e instanceof Error ? e.message : e);
+    console.error("chat push threw", errText(e));
     return "failed";
   }
 }

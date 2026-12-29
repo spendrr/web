@@ -93,6 +93,8 @@ import { relayConfigured, relayHealthy, verifyHook } from "./pushRelay";
 import { LN_HOOK_MAX_BODY_BYTES, publishPaidMarker, verifyLnHook } from "./lnPaid";
 import { buildStatusReport, sendStatusReport } from "./statusReport";
 import { handleAppRelease } from "./appRelease";
+import { errText, hostText, logTag, routeLabel } from "./log";
+import { dailySourceTag } from "./sourceTag";
 import { hasSealKey, isBlob, isSlot, MAX_SLOTS_PER_REQUEST, openToken, parseTarget, sealToken, sendChatPush } from "./chatPush";
 import { paymentsFlagFromBody } from "./pushPayments";
 
@@ -594,7 +596,7 @@ export default {
     try {
       return withBaselineHeaders(await route(request, env, ctx));
     } catch (e) {
-      console.error("unhandled", new URL(request.url).pathname, e instanceof Error ? e.message : e);
+      console.error("unhandled", routeLabel(new URL(request.url).pathname), errText(e));
       return withBaselineHeaders(
         new Response(JSON.stringify({ error: "Service busy. Try again shortly." }), {
           status: 503,
@@ -1032,7 +1034,7 @@ export async function publishPublicChainData(env: Env, scheduledTime: number): P
       }
     }
   } catch (e) {
-    console.error("public fees write failed", e instanceof Error ? e.message : e);
+    console.error("public fees write failed", errText(e));
   }
   try {
     if (minute % 2 === 1) {
@@ -1040,7 +1042,7 @@ export async function publishPublicChainData(env: Env, scheduledTime: number): P
       if (picked) await putPublicChainJson(env, PUBLIC_TIP_KEY, JSON.parse(picked) as Record<string, unknown>);
     }
   } catch (e) {
-    console.error("public tip write failed", e instanceof Error ? e.message : e);
+    console.error("public tip write failed", errText(e));
   }
 }
 
@@ -1103,7 +1105,7 @@ async function writeNameSnapshot(env: Env, bucket: R2Bucket): Promise<void> {
       if (written) return;
     }
   } catch (e) {
-    console.error("public name snapshot write failed", e instanceof Error ? e.message : e);
+    console.error("public name snapshot write failed", errText(e));
   }
 }
 
@@ -1347,9 +1349,22 @@ async function allowUnderDailyCap(env: Env, keyPrefix: string, cap: number): Pro
     await env.PUSH_SUBSCRIPTIONS.put(key, String(count + 1), { expirationTtl: 2 * 24 * 60 * 60 });
     return true;
   } catch (err) {
-    console.error("allowUnderDailyCap KV error, failing open", err);
+    console.error("allowUnderDailyCap KV error, failing open", errText(err));
     return true;
   }
+}
+
+// The network a request comes from (an IPv4 address or an IPv6 /48) as the daily
+// counters know it: a keyed tag that is another one tomorrow (sourceTag.ts), and
+// the day it belongs to. A counter kept here uses that same day, so a request at
+// UTC midnight cannot file today's tag under tomorrow (the name registry counts by
+// its own clock: there it starts a new count, nothing more). null: no address on
+// the request.
+async function sourceOfToday(env: Env, request: Request): Promise<{ tag: string; day: string } | null> {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip || ip === "unknown") return null;
+  const day = utcDay();
+  return { tag: await dailySourceTag(env.CHAT_PUSH_SEAL_KEY, guardPrefix(ip), day), day };
 }
 
 // The global daily cap for something only a NEW wallet does (first backup, first
@@ -1369,8 +1384,8 @@ async function allowNewUnderCaps(
   globalCap: number,
   perSourceCap: number,
 ): Promise<boolean> {
-  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const sourceKey = ip === "unknown" ? null : `${name}-src:${await sha256Hex(guardPrefix(ip))}:${utcDay()}`;
+  const source = await sourceOfToday(env, request);
+  const sourceKey = source === null ? null : `${name}-src:${source.tag}:${source.day}`;
   if (sourceKey !== null && (await dailyCount(env, sourceKey)) >= perSourceCap) return false;
   if (!(await allowUnderDailyCap(env, `${name}-cap`, globalCap))) return false;
   if (sourceKey !== null) await bumpDailyCount(env, sourceKey);
@@ -1551,7 +1566,7 @@ async function handlePushSubscribe(request: Request, env: Env): Promise<Response
     // Logged, not silent — see PUSH_ENDPOINT_HOSTS: a real browser landing
     // here means that list needs a host adding, and there is no other signal
     // that would tell us.
-    console.error("rejected push endpoint host", endpoint);
+    console.error("rejected push endpoint host", hostText(endpoint));
     return jsonError(400, "Unrecognized push endpoint.");
   }
 
@@ -1752,7 +1767,7 @@ async function handlePushHook(request: Request, env: Env): Promise<Response> {
         });
         return res.ok;
       } catch (e) {
-        console.error("push hook: shard poke failed", shard, e instanceof Error ? e.message : e);
+        console.error("push hook: shard poke failed", shard, errText(e));
         return false;
       }
     }),
@@ -1898,6 +1913,8 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 // BACKUP_LARGE_BYTES is logged so growth shows before it reaches the ceiling.
 const MAX_BACKUP_BODY_BYTES = 10 * 1024 * 1024;
 const BACKUP_LARGE_BYTES = 5 * 1024 * 1024;
+// Whole megabytes in the log: an exact size, seen twice, is the same wallet.
+const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
 
 // Global daily cap on brand-new lookupKeys handleBackupUploadTmp accepts —
 // see the isKnownLookupKey check there for what this protects against and
@@ -1976,7 +1993,7 @@ async function handleBackupUploadTmp(request: Request, env: Env): Promise<Respon
   if (typeof ciphertext !== "string" || !isCanonicalBase64(ciphertext)) {
     return jsonError(400, "Invalid ciphertext.");
   }
-  if (ciphertext.length > BACKUP_LARGE_BYTES) console.warn("large backup upload", ciphertext.length);
+  if (ciphertext.length > BACKUP_LARGE_BYTES) console.warn("large backup upload", megabytes(ciphertext.length));
   if (typeof sha256 !== "string" || !SHA256_HEX_RE.test(sha256)) return jsonError(400, "Invalid sha256.");
 
   // Two buckets on the same limiter. The per-lookupKey one bounds a single
@@ -2010,7 +2027,7 @@ async function handleBackupUploadTmp(request: Request, env: Env): Promise<Respon
   try {
     existing = await env.WALLET_BACKUPS.head(lookupKey);
   } catch (err) {
-    console.error("backup lookupKey head() failed", err);
+    console.error("backup lookupKey head() failed", errText(err));
     return jsonError(503, "Backup storage unavailable.");
   }
   const writeTokenHash = await hashWriteToken(writeToken);
@@ -2192,7 +2209,7 @@ async function handleBackupPut(request: Request, env: Env): Promise<Response> {
   if (typeof writeToken !== "string" || !WRITE_TOKEN_RE.test(writeToken)) return jsonError(400, "Invalid writeToken.");
   if (typeof iv !== "string" || !IV_HEX_RE.test(iv)) return jsonError(400, "Invalid iv.");
   if (typeof ciphertext !== "string" || !isCanonicalBase64(ciphertext)) return jsonError(400, "Invalid ciphertext.");
-  if (ciphertext.length > BACKUP_LARGE_BYTES) console.warn("large backup upload", ciphertext.length);
+  if (ciphertext.length > BACKUP_LARGE_BYTES) console.warn("large backup upload", megabytes(ciphertext.length));
   if (typeof sha256 !== "string" || !SHA256_HEX_RE.test(sha256)) return jsonError(400, "Invalid sha256.");
   if (typeof cipherSha256 !== "string" || !SHA256_HEX_RE.test(cipherSha256)) return jsonError(400, "Invalid cipherSha256.");
   if (typeof baseVersion !== "number" || !Number.isInteger(baseVersion) || baseVersion < 0) {
@@ -2209,7 +2226,7 @@ async function handleBackupPut(request: Request, env: Env): Promise<Response> {
   try {
     existing = await env.WALLET_BACKUPS.head(lookupKey);
   } catch (err) {
-    console.error("backup lookupKey head() failed", err);
+    console.error("backup lookupKey head() failed", errText(err));
     return jsonError(503, "Backup storage unavailable.");
   }
   const writeTokenHash = await hashWriteToken(writeToken);
@@ -2243,7 +2260,7 @@ async function handleBackupPut(request: Request, env: Env): Promise<Response> {
       ...(existing?.etag ? { onlyIf: { etagMatches: existing.etag } } : {}),
     });
   } catch (err) {
-    console.error("backup put() failed", err);
+    console.error("backup put() failed", errText(err));
     return jsonError(503, "Backup storage refused the write.");
   }
   if (written === null) {
@@ -2256,7 +2273,7 @@ async function handleBackupPut(request: Request, env: Env): Promise<Response> {
     try {
       current = await env.WALLET_BACKUPS.head(lookupKey);
     } catch (err) {
-      console.error("backup head() after a lost swap failed", err);
+      console.error("backup head() after a lost swap failed", errText(err));
       return jsonError(503, "Backup storage unavailable.");
     }
     if (current === null) return jsonError(503, "Backup storage unavailable.");
@@ -2508,7 +2525,7 @@ async function bumpDailyCount(env: Env, key: string): Promise<void> {
     const count = await dailyCount(env, key);
     await env.PUSH_SUBSCRIPTIONS.put(key, String(count + 1), { expirationTtl: 2 * 24 * 60 * 60 });
   } catch (err) {
-    console.error("bumpDailyCount KV error", err);
+    console.error("bumpDailyCount KV error", errText(err));
   }
 }
 
@@ -2686,7 +2703,7 @@ async function proveNameMailbox(
   // per-IP limiter in readAuthorizedNameWrite.
   //
   // `mine` is not a name write from the registry's point of view (mine only
-  // refreshes lastSeenAt, at most once a day per name), so it skips the daily
+  // refreshes lastSeenAt, at most once a week per name), so it skips the daily
   // write cap. Counting `mine` would let throwaway wallets' profile opens lock
   // real name writes out. Both proof consumption and the cap check run
   // atomically inside NameRegistry's /consume call.
@@ -2734,8 +2751,7 @@ async function handleNameSet(request: Request, env: Env, ctx: ExecutionContext):
   const proofError = await proveNameMailbox(env, mailboxId, mailboxAuthorization);
   if (proofError) return proofError;
 
-  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const source = ip === "unknown" ? undefined : await sha256Hex(guardPrefix(ip));
+  const source = (await sourceOfToday(env, request))?.tag;
 
   const result = await callNameRegistry<
     { ok: true; action: string; name: string; address: string; droppedPhoto?: string } | { ok: false; error: string }
@@ -3540,7 +3556,7 @@ async function syncLnAddrRefusingLogged(env: Env, reply: unknown, refreshPublic 
       await putPublicChainJson(env, PUBLIC_LNADDR_KEY, { ok: !refusing });
     }
   } catch (err) {
-    console.error("lnaddr health: KV sync failed", err);
+    console.error("lnaddr health: KV sync failed", errText(err));
   }
 }
 
@@ -3748,7 +3764,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
           // worklist (least recently checked first) and starve the rest.
           // Never expired on this basis: whether it was paid is unknown.
           stillOpen.push(item.hash);
-          console.error("sweepLnLedger: history lookup failed", item.hash, historyResult.reason, historyResult.status);
+          console.error("sweepLnLedger: history lookup failed", logTag(item.hash), historyResult.reason, historyResult.status);
         }
         continue;
       }
@@ -3761,7 +3777,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
           await callLnLedger(env, "/settle", { hash: item.hash, preimage });
           if (markers++ < LN_SWEEP_MAX_MARKERS) await publishPaidMarker(env.PRICE_PUBLIC, item.hash);
         } else {
-          console.error("sweepLnLedger: successful movement without a matching preimage", item.hash);
+          console.error("sweepLnLedger: successful movement without a matching preimage", logTag(item.hash));
           stillOpen.push(item.hash);
         }
         continue;
@@ -3786,7 +3802,7 @@ async function sweepLnLedger(env: Env, withSummary = false): Promise<LedgerSumma
     }
     return tick.summary ?? null;
   } catch (err) {
-    console.error("sweepLnLedger error", err);
+    console.error("sweepLnLedger error", errText(err, true));
     return null;
   }
 }

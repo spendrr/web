@@ -14,8 +14,17 @@ account_id = "00000000000000000000000000000000"
 workers_dev = true
 preview_urls = false
 
+# No records of requests (URL, headers, client IP), as in the main Worker.
 [observability]
 enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = false
 
 [triggers]
 crons = ["* * * * *"]

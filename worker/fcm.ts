@@ -115,7 +115,7 @@ async function getAccessToken(sa: ServiceAccount): Promise<string | null> {
     signal: upstreamSignal(),
   });
   if (!res.ok) {
-    console.error("FCM OAuth token request failed", res.status, (await res.text()).slice(0, 300));
+    console.error("FCM OAuth token request failed", res.status, googleErrorText(await res.text()));
     return null;
   }
   const data = (await res.json()) as { access_token?: unknown; expires_in?: unknown };
@@ -157,6 +157,13 @@ export function buildFcmMessage(token: string, msg: PushMessage): unknown {
   };
 }
 
+// What a Google answer says went wrong, in its own code words (UNREGISTERED, invalid_grant). The rest of the body is
+// not logged: it may repeat the request, and that holds the device's token.
+export function googleErrorText(bodyText: string): string {
+  const codes = [...bodyText.matchAll(/"(?:status|errorCode|error)"\s*:\s*"([A-Za-z_]{1,40})"/g)].map((m) => m[1]);
+  return codes.length > 0 ? [...new Set(codes)].join(" ") : "no error code";
+}
+
 // FCM v1 answers a token that is gone for good (app uninstalled, data
 // cleared, token rotated) with 404 UNREGISTERED, and a token that was never
 // valid with 400 INVALID_ARGUMENT naming the registration token. Only those
@@ -189,6 +196,6 @@ export async function sendFcm(
   const text = await res.text();
   // A rejected OAuth token (revoked key, clock skew) must not stick around.
   if (res.status === 401) cachedToken = null;
-  console.error("FCM send failed", res.status, text.slice(0, 300));
+  console.error("FCM send failed", res.status, googleErrorText(text));
   return { ok: false, status: res.status, shouldDeleteSubscription: fcmShouldDeleteSubscription(res.status, text) };
 }
