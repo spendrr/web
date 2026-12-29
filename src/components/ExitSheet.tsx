@@ -13,6 +13,8 @@
 //   - done:     bark reported the claim confirmed.
 import { pendingRoundInputIds } from "../lib/wallet/roundInputs";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePasswordless } from "../lib/vault/vaultAccess";
+import { SetPasswordPrompt } from "./SetPasswordPrompt";
 import type { ArkInfo, ExitCancelFailure } from "@secondts/bark";
 import { pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
 import { isValidMainnetBitcoinAddress } from "../lib/send/bitcoinAddress";
@@ -120,6 +122,7 @@ function PasswordInput({
   onEnter?: () => void;
   t: T;
 }) {
+  if (usePasswordless()) return <SetPasswordPrompt />;
   return (
     <input
       className="sht-field"

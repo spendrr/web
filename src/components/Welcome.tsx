@@ -49,7 +49,7 @@ export default function Welcome({
       icon: <RestoreIcon />,
       title: t("Ztratíš telefon?"),
       line: t("12 slov tě vrátí."),
-      detail: t("Zapiš si 12 slov na papír. Obnovíš s nimi peněženku kdekoli. Bez nich to nejde."),
+      detail: t("Zapiš si 12 slov na papír. Obnovíš s nimi peněženku na novém zařízení. Bez nich to nejde."),
     },
   ];
 

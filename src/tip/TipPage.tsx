@@ -223,7 +223,7 @@ export default function TipPage({ name }: { name: string }) {
               {/* A note on trust before paying; after it, noise. */}
               {!paid && (
                 <p className="tn-foot">
-                  {t("Spendrr platbu jen přepošle, utratit ji nemůže.")}{" "}
+                  {t("Spendrr platbu jen přepošle a nedrží ji.")}{" "}
                   {why ? (
                     <span className="tn-foot-more">{t("Vidí ale částku a vzkaz.")}</span>
                   ) : (

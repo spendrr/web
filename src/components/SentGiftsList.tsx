@@ -156,6 +156,7 @@ export default function SentGiftsList({
         amountSats: g.amountSats,
         message: g.message,
         id: g.id,
+        passwordless: true,
       });
       await navigator.clipboard.writeText(url);
     } catch {

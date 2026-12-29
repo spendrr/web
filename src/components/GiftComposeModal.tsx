@@ -292,7 +292,7 @@ export default function GiftComposeModal({
         <h2 className="sht-title">{t("Poslat dárkem")}</h2>
         <BigAmount sats={amountSats} rate={rate} currency={cur} fmt={fmt} />
         <p className="sht-sub">
-          {t("Částka teď opustí tvůj zůstatek. Nevyzvednutý dárek se ti sám vrátí po 7 dnech.")}
+          {t("Částka teď opustí tvůj zůstatek. Nevyzvednutý dárek se ti vrátí po 7 dnech, až appku otevřeš.")}
         </p>
         <Collapse open={needsPassword}>
           <input

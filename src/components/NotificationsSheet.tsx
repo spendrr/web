@@ -43,7 +43,7 @@ export default function NotificationsSheet({
   const t = useT();
   const { closing, closeThen } = useSheetClose();
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<false | "push" | "tab">(false);
   const [denied, setDenied] = useState(notificationPermission() === "denied");
 
   const close = () => closeThen(onClose);
@@ -58,7 +58,7 @@ export default function NotificationsSheet({
     setBusy(false);
     if (ok) {
       hapticSuccess();
-      setDone(true);
+      setDone(ok);
     } else {
       setDenied(notificationPermission() === "denied");
     }
@@ -70,7 +70,9 @@ export default function NotificationsSheet({
         <Screen>
           <StatusMark state="success" />
           <h2 className="sht-title">{t("Oznámení zapnutá")}</h2>
-          <p className="sht-sub">{t("Vypneš je kdykoli v Nastavení.")}</p>
+          <p className="sht-sub">
+            {done === "tab" ? t("Push se nepřipojil. Platí jen s otevřenou appkou.") : t("Vypneš je kdykoli v Nastavení.")}
+          </p>
           <button type="button" className="primary sht-wide" onClick={close}>
             {t("Hotovo")}
           </button>
@@ -96,7 +98,7 @@ export default function NotificationsSheet({
           <>
             <h2 className="sht-title">{t("Připomínka expirace")}</h2>
             <p className="sht-sub">{t("Připomene, než ti vyprší mince. I se zavřenou appkou.")}</p>
-            <p className="nts-note">{t("Server Spendrru uvidí, kdy ti vyprší mince. Platby, zprávy ani klíč ne.")}</p>
+            <p className="nts-note">{t("Server Spendrru uvidí, kdy ti vyprší mince. Platby nesleduje. Zprávy ani klíč ne.")}</p>
           </>
         ) : (
           <>

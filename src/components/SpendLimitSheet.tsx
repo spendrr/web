@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from "react";
+import { usePasswordless } from "../lib/vault/vaultAccess";
+import { SetPasswordPrompt } from "./SetPasswordPrompt";
 import { useT } from "../lib/i18n";
 import type { FiatCurrency } from "../lib/currency";
 import { niceFiat } from "../lib/send/fiatDisplay";
@@ -65,6 +67,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
   const [seedText, setSeedText] = useState(() => seedFor(btcRate));
   const [text, setText] = useState(seedText);
   const [off, setOff] = useState(false);
+  const passwordless = usePasswordless();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   // Set synchronously, so a second Enter in the same render cannot start another save.
@@ -135,7 +138,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
 
   const nf = new Intl.NumberFormat("cs-CZ");
   const shownSats = untouched ? current : sats;
-  const intro = kind === "noPassword" ? t("Od ní se chce heslo. Platby pod ní se sčítají za 24 h.") : t("Strop všech odeslaných plateb za 24 h, i s heslem.");
+  const intro = kind === "noPassword" ? t("Od ní se chce heslo. Menší platby se sčítají do zamknutí.") : t("Strop všech odeslaných plateb za 24 h, i s heslem.");
   const nowText = current === null ? null : btcRate === null ? `${nf.format(current)} sats` : `${initialText(current, btcRate)} ${symbol}`;
   const note = unchanged
     ? nowText === null
@@ -212,21 +215,27 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
         <p className={`limit-note${reject ? " is-danger" : ""}`}>{reject ?? note}</p>
 
         <Collapse open={needsAuth}>
-          <label className="limit-pw">
-            <input
-              className="limit-pw-input"
-              type="password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                setError(null);
-              }}
-              onKeyDown={(e) => e.key === "Enter" && void save()}
-              placeholder={t("Heslo")}
-              aria-label={t("Heslo")}
-              disabled={busy}
-            />
-          </label>
+          {passwordless ? (
+            <div className="limit-nopw">
+              <SetPasswordPrompt className="secondary sht-wide" />
+            </div>
+          ) : (
+            <label className="limit-pw">
+              <input
+                className="limit-pw-input"
+                type="password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && void save()}
+                placeholder={t("Heslo")}
+                aria-label={t("Heslo")}
+                disabled={busy}
+              />
+            </label>
+          )}
         </Collapse>
 
         {error && <p className="limit-note is-danger">{error}</p>}

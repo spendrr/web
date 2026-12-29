@@ -227,10 +227,20 @@ export default function BumpOverlay({
   }, [restart, listenPaused]);
 
   // Plays the sheet's exit animation, then runs `then` (normally restart).
+  // The exit timer must not run `then` (normally restart, which opens a new BumpSession and its motion listeners)
+  // once the overlay is gone.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const closeThen = useCallback(
     (then: () => void) => {
       setClosing(true);
       setTimeout(() => {
+        if (!mountedRef.current) return;
         setClosing(false);
         then();
       }, EXIT_MS);

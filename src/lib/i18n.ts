@@ -115,7 +115,8 @@ const DICT: Record<string, string> = {
   "Pošli na @jméno nebo Lightning adresu. Obvykle to trvá pár vteřin.": "Send to an @name or a Lightning address. Usually done in seconds.",
   "Ztratíš telefon?": "Lose your phone?",
   "12 slov tě vrátí.": "12 words bring it back.",
-  "Zapiš si 12 slov na papír. Obnovíš s nimi peněženku kdekoli. Bez nich to nejde.": "Write the 12 words on paper. Without them, you can't restore it.",
+  "Zapiš si 12 slov na papír. Obnovíš s nimi peněženku na novém zařízení. Bez nich to nejde.":
+    "Write the 12 words on paper. Without them, you can't restore it.",
   "Ověř si sám": "Check for yourself",
   "Stav služby": "Service status",
   "Přeskočit heslo": "Skip password",
@@ -224,6 +225,7 @@ const DICT: Record<string, string> = {
   "Odemykám": "Unlocking",
   "Odemknout": "Unlock",
   "Nastavit heslo": "Set password",
+  "Peněženka nemá heslo.": "This wallet has no password.",
   "Odemknout otiskem": "Unlock with fingerprint",
   "Skrýt heslo": "Hide password",
   "Zobrazit heslo": "Show password",
@@ -315,7 +317,8 @@ const DICT: Record<string, string> = {
   "Poslední záloha": "Last backup",
   "zatím žádná": "none yet",
   "Zálohování se dlouho nedaří.": "Backups have been failing for a while.",
-  "Zálohování je vypnuté do dalšího otevření.": "Backups are off until you reopen the app.",
+  "Zálohování je pozastavené, aby nepřepsalo zálohu na serveru.":
+    "Backups are paused so they do not overwrite the backup on the server.",
   "Podrobnosti": "Details",
   "před {seconds} s": "{seconds}s ago",
   "Síť": "Network",
@@ -474,6 +477,7 @@ const DICT: Record<string, string> = {
   "Aby to fungovalo i zavřené, náš vlastní server (ne cizí firma) občas nakoukne do tvé Ark schránky, jestli nedorazila platba — dočasně tak uvidí částku příchozí platby, ne obsah zprávy ani tvůj klíč. Samotné doručení oznámení je end-to-end šifrované, tohle vidí jen náš server.":
     "For this to work while closed, our own server (not a third party) occasionally checks your Ark mailbox for a payment — it briefly sees the incoming amount, not the message content or your key. The notification delivery itself is end-to-end encrypted; only our server sees this.",
   "Oznámení zapnutá": "Notifications on",
+  "Push se nepřipojil. Platí jen s otevřenou appkou.": "Push did not connect. Works only while the app is open.",
   "Vypneš je kdykoli v Nastavení.": "Turn them off anytime in Settings.",
   "Dá vědět o příchozí platbě, i se zavřenou appkou. Připíše se po otevření.": "Tells you about an incoming payment, even with the app closed. It settles once you open the app.",
   "Server Spendrru uvidí, že a kolik ti přišlo. Zprávy ani klíč ne.": "The Spendrr server sees that and how much arrived. Not messages or your key.",
@@ -1025,7 +1029,8 @@ const DICT: Record<string, string> = {
   "Jméno se nepodařilo načíst.": "Could not load the name.",
   "Naskenuj v Lightning peněžence": "Scan in a Lightning wallet",
   "Platí ještě {t}": "Valid for {t}",
-  "Spendrr platbu jen přepošle, utratit ji nemůže.": "Spendrr only forwards the payment and cannot spend it.",
+  "Spendrr platbu jen přepošle a nedrží ji.":
+    "Spendrr only forwards the payment and does not hold it.",
   "Vidí ale částku a vzkaz.": "It does see the amount and the message.",
   "Vytvořit novou": "Create a new one",
   "Vzkaz": "Message",
@@ -1046,8 +1051,8 @@ const DICT: Record<string, string> = {
   "Všechno nejlepší!": "All the best!",
   "Vytvořit odkaz": "Create link",
   "Vytvořit odkaz na": "Create a link for",
-  "Částka teď opustí tvůj zůstatek. Nevyzvednutý dárek se ti sám vrátí po 7 dnech.":
-    "The amount leaves your balance right away. An unclaimed gift returns to you automatically after 7 days.",
+  "Částka teď opustí tvůj zůstatek. Nevyzvednutý dárek se ti vrátí po 7 dnech, až appku otevřeš.":
+    "The amount leaves your balance right away. An unclaimed gift returns to you after 7 days, once you open the app.",
   "Vytvářím odkaz…": "Creating the link…",
   // Gift card (GiftCardResult.tsx, lib/gift/giftCard.ts)
   "Orel": "Eagle",
@@ -1436,8 +1441,8 @@ const DICT: Record<string, string> = {
     "With a Lightning address, anyone can send you bitcoin from any wallet.",
   "Aby ti mohl poslat bitcoin kdokoli, i bez Spendrru.": "So anyone can send you bitcoin, even without Spendrr.",
   "Zapnout Lightning adresu?": "Turn on Lightning address?",
-  "Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.":
-    "Payments go through the Spendrr service. It sees the amount, it cannot spend it.",
+  "Platby procházejí službou Spendrr. Vidí výši a vzkaz, peníze nedrží.":
+    "Payments go through the Spendrr service. It sees the amount and the message, it does not hold the money.",
   "Zůstatek: velká čísla": "Balance: large numbers",
   "Velký zůstatek se vejde na displej i s jednotkou.": "A large balance fits the screen with its unit.",
   "Automatická obnova mincí": "Automatic coin refresh",
@@ -2172,7 +2177,8 @@ const DICT: Record<string, string> = {
   // Zprávy (money chat, beta)
   "Zprávy": "Messages",
   "Zprávy teď nejdou načíst.": "Messages can't load right now.",
-  "Bez @jména ti nikdo nenapíše.": "Without a @name nobody can message you.",
+  "S @jménem tě lidé najdou snadno.":
+    "With a @name people find you easily.",
   "Vybrat jméno": "Pick a name",
   "Žádosti": "Requests",
   "Napiš @jméno a začni.": "Type a @name to start.",
@@ -2253,8 +2259,8 @@ const DICT: Record<string, string> = {
   "Potvrzení o přečtení": "Read receipts",
   "Oznámení o zprávách": "Message notifications",
   "Připomene, než ti vyprší mince. I se zavřenou appkou.": "Reminds you before your coins expire. Even with the app closed.",
-  "Server Spendrru uvidí, kdy ti vyprší mince. Platby, zprávy ani klíč ne.":
-    "The Spendrr server sees when your coins expire. Not payments, messages or your key.",
+  "Server Spendrru uvidí, kdy ti vyprší mince. Platby nesleduje. Zprávy ani klíč ne.":
+    "The Spendrr server sees when your coins expire. It does not watch payments. Not messages or your key either.",
   "Náhled oznámení": "Notification preview",
   "Jen v appce přidané na plochu.": "Only in the app added to the home screen.",
   "Oznámení jsou v prohlížeči zakázaná.": "Notifications are blocked in the browser.",
@@ -2415,7 +2421,7 @@ const DICT: Record<string, string> = {
   "Denní limit": "Daily limit",
   "Nad denním limitem": "Above the daily limit",
   "Neplatná částka": "Invalid amount",
-  "Od ní se chce heslo. Platby pod ní se sčítají za 24 h.": "From this amount up a password is asked. Payments below it add up over 24 h.",
+  "Od ní se chce heslo. Menší platby se sčítají do zamknutí.": "From this amount up a password is asked. Smaller payments add up until you lock.",
   "Platí hned. Blokuje i s heslem.": "Applies now. Blocks even with a password.",
   "Rychlá volba": "Quick pick",
   "Snížení platí hned.": "Lowering applies now.",

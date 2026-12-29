@@ -69,6 +69,11 @@ export function sampleSpring(run: SpringRun, ms: number): { y: number; v: number
   return { y: run.from + p * span, v: v * span };
 }
 
+/** Whether this browser parses `linear()` easings (Safari 17.2, Chrome 113); without it `animate()` throws. */
+export function springEasingSupported(): boolean {
+  return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("animation-timing-function", "linear(0, 1)");
+}
+
 /**
  * `linear()` easing for the first `untilMs` of a run (the whole run by default), one point
  * per frame at 120 Hz: the browser joins the points with straight lines, and coarser points

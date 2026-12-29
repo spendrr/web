@@ -151,6 +151,13 @@
 .limit-pw {
   display: block;
 }
+.limit-nopw {
+  display: grid;
+  gap: 10px;
+}
+.limit-nopw p {
+  margin: 0;
+}
 .limit-pw-input {
   width: 100%;
   box-sizing: border-box;

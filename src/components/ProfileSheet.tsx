@@ -572,7 +572,7 @@ export default function ProfileSheet({
             : t("Jméno je veřejné. Staré jméno se 30 dní nikomu jinému nepřidělí a platby na něj přestanou fungovat.")}
         </p>
         {forLn && firstName && (
-          <p className="sht-sub">{t("Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.")}</p>
+          <p className="sht-sub">{t("Platby procházejí službou Spendrr. Vidí výši a vzkaz, peníze nedrží.")}</p>
         )}
         <div className="sht-actions">
           <button
@@ -699,7 +699,7 @@ export default function ProfileSheet({
             </button>
           </div>
           {message && <p className="sht-error">{message}</p>}
-          {forLn && <p className="sht-sub prf-claim-note">{t("Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.")}</p>}
+          {forLn && <p className="sht-sub prf-claim-note">{t("Platby procházejí službou Spendrr. Vidí výši a vzkaz, peníze nedrží.")}</p>}
           <button type="button" className="primary sht-wide" disabled={busy} onClick={() => void registerSuggestion()}>
             {busy ? (forLn ? t("Zapínám…") : t("Registruji…")) : forLn ? t("Zapnout") : t("Zaregistrovat")}
           </button>
@@ -828,7 +828,7 @@ export default function ProfileSheet({
             {confirming ? (
               <div className="prf-ln-confirm">
                 <p className="prf-ln-ask">{t("Zapnout Lightning adresu?")}</p>
-                <p className="sht-sub prf-ln-note">{t("Platby procházejí službou Spendrr. Vidí výši, utratit je nemůže.")}</p>
+                <p className="sht-sub prf-ln-note">{t("Platby procházejí službou Spendrr. Vidí výši a vzkaz, peníze nedrží.")}</p>
                 <div className="sht-actions">
                   <button type="button" className="secondary" disabled={busy} onClick={() => setLnConfirm(false)}>
                     {t("Teď ne")}

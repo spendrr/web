@@ -22,7 +22,7 @@ import {
   zeroBytes,
 } from "../lib/vault/crypto";
 import { rekeyStoredExitDestination } from "../lib/exit/emergencyExit";
-import { hasDeviceVault } from "../lib/vault/deviceVault";
+import { decryptDeviceVaultBytes, hasDeviceVault } from "../lib/vault/deviceVault";
 import {
   clearBiometricUnlock,
   enrollBiometricUnlock,
@@ -94,7 +94,8 @@ import {
   needsSeedBackup,
 } from "../lib/gift/giftStore";
 import SentGiftsList from "./SentGiftsList";
-import { VAULT_PASSWORD_SET_EVENT, loadVaultOrPrompt, missingVaultText, requestPasswordSetup } from "../lib/vault/vaultAccess";
+import { VAULT_PASSWORD_SET_EVENT, loadVaultOrPrompt, missingVaultText, requestPasswordSetup, usePasswordless } from "../lib/vault/vaultAccess";
+import { SetPasswordPrompt } from "./SetPasswordPrompt";
 import InstallAppSheet from "./InstallAppSheet";
 import {
   getStorageProtection,
@@ -358,7 +359,7 @@ function BackupStatusWidget({ variant = "rows" }: { variant?: "rows" | "card" })
         <div className="banner banner-danger">
           <ErrorCircleIcon />
           <span>
-            {t("Zálohování je vypnuté do dalšího otevření.")}
+            {t("Zálohování je pozastavené, aby nepřepsalo zálohu na serveru.")}
             <details style={{ marginTop: 6 }}>
               <summary>{t("Podrobnosti")}</summary>
               <code style={{ wordBreak: "break-word" }}>{restoreError}</code>
@@ -2376,10 +2377,29 @@ function CallLogPage() {
 
 function SeedReveal() {
   const t = useT();
+  const passwordless = usePasswordless();
   const [password, setPassword] = useState("");
   const [mnemonic, setMnemonic] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // A wallet without a password: the device key opens the seed, as in SeedBackupSheet.
+  const revealPasswordless = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const bytes = await decryptDeviceVaultBytes();
+      try {
+        setMnemonic(new TextDecoder().decode(bytes).trim());
+      } finally {
+        zeroBytes(bytes);
+      }
+    } catch {
+      setError(t("Nepodařilo se."));
+    } finally {
+      setBusy(false);
+    }
+  }, [t]);
 
   const reveal = useCallback(async () => {
     const vault = loadVaultOrPrompt();
@@ -2420,21 +2440,25 @@ function SeedReveal() {
 
   return (
     <div className="settings-body">
-      <p className="muted">{t("Pro zobrazení seed phrase potvrď své heslo.")}</p>
-      <input
-        type="password"
-        placeholder={t("Heslo")}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && reveal()}
-      />
+      {!passwordless && (
+        <>
+          <p className="muted">{t("Pro zobrazení seed phrase potvrď své heslo.")}</p>
+          <input
+            type="password"
+            placeholder={t("Heslo")}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && reveal()}
+          />
+        </>
+      )}
       {error && (
         <div className="banner banner-danger">
           <ErrorCircleIcon />
           <span>{error}</span>
         </div>
       )}
-      <button disabled={busy || !password} onClick={reveal}>
+      <button disabled={busy || (!passwordless && !password)} onClick={passwordless ? revealPasswordless : reveal}>
         {busy ? t("Ověřuji…") : t("Zobrazit")}
       </button>
     </div>
@@ -2543,6 +2567,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
 function BiometricUnlock() {
   const t = useT();
   const lang = useLang();
+  const passwordless = usePasswordless();
   const [enabled, setEnabled] = useState(hasBiometricUnlock());
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2622,25 +2647,31 @@ function BiometricUnlock() {
 
   return (
     <div className="settings-body">
-      <p className="muted">
-        {t("Potvrď heslo. Zůstane jako záloha.")}
-      </p>
-      <input
-        type="password"
-        placeholder={t("Heslo")}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && !busy && password && enroll()}
-      />
-      {error && (
-        <div className="banner banner-danger">
-          <ErrorCircleIcon />
-          <span>{error}</span>
-        </div>
+      {passwordless ? (
+        <SetPasswordPrompt />
+      ) : (
+        <>
+          <p className="muted">
+            {t("Potvrď heslo. Zůstane jako záloha.")}
+          </p>
+          <input
+            type="password"
+            placeholder={t("Heslo")}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !busy && password && enroll()}
+          />
+          {error && (
+            <div className="banner banner-danger">
+              <ErrorCircleIcon />
+              <span>{error}</span>
+            </div>
+          )}
+          <button disabled={busy || !password} onClick={enroll}>
+            {busy ? t("Nastavuji…") : t("Zapnout odemykání otiskem")}
+          </button>
+        </>
       )}
-      <button disabled={busy || !password} onClick={enroll}>
-        {busy ? t("Nastavuji…") : t("Zapnout odemykání otiskem")}
-      </button>
     </div>
   );
 }

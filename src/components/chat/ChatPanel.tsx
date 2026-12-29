@@ -480,6 +480,7 @@ export default function ChatPanel({
   if (peer) {
     content = (
       <Conversation
+        key={peer}
         peer={peer}
         contact={chat.contacts[peer]}
         messages={byPeer.get(peer) ?? []}
@@ -525,7 +526,7 @@ export default function ChatPanel({
         {chat.status === "error" && <p className="cht-note is-error">{t("Zprávy teď nejdou načíst.")}</p>}
         {chat.status === "ready" && !chat.myName && (
           <div className="cht-callout">
-            <span>{t("Bez @jména ti nikdo nenapíše.")}</span>
+            <span>{t("S @jménem tě lidé najdou snadno.")}</span>
             {onOpenProfile && (
               <button type="button" className="primary small" onClick={onOpenProfile}>
                 {t("Vybrat jméno")}

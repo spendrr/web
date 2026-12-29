@@ -4,7 +4,8 @@ import { useCopyLink } from "./sheet/ShareLink";
 import { useT } from "../lib/i18n";
 import { exportChatNsec } from "../lib/wallet/bark";
 import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED, WALLET_NOT_OPEN } from "../lib/wallet/walletSession";
-import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
+import { loadVaultOrPrompt, missingVaultText, usePasswordless } from "../lib/vault/vaultAccess";
+import { SetPasswordPrompt } from "./SetPasswordPrompt";
 import "./NsecReveal.css";
 
 // Settings > Zabezpečení > "Nostr klíč (nsec)": the chat's secret key, shown after the password, so the user can
@@ -12,6 +13,7 @@ import "./NsecReveal.css";
 // builds the string; this screen only holds it in state while it is open and drops it when the page is hidden.
 export default function NsecReveal() {
   const t = useT();
+  const passwordless = usePasswordless();
   const [password, setPassword] = useState("");
   const [nsec, setNsec] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,23 +70,29 @@ export default function NsecReveal() {
 
   return (
     <div className="settings-body">
-      <p className="muted">{t("Pro zobrazení nsec potvrď své heslo.")}</p>
-      <input
-        type="password"
-        placeholder={t("Heslo")}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && password && !busy && void reveal()}
-      />
-      {error && (
-        <div className="nsec-note is-error">
-          <ErrorCircleIcon />
-          <span>{error}</span>
-        </div>
+      {passwordless ? (
+        <SetPasswordPrompt />
+      ) : (
+        <>
+          <p className="muted">{t("Pro zobrazení nsec potvrď své heslo.")}</p>
+          <input
+            type="password"
+            placeholder={t("Heslo")}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && password && !busy && void reveal()}
+          />
+          {error && (
+            <div className="nsec-note is-error">
+              <ErrorCircleIcon />
+              <span>{error}</span>
+            </div>
+          )}
+          <button disabled={busy || !password} onClick={() => void reveal()}>
+            {busy ? t("Ověřuji…") : t("Zobrazit")}
+          </button>
+        </>
       )}
-      <button disabled={busy || !password} onClick={() => void reveal()}>
-        {busy ? t("Ověřuji…") : t("Zobrazit")}
-      </button>
     </div>
   );
 }

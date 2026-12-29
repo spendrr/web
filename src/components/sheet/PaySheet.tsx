@@ -28,6 +28,7 @@ import { getDesignVersion, useDesignVersion } from "../../lib/ui/designVersion";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { useT } from "../../lib/i18n";
 import { useSheetSpring, whenSheetLanded } from "./useSheetSpring";
+import { springEasingSupported } from "../../lib/ui/spring";
 import "./PaySheet.css";
 
 export const CURRENCY_SYMBOLS: Record<FiatCurrency, string> = { czk: "Kč", eur: "€", usd: "$" };
@@ -111,7 +112,8 @@ export function Sheet({
   useBodyScrollLock(scrollY);
   // Spring motion and drag-to-dismiss; reduced motion keeps the plain fade below.
   const [reducedMotion] = useState(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
-  const spring = !reducedMotion;
+  // Element.animate() throws on an easing the browser cannot parse; linear() needs Safari 17.2 / Chrome 113.
+  const spring = !reducedMotion && springEasingSupported();
   const dimRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   useSheetSpring(spring, sheetRef, dimRef, !!closing, onBackdrop);

@@ -126,9 +126,11 @@ async function subscribeToPush(
   priceUsd?: number,
   exitWatch?: number | null,
   force = false,
-): Promise<void> {
+): Promise<boolean> {
   const subscription = await browserPushSubscription();
-  if (subscription) await postSubscription(wallet, subscription, priceUsd, exitWatch, force);
+  if (!subscription) return false;
+  await postSubscription(wallet, subscription, priceUsd, exitWatch, force);
+  return true;
 }
 
 // The browser's one push subscription, shared by payment and chat
@@ -472,7 +474,7 @@ export async function refreshPushAuthorization(
 export async function enableNotifications(
   wallet: WalletClient,
   channels: { payments: boolean; expiry: boolean } = { payments: true, expiry: true },
-): Promise<boolean> {
+): Promise<false | "push" | "tab"> {
   if (!isNotificationSupported()) return false;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
@@ -482,16 +484,18 @@ export async function enableNotifications(
   setChannelPref("payments", channels.payments);
   setChannelPref("expiry", channels.expiry);
   localStorage.setItem(STORAGE_KEY, "1");
+  // Push setup can fail (unsupported browser, network hiccup, etc.); the in-tab Notification path still works,
+  // so the toggle stays on, but the caller must not promise notifications with the app closed.
+  let pushed = false;
   try {
     // Forced: turning push on must reach the server even if this browser
     // sent the same content before (it may have been unsubscribed since).
-    await subscribeToPush(wallet, undefined, lastExitWatch, true);
+    pushed = await subscribeToPush(wallet, undefined, lastExitWatch, true);
   } catch {
-    // Push setup failed (unsupported browser, network hiccup, etc.) — the
-    // existing in-tab Notification path still works, so the toggle stays on.
+    pushed = false;
   }
   window.dispatchEvent(new Event(NOTIFY_ENABLED_EVENT));
-  return true;
+  return pushed ? "push" : "tab";
 }
 
 /**
