@@ -21,7 +21,7 @@
 //                                    counts only while younger than
 //                                    OPEN_SLOT_MS, deleted on settle/expire,
 //                                    stale ones pruned by reserve and the cron
-//   w:<mailboxId>:<createdAt>:<hash> 1   permanent receipts index, by the
+//   w:<mailboxId>:<createdAt>:<hash> 1   receipts index, by the
 //                                    name's owner at issue time (not by name:
 //                                    a name can change hands, and its next
 //                                    holder must not see these); createdAt is
@@ -46,6 +46,15 @@
 //   s:health        HealthState     last-known reachability of the node
 //   s:invoices      InvoiceOutcomes how real invoice requests to the node
 //                                    ended lately (status page)
+//   e:<mailboxId>:<day>:<id> SealedReceipt   a paid receipt, readable only by
+//                                    the name's owner (receiptSeal.ts), until
+//                                    <day> (days since 1970) is over. <id> is
+//                                    random: nothing leads to the payment hash
+//   d:<day>:<mailboxId>:<id> 1      the same receipt by the day it goes
+//   k:<mailboxId>   string          the owner's receipt key, public half
+// Once a receipt is in e:, its w: entry is gone and r: is only the invoice (whose text
+// has the amount and the @name), for ANSWER_MS.
+import { RECEIPT_KEY_RE, sealReceipt, type SealedReceipt } from "../src/lib/names/receiptSeal";
 import { decodeBolt11Expiry } from "../src/lib/send/destination";
 import {
   MAX_OPEN_GLOBAL,
@@ -67,13 +76,20 @@ export type ReceiveState = "pending" | "settled" | "expired";
 
 export interface ReceiveRecord {
   hash: string;
-  name: string;
+  // Made since receipts are sealed: kept on the clocks of ANSWER_MS and
+  // RECEIPT_DAYS. A record without it is from before and keeps the old ones.
+  v?: 2;
+  name?: string;
   // The name's owner (mailbox id) when the invoice was issued. Absent on
-  // records from before it was stored.
+  // records from before it was stored, and once a paid one is sealed.
   mailboxId?: string;
-  address: string;
-  amountSats: number;
-  comment: string | null;
+  // Only on records from before `v`.
+  address?: string;
+  // Readable only while the owner has no receipt key yet; else inside `note`.
+  amountSats?: number;
+  comment?: string | null;
+  // The receipt, sealed to the owner when the invoice was issued.
+  note?: string;
   createdAt: number;
   state: ReceiveState;
   settledAt?: number;
@@ -207,7 +223,21 @@ const SALT_KEY = "s:salt";
 const SCRUB_DONE_KEY = "s:scrubbedSources";
 const SCRUB_CURSOR_KEY = "s:scrubCursor";
 const SCRUB_PAGE = 100;
-// Retention for old ledger records, swept incrementally by pruneRecords() on
+
+const receiptKeyKey = (mailboxId: string) => `k:${mailboxId}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const dayOf = (ms: number): number => Math.floor(ms / DAY_MS);
+const padDay = (day: number): string => String(Math.max(0, day)).padStart(6, "0");
+const sealedPrefix = (mailboxId: string) => `e:${mailboxId}:`;
+// How long a paid receipt waits for its owner's app, in whole days after the day
+// of the payment. Agreed with the user (three months).
+export const RECEIPT_DAYS = 90;
+// How long an invoice is still answered for (LUD-21 verify) after it was paid or
+// ran out. Then nothing here says that it ever existed.
+export const ANSWER_MS = DAY_MS;
+// Receipts from before the owner's key was known, sealed per tick once it is.
+const SEAL_PER_TICK = 5;
+// Retention for records from before `v`, swept incrementally by pruneRecords() on
 // /tick so one global DO does not grow without bound:
 // - expired unpaid invoices are deleted (along with their w: receipt index)
 //   once they have been unpayable for EXPIRED_RECORD_RETENTION_MS;
@@ -238,6 +268,16 @@ function isFreshSlot(value: unknown, now: number): value is OpenSlot {
 
 const toHex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 const fromHex = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
+
+// What the owner's app needs to tie the message to a payment, and the message.
+export interface ReceiptNote {
+  sats: number;
+  at: number;
+  comment: string | null;
+}
+
+// A receipt as the owner gets it: sealed, or readable while it is not.
+export type OwnerReceipt = ({ state: ReceiveState } & SealedReceipt) | Omit<ReceiveRecord, "source">;
 
 // A record as it may leave the ledger: without the legacy payer network.
 function withoutSource<T extends { source?: string }>(record: T): Omit<T, "source"> {
@@ -337,6 +377,7 @@ export class LnLedgerCore {
   // so an idle ledger costs one read per tick instead of re-listing all keys.
   async pruneRecords(): Promise<{ deleted: number; stripped: number }> {
     const now = this.now();
+    await this.dropOldReceipts();
     const nextAt = await this.storage.get<number>(PRUNE_NEXT_AT_KEY);
     if (nextAt !== undefined && now < nextAt) return { deleted: 0, stripped: 0 };
 
@@ -345,9 +386,15 @@ export class LnLedgerCore {
     let deleted = 0;
     let stripped = 0;
     let last = after;
+    let sealed = 0;
     for (const [key, record] of page) {
       last = key;
       if (!record || typeof record !== "object") continue;
+      if (record.v === 2) {
+        if (sealed < SEAL_PER_TICK && record.state === "settled" && record.mailboxId !== undefined && (await this.sealSettled(record))) sealed++;
+        else if (await this.pruneRecord(key, record, now)) deleted++;
+        continue;
+      }
       if (record.state === "expired" && now - invoiceExpiresAt(record) >= EXPIRED_RECORD_RETENTION_MS) {
         const hash = record.hash || key.slice(2);
         const deletes: Promise<boolean>[] = [this.storage.delete(key)];
@@ -378,6 +425,100 @@ export class LnLedgerCore {
       await this.storage.put(PRUNE_CURSOR_KEY, last);
     }
     return { deleted, stripped };
+  }
+
+  // One record made since receipts are sealed. Returns whether it is gone.
+  private async pruneRecord(key: string, record: ReceiveRecord, now: number): Promise<boolean> {
+    if (record.state === "pending") return false;
+    const over = record.state === "settled" ? (record.settledAt ?? record.createdAt) : invoiceExpiresAt(record);
+    if (now - over < ANSWER_MS) return false;
+    // Paid, and its owner never gave a key: the message waits for them as long as a sealed one would.
+    if (record.state === "settled" && record.mailboxId !== undefined && dayOf(now) <= dayOf(over) + RECEIPT_DAYS) {
+      // The invoice is no longer answered for: what is left is the message.
+      if (record.pr) {
+        const { name: _name, preimage: _preimage, ...rest } = record;
+        await this.storage.put(key, { ...rest, expiresAt: invoiceExpiresAt(record), pr: "" } satisfies ReceiveRecord);
+      }
+      return false;
+    }
+    await this.storage.delete(key);
+    if (record.mailboxId !== undefined) await this.storage.delete(receiptKey(record.mailboxId, record.createdAt, record.hash));
+    return true;
+  }
+
+  // Sealed receipts whose day is over. The oldest come first, so a tick with nothing due reads one page and stops.
+  private async dropOldReceipts(): Promise<void> {
+    const today = padDay(dayOf(this.now()));
+    const page = await this.storage.list<1>({ prefix: "d:", limit: PRUNE_PAGE });
+    for (const key of page.keys()) {
+      const [, day, mailboxId, id] = key.split(":");
+      if (day >= today) return;
+      await Promise.all([this.storage.delete(`${sealedPrefix(mailboxId)}${day}:${id}`), this.storage.delete(key)]);
+    }
+  }
+
+  // The owner's public receipt key (null forgets it). false: nothing can be sealed to this one.
+  async setReceiptKey(mailboxId: string, key: string | null): Promise<boolean> {
+    const at = receiptKeyKey(mailboxId);
+    if (key === null) {
+      await this.storage.delete(at);
+      return true;
+    }
+    if (!RECEIPT_KEY_RE.test(key)) return false;
+    if ((await this.storage.get<string>(at)) === key) return true;
+    try {
+      await sealReceipt(key, mailboxId, "paid", null);
+    } catch {
+      return false;
+    }
+    await this.storage.put(at, key);
+    return true;
+  }
+
+  private async sealNote(mailboxId: string, note: ReceiptNote): Promise<string | null> {
+    const key = await this.storage.get<string>(receiptKeyKey(mailboxId));
+    return key ? sealReceipt(key, mailboxId, "note", note) : null;
+  }
+
+  // Both parts of a paid receipt, or null when it stays as it is: from before `v`, or no key to seal it to.
+  private async sealPaid(record: ReceiveRecord, paidAt: number): Promise<Required<SealedReceipt> | null> {
+    const { mailboxId } = record;
+    if (record.v !== 2 || mailboxId === undefined) return null;
+    const key = await this.storage.get<string>(receiptKeyKey(mailboxId));
+    if (!key) return null;
+    const note = record.note ?? (await sealReceipt(key, mailboxId, "note", { sats: record.amountSats ?? 0, at: record.createdAt, comment: record.comment ?? null } satisfies ReceiptNote));
+    return { note, paid: await sealReceipt(key, mailboxId, "paid", { at: paidAt }) };
+  }
+
+  // Files a paid receipt for its owner and leaves only the invoice behind, to answer the payer for a day, with nothing
+  // that leads to the owner's mailbox. Storage operations only: nothing may come between the caller's last look at the record and this.
+  private async file(record: ReceiveRecord, mailboxId: string, settledAt: number, sealed: Required<SealedReceipt>): Promise<ReceiveRecord> {
+    const day = padDay(dayOf(settledAt) + RECEIPT_DAYS);
+    const id = toHex(crypto.getRandomValues(new Uint8Array(8)));
+    const { hash, pr, preimage, createdAt, expiresAt } = record;
+    const left: ReceiveRecord = { hash, v: 2, createdAt, state: "settled", settledAt, preimage, pr, expiresAt };
+    await Promise.all([
+      this.storage.put(recordKey(hash), left),
+      this.storage.put(`${sealedPrefix(mailboxId)}${day}:${id}`, sealed),
+      this.storage.put(`d:${day}:${mailboxId}:${id}`, 1),
+      this.storage.delete(receiptKey(mailboxId, createdAt, hash)),
+    ]);
+    return left;
+  }
+
+  // A receipt paid before its owner's key was known. Returns whether it is sealed now.
+  private async sealSettled(record: ReceiveRecord): Promise<boolean> {
+    // Before the shared work: a settle() of the same invoice would get its "nothing done" for an answer.
+    if (record.mailboxId === undefined || !(await this.storage.get<string>(receiptKeyKey(record.mailboxId)))) return false;
+    const filed = await this.oncePerInvoice(record.hash, async () => {
+      const settledAt = record.settledAt ?? record.createdAt;
+      const sealed = await this.sealPaid(record, settledAt);
+      if (!sealed) return null;
+      const current = await this.storage.get<ReceiveRecord>(recordKey(record.hash));
+      if (current?.state !== "settled" || current.mailboxId === undefined) return null;
+      return this.file(current, current.mailboxId, settledAt, sealed);
+    });
+    return filed !== null;
   }
 
   // The caps, read-only. Stale slots are skipped here and deleted by reserve.
@@ -418,7 +559,6 @@ export class LnLedgerCore {
   async reserve(input: {
     hash: string;
     name: string;
-    address: string;
     amountSats: number;
     comment: string | null;
     pr: string;
@@ -427,23 +567,23 @@ export class LnLedgerCore {
   }): Promise<ReserveResult> {
     if (await this.storage.get<ReceiveRecord>(recordKey(input.hash))) return { ok: false, error: "exists" };
     // Crypto awaits do not hold the object's input gate the way storage calls
-    // do, so the HMAC is computed up front: between the budget check and the
+    // do, so the HMAC and the envelope are made up front: between the budget check and the
     // puts only storage operations may remain, or two callbacks can both pass
     // the cap.
     const sourceKey = (await this.sourceKey(input.source)) as string;
+    const now = this.now();
+    const note = await this.sealNote(input.mailboxId, { sats: input.amountSats, at: now, comment: input.comment });
     await this.pruneStaleSlots(`o:${input.name}:`);
     await this.pruneSourceSlots(sourceKey);
     const error = await this.budgetError(input.name, input.source, true);
     if (error !== null) return { ok: false, error };
 
-    const now = this.now();
     const record: ReceiveRecord = {
       hash: input.hash,
+      v: 2,
       name: input.name,
       mailboxId: input.mailboxId,
-      address: input.address,
-      amountSats: input.amountSats,
-      comment: input.comment,
+      ...(note ? { note } : { amountSats: input.amountSats, comment: input.comment }),
       createdAt: now,
       state: "pending",
       pr: input.pr,
@@ -470,11 +610,34 @@ export class LnLedgerCore {
   // invoice the payer then paid in its last minutes, and the payment is what
   // is true. Settling a record that doesn't exist is not.
   async settle(hash: string, preimage: string): Promise<ReceiveRecord | null> {
+    return this.oncePerInvoice(hash, () => this.settleNow(hash, preimage));
+  }
+
+  // The cron, a poll and the node's poke may all want to settle one invoice at the same moment, and sealing awaits
+  // crypto, which lets them interleave. Whoever comes second shares the first one's work, or a payment would leave
+  // two receipts. This object is the only one there is, so memory is enough.
+  private readonly atWork = new Map<string, Promise<ReceiveRecord | null>>();
+
+  private oncePerInvoice(hash: string, work: () => Promise<ReceiveRecord | null>): Promise<ReceiveRecord | null> {
+    const running = this.atWork.get(hash);
+    if (running) return running;
+    const started = work().finally(() => this.atWork.delete(hash));
+    this.atWork.set(hash, started);
+    return started;
+  }
+
+  private async settleNow(hash: string, preimage: string): Promise<ReceiveRecord | null> {
+    const seen = await this.storage.get<ReceiveRecord>(recordKey(hash));
+    if (!seen) return null;
+    if (seen.state === "settled") return seen;
+    const now = this.now();
+    const sealed = await this.sealPaid(seen, now);
+    // Looked at again after the crypto: the cron may have expired it meanwhile.
     const record = await this.storage.get<ReceiveRecord>(recordKey(hash));
-    if (!record) return null;
-    if (record.state === "settled") return record;
-    const updated: ReceiveRecord = { ...record, state: "settled", settledAt: this.now(), preimage };
+    if (!record || record.state === "settled") return record ?? null;
+    const updated: ReceiveRecord = { ...record, state: "settled", settledAt: now, preimage };
     await this.closeOpenIndexes(record);
+    if (sealed && record.mailboxId !== undefined) return this.file(updated, record.mailboxId, now, sealed);
     await this.storage.put(recordKey(hash), updated);
     return updated;
   }
@@ -492,7 +655,7 @@ export class LnLedgerCore {
   // expired record now settling): the count only moves for a key that existed.
   private async closeOpenIndexes(record: ReceiveRecord): Promise<void> {
     await this.storage.delete(pendingKey(record.hash));
-    await this.releaseSlots([openByNameKey(record.name, record.hash)]);
+    if (record.name !== undefined) await this.releaseSlots([openByNameKey(record.name, record.hash)]);
   }
 
   private async releaseSlots(keys: string[]): Promise<void> {
@@ -630,17 +793,23 @@ export class LnLedgerCore {
     }
   }
 
-  // Every invoice (any state) issued while this mailbox owned the name it was
-  // paid through, newest first, at most `limit`: the owner-only receipts
-  // endpoint. Keyed by owner, never by name, so a name's next holder can't
-  // read the previous one's amounts and comments, and a rename keeps them.
-  async receiptsForMailbox(mailboxId: string, limit = 200): Promise<ReceiveRecord[]> {
-    const page = await this.storage.list<1>({ prefix: `w:${mailboxId}:`, reverse: true, limit });
-    const records: ReceiveRecord[] = [];
+  // What was paid (or may still be) while this mailbox owned the name it went
+  // through, at most `limit` that are not sealed yet and `limit` sealed ones,
+  // each newest first: the owner-only receipts endpoint. Keyed by owner, never by
+  // name, so a name's next holder can't read the previous one's amounts and
+  // comments, and a rename keeps them. `from`: nothing paid before that day.
+  async receiptsForMailbox(mailboxId: string, limit = 200, from = 0): Promise<OwnerReceipt[]> {
+    // An invoice is issued at most days before it is paid.
+    const issuedFrom = String(Math.max(0, from - FALLBACK_INVOICE_LIFETIME_MS - DAY_MS)).padStart(15, "0");
+    const page = await this.storage.list<1>({ prefix: `w:${mailboxId}:`, startAfter: `w:${mailboxId}:${issuedFrom}`, reverse: true, limit });
+    const records: OwnerReceipt[] = [];
     for (const key of page.keys()) {
       const record = await this.storage.get<ReceiveRecord>(recordKey(key.slice(key.lastIndexOf(":") + 1)));
-      if (record) records.push(withoutSource(record));
+      if (record) records.push(record.note ? { state: record.state, note: record.note } : withoutSource(record));
     }
+    const prefix = sealedPrefix(mailboxId);
+    const sealed = await this.storage.list<SealedReceipt>({ prefix, startAfter: prefix + padDay(dayOf(from) + RECEIPT_DAYS), reverse: true, limit });
+    for (const receipt of sealed.values()) records.push({ state: "settled", ...receipt });
     return records;
   }
 
@@ -737,17 +906,16 @@ export class LnLedger {
     if (path === "/reserve") {
       const hash = str("hash");
       const name = str("name");
-      const address = str("address");
       const amountSats = num("amountSats");
       const pr = str("pr");
-      if (hash === null || name === null || address === null || amountSats === null || pr === null) {
+      if (hash === null || name === null || amountSats === null || pr === null) {
         return json({ error: "Invalid body" }, 400);
       }
       const mailboxId = str("mailboxId");
       if (mailboxId === null) return json({ error: "Invalid body" }, 400);
       const comment = str("comment");
       const source = str("source") ?? "unknown";
-      return json(await this.core.reserve({ hash, name, address, amountSats, comment, pr, source, mailboxId }));
+      return json(await this.core.reserve({ hash, name, amountSats, comment, pr, source, mailboxId }));
     }
     if (path === "/settle") {
       const hash = str("hash");
@@ -800,7 +968,15 @@ export class LnLedger {
       const mailboxId = str("mailboxId");
       if (mailboxId === null) return json({ error: "Invalid body" }, 400);
       const limit = num("limit") ?? undefined;
-      return json(await this.core.receiptsForMailbox(mailboxId, limit));
+      // The key first: what is issued from now on is sealed, whatever becomes of the answer.
+      const key = str("key");
+      if (key !== null && !(await this.core.setReceiptKey(mailboxId, key))) return json({ error: "Invalid key" }, 400);
+      return json(await this.core.receiptsForMailbox(mailboxId, limit, num("from") ?? undefined));
+    }
+    if (path === "/receipt-key/forget") {
+      const mailboxId = str("mailboxId");
+      if (mailboxId === null) return json({ error: "Invalid body" }, 400);
+      return json({ ok: await this.core.setReceiptKey(mailboxId, null) });
     }
     // `refusing` (either switch on) is what the Worker mirrors into KV for
     // the receive screen (lnAddrHealth.ts), so that never costs a request.

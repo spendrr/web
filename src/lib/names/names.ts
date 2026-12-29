@@ -10,6 +10,7 @@ import { checkHandle, isReservedName, normalizeHandle } from "./handle";
 import { currentClientNameSnapshot } from "./nameSnapshotClient";
 import { isPhotoId, rememberPhoto } from "./photo";
 import { withTimeout } from "../wallet/walletCall";
+import type { SealedReceipt } from "./receiptSeal";
 
 const PROOF_TIMEOUT_MS = 20_000;
 const PROOF_TIMEOUT_MESSAGE = "Počkej chvíli…";
@@ -215,7 +216,7 @@ function errorFrom(status: number, body: unknown): NameError {
   return "network";
 }
 
-async function post(path: string, body: unknown): Promise<{ status: number; json: unknown }> {
+async function post(path: string, body: unknown, timeoutMs?: number): Promise<{ status: number; json: unknown }> {
   // Everything but the read changes what fetchMyName would answer.
   const writes = path !== "/api/names/mine" && path !== "/api/lnaddr/receipts";
   if (writes) mineEpoch++;
@@ -224,6 +225,7 @@ async function post(path: string, body: unknown): Promise<{ status: number; json
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     const json: unknown = await res.json().catch(() => null);
     return { status: res.status, json };
@@ -305,32 +307,50 @@ export async function setMyLnAddress(
   }
 }
 
-// What this wallet was paid through its Lightning address (newest first, at
-// most 200 on the server), with the comment each payer attached (LUD-12). The
-// invoice and the Ark payment that reaches the wallet carry none of it. Throws
-// on a network or server problem, which the caller must not remember as "no
-// comment".
-// `at` is when it was paid (settled) or, while the ledger has not noticed the
-// payment yet (it settles on a once-a-minute sweep, after the Ark payment has
-// already reached the wallet), when the invoice was issued.
+// What this wallet was paid through its Lightning address, with the comment each
+// payer attached (LUD-12). The invoice and the Ark payment that reaches the
+// wallet carry none of it. `at` is when it was paid (settled) or, while the
+// ledger has not noticed the payment yet (it settles on a once-a-minute sweep,
+// after the Ark payment has already reached the wallet), when the invoice was
+// issued.
 export type LnReceipt = { amountSats: number; at: number; settled: boolean; comment: string | null };
 
-export async function fetchLnaddrReceipts(wallet: WalletClient): Promise<LnReceipt[]> {
-  const { status, json } = await post("/api/lnaddr/receipts", await mailboxProof(wallet));
-  if (status !== 200 || !Array.isArray(json)) throw new Error(`lnaddr/receipts ${status}`);
+// Our side did not answer: the network, or the server. Anything else that goes
+// wrong is this wallet's own (locked meanwhile, no proof).
+export class ReceiptsUnavailable extends Error {}
+
+const RECEIPTS_TIMEOUT_MS = 20_000;
+
+// The server keeps receipts sealed to `keys.key` and only the wallet worker opens
+// them (`keys.open`, receiptSeal.ts). One paid before the server knew the key
+// comes readable. `from`: nothing paid before that moment's day is needed. Without
+// a key the server is not given one: a wallet with no Lightning address needs none.
+export interface ReceiptKeys {
+  key?: string;
+  open: (mailboxId: string, sealed: SealedReceipt[]) => Promise<{ note: unknown; paid: unknown }[]>;
+}
+
+export async function fetchLnaddrReceipts(wallet: WalletClient, keys: ReceiptKeys, from = 0): Promise<LnReceipt[]> {
+  const proof = await mailboxProof(wallet);
+  const { status, json } = await post("/api/lnaddr/receipts", { ...proof, ...(keys.key ? { receiptKey: keys.key } : {}), from }, RECEIPTS_TIMEOUT_MS).catch(() => {
+    throw new ReceiptsUnavailable("lnaddr/receipts");
+  });
+  if (status !== 200 || !Array.isArray(json)) throw new ReceiptsUnavailable(`lnaddr/receipts ${status}`);
+  const rows = (json as (Record<string, unknown> | null)[]).filter((r) => r?.state === "settled" || r?.state === "pending") as Record<string, unknown>[];
+  const sealed = rows.filter((r) => typeof r.note === "string");
+  const opened = sealed.length > 0 ? await keys.open(proof.mailboxId, sealed.map((r) => ({ note: r.note as string, ...(typeof r.paid === "string" ? { paid: r.paid } : {}) }))) : [];
   const out: LnReceipt[] = [];
-  for (const r of json as Record<string, unknown>[]) {
-    if (r?.state !== "settled" && r?.state !== "pending") continue;
-    const settled = r.state === "settled";
-    const at = settled ? r.settledAt : r.createdAt;
-    if (typeof r.amountSats !== "number" || typeof at !== "number") continue;
-    out.push({
-      amountSats: r.amountSats,
-      at,
-      settled,
-      comment: typeof r.comment === "string" && r.comment !== "" ? r.comment : null,
-    });
-  }
+  const add = (state: unknown, sats: unknown, issuedAt: unknown, paidAt: unknown, comment: unknown) => {
+    const settled = state === "settled";
+    const at = settled && typeof paidAt === "number" ? paidAt : issuedAt;
+    if (typeof sats !== "number" || typeof at !== "number") return;
+    out.push({ amountSats: sats, at, settled, comment: typeof comment === "string" && comment !== "" ? comment : null });
+  };
+  for (const r of rows) if (typeof r.note !== "string") add(r.state, r.amountSats, r.createdAt, r.settledAt, r.comment);
+  sealed.forEach((r, i) => {
+    const note = opened[i]?.note as { sats?: unknown; at?: unknown; comment?: unknown } | null | undefined;
+    if (note) add(r.state, note.sats, note.at, (opened[i].paid as { at?: unknown } | null)?.at, note.comment);
+  });
   return out;
 }
 

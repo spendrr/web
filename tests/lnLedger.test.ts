@@ -81,6 +81,12 @@ const invoice = (hash: string, name = "pavel", source = `10.0.0.${sourceCounter+
   source,
 });
 
+// Turns a record into one made before receipts were sealed (no `v`): those keep their own clocks.
+function asBefore(storage: MemoryStorage, hash: string): void {
+  const { v: _v, note: _note, ...rest } = storage.data.get(`r:${hash}`) as Record<string, unknown>;
+  storage.data.set(`r:${hash}`, { address: "ark1" + "q".repeat(60), ...rest });
+}
+
 // BOLT11 spec example ("within one minute"): timestamp 1496314658, `x` = 60.
 // A real signed invoice, so this checks decodeBolt11Expiry against the actual
 // format and not only against its own round trip.
@@ -733,12 +739,13 @@ describe("LnLedgerCore.claimVerifyCheck", () => {
   });
 });
 
-describe("LnLedgerCore.pruneRecords", () => {
+describe("LnLedgerCore.pruneRecords (records from before receipts were sealed)", () => {
   it("deletes expired records and their mailbox receipt index once past retention after expiry", async () => {
     const { core, storage, advance, now } = setup();
     const res = await core.reserve(invoice(hashOf(1), "alice"));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    asBefore(storage, hashOf(1));
     await core.expire(hashOf(1));
     const expiresAt = res.record.expiresAt!;
 
@@ -759,6 +766,7 @@ describe("LnLedgerCore.pruneRecords", () => {
   it("clears bulky BOLT11 pr from settled receipts after retention while keeping receipt metadata", async () => {
     const { core, storage, advance } = setup();
     await core.reserve({ ...invoice(hashOf(1), "alice"), comment: "coffee", pr: "lnbc100n1pretendinvoice" });
+    asBefore(storage, hashOf(1));
     await core.settle(hashOf(1), "a".repeat(64));
 
     // Before retention: pr stays intact for LUD-21 /verify.
@@ -782,7 +790,7 @@ describe("LnLedgerCore.pruneRecords", () => {
     expect(after?.expiresAt).toBeTypeOf("number");
     expect(JSON.stringify(storage.data.get(`r:${hashOf(1)}`))).not.toContain("198.51.100.1");
     // Owner receipts still return the trimmed settled record.
-    const receipts = await core.receiptsForMailbox("mb-alice");
+    const receipts = (await core.receiptsForMailbox("mb-alice")) as ReceiveRecord[];
     expect(receipts).toHaveLength(1);
     expect(receipts[0].comment).toBe("coffee");
     expect(receipts[0].pr).toBe("");
@@ -810,6 +818,7 @@ describe("LnLedgerCore.pruneRecords", () => {
       const res = await core.reserve(invoice(hashOf(i), `u${i}`));
       expect(res.ok).toBe(true);
       if (res.ok) latestExpiry = Math.max(latestExpiry, res.record.expiresAt!);
+      asBefore(storage, hashOf(i));
       await core.expire(hashOf(i));
     }
     advance(latestExpiry - now() + EXPIRED_RECORD_RETENTION_MS + 1);

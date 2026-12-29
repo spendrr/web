@@ -44,6 +44,8 @@ import {
 } from "../vault/vaultCrypto";
 import { bip39Seed, deriveBackupKeysFromSeed, type BackupKeys } from "../backup/backupCrypto";
 import { deriveChatKeyFromSeed } from "../chat/chatKey";
+import { deriveReceiptKeyFromSeed, receiptPublicKey } from "../names/receiptKey";
+import { openReceipt, type SealedReceipt } from "../names/receiptSeal";
 import { encodeNsecBytes } from "../chat/nostrBech32";
 import { deriveAuthRoot, signLogin, type ExtendedKey } from "../auth/lnurlAuthKey";
 import { parseLnurlAuthUrl } from "../auth/lnurlAuthRequest";
@@ -127,6 +129,9 @@ export type Request =
   // The chat key as an nsec, for the user to keep or take to another Nostr app. Needs the password (SpendAuth), checked
   // here as for a send; the main thread only ever gets the finished string. Answered outside the queue like chatKey.
   | { id: number; type: "chatNsec"; auth?: SpendAuth }
+  // Receipts of the Lightning address, sealed to this seed's receipt key (names/receiptSeal.ts): the public key for our
+  // server, and opening what it kept. Answered outside the queue like chatKey: it touches no wallet and no WASM.
+  | { id: number; type: "receipts"; op: { kind: "key" } | { kind: "open"; mailboxId: string; sealed: SealedReceipt[] } }
   // LNURL-auth login: signs the challenge in `url` with this seed's key for that site.
   | { id: number; type: "lnurlAuth"; url: string }
   // The user-set spend limits (beta). Answered outside the queue like chatKey: it touches no WASM. A change that
@@ -284,11 +289,20 @@ let pendingPasswordBoundary = false;
 let sessionChatKey: Uint8Array | null = null;
 let pendingChatKey: Uint8Array | null = null;
 
+// The secret half of the receipt key (names/receiptKey.ts), kept like the chat key but never handed out: the main
+// thread gets the public key and the opened receipts. It cannot move money.
+let sessionReceiptKey: Uint8Array | null = null;
+let pendingReceiptKey: Uint8Array | null = null;
+
 function dropChatKeys(): void {
   sessionChatKey?.fill(0);
   pendingChatKey?.fill(0);
   sessionChatKey = null;
   pendingChatKey = null;
+  sessionReceiptKey?.fill(0);
+  pendingReceiptKey?.fill(0);
+  sessionReceiptKey = null;
+  pendingReceiptKey = null;
   dropAuthRoot(sessionAuthRoot);
   dropAuthRoot(pendingAuthRoot);
   sessionAuthRoot = null;
@@ -620,6 +634,14 @@ async function runRequest(msg: Request): Promise<unknown> {
       }
 
       try {
+        pendingReceiptKey?.fill(0);
+        pendingReceiptKey = seed ? await deriveReceiptKeyFromSeed(seed) : null;
+      } catch (e) {
+        pendingReceiptKey = null;
+        console.error("[wallet.worker] receipt key derivation failed", e);
+      }
+
+      try {
         dropAuthRoot(pendingAuthRoot);
         pendingAuthRoot = seed ? deriveAuthRoot(seed) : null;
       } catch (e) {
@@ -764,6 +786,9 @@ async function runRequest(msg: Request): Promise<unknown> {
       sessionChatKey?.fill(0);
       sessionChatKey = pendingChatKey;
       pendingChatKey = null;
+      sessionReceiptKey?.fill(0);
+      sessionReceiptKey = pendingReceiptKey;
+      pendingReceiptKey = null;
       dropAuthRoot(sessionAuthRoot);
       sessionAuthRoot = pendingAuthRoot;
       pendingAuthRoot = null;
@@ -1031,6 +1056,29 @@ async function exportChatNsec(auth: SpendAuth | undefined): Promise<string> {
   return nsec;
 }
 
+// The most a page of receipts holds (worker/lnLedger.ts), with room to spare.
+const MAX_SEALED_RECEIPTS = 500;
+
+// Each receipt's two parts as they were sealed (unchecked JSON), null for one that does not open.
+async function runReceiptsOp(op: Extract<Request, { type: "receipts" }>["op"]): Promise<string | { note: unknown; paid: unknown }[]> {
+  if (currentWallet === null || sessionReceiptKey === null) throw new Error(WALLET_NOT_OPEN);
+  if (op.kind === "key") return receiptPublicKey(sessionReceiptKey);
+  // A copy: the session's own is zeroed when the wallet closes, maybe while this is still at work.
+  const secret = sessionReceiptKey.slice();
+  try {
+    const out: { note: unknown; paid: unknown }[] = [];
+    for (const { note, paid } of op.sealed.slice(0, MAX_SEALED_RECEIPTS)) {
+      out.push({
+        note: await openReceipt(secret, op.mailboxId, "note", note),
+        paid: paid === undefined ? null : await openReceipt(secret, op.mailboxId, "paid", paid),
+      });
+    }
+    return out;
+  } finally {
+    secret.fill(0);
+  }
+}
+
 // LUD-04: the worker parses the URL itself (the main thread's reading is not trusted) and signs k1 with the key
 // for that domain. The call to the site is the lnurl worker's: this realm never talks to it.
 async function lnurlLoginSignature(url: unknown): Promise<{ sig: string; key: string }> {
@@ -1072,6 +1120,14 @@ export function handleMessage(msg: Request) {
   if (msg.type === "chatNsec") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
     lockHalt.track(msg, () => exportChatNsec(msg.auth)).then(
+      (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
+      (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
+    );
+    return;
+  }
+  if (msg.type === "receipts") {
+    self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
+    lockHalt.track(msg, () => runReceiptsOp(msg.op)).then(
       (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
       (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
     );

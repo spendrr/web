@@ -44,6 +44,7 @@ import type { PrepareResult, PrepareSource, RefreshAndLockResult, SpendAuth, Cal
 import { sendLnurlLogin } from "../lnurl/lnurlClient";
 import { LNURL_AUTH_OUTDATED, LNURL_AUTH_REFUSED, LNURL_AUTH_UNREACHABLE, WALLET_LOCKED_MESSAGE } from "./walletSession";
 import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spendLimits";
+import type { SealedReceipt } from "../names/receiptSeal";
 import type { ExitLockSync, ExitStartResult } from "../exit/exitLocks";
 import { createDelegatedMaintenanceScheduler, createSettleMaintenance } from "../maintenance/delegatedMaintenance";
 import { watchdogDelayFor } from "./workerWatchdog";
@@ -1160,6 +1161,15 @@ export async function deliverChatKey(port: MessagePort): Promise<void> {
 // The chat key as an nsec string. The worker checks the password in `auth` itself; the main thread gets only the string.
 export async function exportChatNsec(auth: SpendAuth): Promise<string> {
   return (await request({ type: "chatNsec", auth })) as string;
+}
+
+// Receipts of the Lightning address (names/receiptSeal.ts): the public key our server seals them to, and what it sealed.
+export async function receiptPublicKey(): Promise<string> {
+  return (await request({ type: "receipts", op: { kind: "key" } })) as string;
+}
+
+export async function openReceipts(mailboxId: string, sealed: SealedReceipt[]): Promise<{ note: unknown; paid: unknown }[]> {
+  return (await request({ type: "receipts", op: { kind: "open", mailboxId, sealed } })) as { note: unknown; paid: unknown }[];
 }
 
 // LNURL-auth login: the wallet worker signs, the lnurl worker calls the site.

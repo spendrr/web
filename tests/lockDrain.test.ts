@@ -58,7 +58,7 @@ describe("lock may terminate the worker", () => {
   });
 
   it("lets the plain lifecycle requests go", () => {
-    for (const type of ["ensureWasm", "chatKey", "close", "prepareSession", "openHeld"]) {
+    for (const type of ["ensureWasm", "chatKey", "receipts", "close", "prepareSession", "openHeld"]) {
       expect(mustFinishBeforeLock({ type }), type).toBe(false);
     }
   });

@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LN_COMMENTS_KEY,
-  LN_COMMENTS_MAX,
   LN_MATCH_WINDOW_MS,
   LN_PENDING_WINDOW_MS,
   LN_YOUNG_MS,
   cachedLnComment,
   loadLnComment,
   matchLnComments,
-  resetLnCommentList,
 } from "../src/lib/names/lnComments";
 import type { LnReceipt } from "../src/lib/names/names";
 
@@ -47,7 +45,7 @@ describe("matchLnComments", () => {
     expect(m.get(1)).toBe("díky za oběd");
   });
 
-  it("does not tie different amounts, a movement before the payment, or one a day later", () => {
+  it("does not tie different amounts, a movement before the payment, or one after the receipt was gone", () => {
     expect(matchLnComments([mv(1, 999, T)], [rc(1000, T, "x")]).size).toBe(0);
     expect(matchLnComments([mv(1, 1000, T - 10 * MIN)], [rc(1000, T, "x")]).size).toBe(0);
     expect(matchLnComments([mv(1, 1000, T + LN_MATCH_WINDOW_MS + MIN)], [rc(1000, T, "x")]).size).toBe(0);
@@ -93,14 +91,12 @@ describe("loadLnComment", () => {
   let storage: MemStorage;
   beforeEach(() => {
     storage = new MemStorage();
-    resetLnCommentList();
   });
 
   it("asks once and never again for the same movement", async () => {
     const fetcher = vi.fn().mockResolvedValue([rc(1000, T, "díky")]);
     const target = mv(1, 1000, T + MIN);
     expect(await loadLnComment(target, [target], fetcher, storage, LATER)).toBe("díky");
-    resetLnCommentList();
     expect(await loadLnComment(target, [target], fetcher, storage, LATER)).toBe("díky");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -110,18 +106,17 @@ describe("loadLnComment", () => {
     const target = mv(1, 1000, T);
     expect(await loadLnComment(target, [target], fetcher, storage, LATER)).toBeNull();
     expect(cachedLnComment(1, storage)).toBeNull();
-    resetLnCommentList();
     await loadLnComment(target, [target], fetcher, storage, LATER);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("does not remember 'none' for a movement that has just arrived", async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([rc(120, T, "teď už je", true)]);
+  it("does not remember 'none' for a new movement while an open invoice of its amount may be the one", async () => {
+    const open = rc(120, T - 20 * MIN, "teď už je", false);
+    const fetcher = vi.fn().mockResolvedValueOnce([open]).mockResolvedValueOnce([{ ...open, at: T, settled: true }]);
     const target = mv(1, 120, T + 20_000);
     const now = T + 20_000 + LN_YOUNG_MS - MIN;
     expect(await loadLnComment(target, [target], fetcher, storage, now)).toBeNull();
     expect(cachedLnComment(1, storage)).toBeUndefined();
-    resetLnCommentList();
     expect(await loadLnComment(target, [target], fetcher, storage, now)).toBe("teď už je");
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
@@ -136,12 +131,12 @@ describe("loadLnComment", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("a movement without a receipt is not marked as none unless it is the one opened", async () => {
+  it("one answer settles every movement, also those without a receipt", async () => {
     const fetcher = vi.fn().mockResolvedValue([rc(1000, T, "a")]);
     const a = mv(1, 1000, T + MIN);
     const old = mv(2, 777, T - 30 * 24 * 60 * MIN);
     await loadLnComment(a, [a, old], fetcher, storage, LATER);
-    expect(cachedLnComment(2, storage)).toBeUndefined();
+    expect(cachedLnComment(2, storage)).toBeNull();
   });
 
   it("does not remember a failed ask", async () => {
@@ -159,22 +154,11 @@ describe("loadLnComment", () => {
     const b = mv(2, 2000, T + 6 * MIN);
     const pa = loadLnComment(a, [a, b], fetcher, storage, LATER);
     const pb = loadLnComment(b, [a, b], fetcher, storage, LATER);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
     resolve([rc(1000, T, "a"), rc(2000, T + 5 * MIN, "b")]);
     expect(await pa).toBe("a");
     expect(await pb).toBe("b");
     expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps at most the newest entries", async () => {
-    const fetcher = vi.fn().mockResolvedValue([]);
-    for (let i = 0; i < LN_COMMENTS_MAX + 5; i++) {
-      resetLnCommentList();
-      const t = mv(i, 1, T);
-      await loadLnComment(t, [t], fetcher, storage, LATER);
-    }
-    expect(Object.keys(JSON.parse(storage.getItem(LN_COMMENTS_KEY)!))).toHaveLength(LN_COMMENTS_MAX);
-    expect(cachedLnComment(0, storage)).toBeUndefined();
-    expect(cachedLnComment(LN_COMMENTS_MAX + 4, storage)).toBeNull();
   });
 
   it("survives a corrupt store", async () => {

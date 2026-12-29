@@ -28,7 +28,7 @@ The build must stay reproducible (no timestamps or machine values).
 
 **WASM bridge**
 - Every `wallet.*` call goes through the worker's single FIFO queue (`walletWorkerImpl.ts`). Answered outside
-  it, calling no wallet method: `chatKey`, `chatNsec`, `limits`, and `lockHalt` (a lock: no queued call starts, the
+  it, calling no wallet method: `chatKey`, `chatNsec`, `limits`, `receipts`, and `lockHalt` (a lock: no queued call starts, the
   reply waits only for a running call that must finish, `lockDrain.ts`). Do not add concurrency. Keep the `busyRef` style guards in `Dashboard.tsx` (coalescing and UI state, not crash guards).
 - One hung call wedges the queue: `bark.ts` watchdog (two phases: queued vs running, `workerWatchdog.ts`)
   resets the worker and forces unlock. Do not remove without an equivalent recovery path.
@@ -155,6 +155,11 @@ The build must stay reproducible (no timestamps or machine values).
 - Lightning address: callback order is syntax, amount, comment, limiter, cached lookup, registry target, ledger
   precheck, node. Payment hash and amount come from the invoice itself; the ledger keeps only an HMAC of the
   payer's /48 network.
+- Lightning receipts (payer's message, amount, time) are sealed to the owner when the invoice is issued
+  (`src/lib/names/receiptSeal.ts`, key from the seed in `receiptKey.ts`, secret only in the wallet worker) and deleted
+  after `RECEIPT_DAYS`; an invoice is answered for a day after it was paid or ran out. Never store a payer's words
+  readable for an owner whose key is known. Records without `v` are older: nothing deletes or seals them. The app
+  fetches messages by itself, one request per payment (`lnComments.ts`), never one per opening.
 
 ## Conventions
 

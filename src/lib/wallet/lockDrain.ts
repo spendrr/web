@@ -11,7 +11,7 @@
 
 // Request types that carry no funds-moving work. An unknown type is NOT here, so a new kind of request falls back to
 // the slow, safe path until someone classifies it.
-const CUTTABLE_TYPES: ReadonlySet<string> = new Set(["ensureWasm", "chatKey", "close", "prepareSession", "openHeld"]);
+const CUTTABLE_TYPES: ReadonlySet<string> = new Set(["ensureWasm", "chatKey", "receipts", "close", "prepareSession", "openHeld"]);
 
 // Calls a kill can cut at any point. Pure reads and estimates, plus sync: bark's mailbox processing stores a message's
 // result before advancing its checkpoint, and a stored send is resumed by the next sync. sync also submits the

@@ -72,7 +72,8 @@ import {
   parseCallbackAmountMsat,
   parseCallbackComment,
 } from "./lnurl";
-import type { ReceiveRecord } from "./lnLedger";
+import type { OwnerReceipt, ReceiveRecord } from "./lnLedger";
+import { RECEIPT_KEY_RE } from "../src/lib/names/receiptSeal";
 import { idleSkipSeconds, LN_DIRTY_KEY, shouldSkipTick } from "./lnSweepIdle";
 import { lnAddrHealthResponse, syncLnAddrRefusing } from "./lnAddrHealth";
 export { MailboxWatcher } from "./mailboxWatcher";
@@ -2794,6 +2795,7 @@ async function handleNameRelease(request: Request, env: Env): Promise<Response> 
   );
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(404, result.error);
+  await callLnLedger(env, "/receipt-key/forget", { mailboxId });
   await deletePhoto(env.PROFILE_PHOTOS, result.droppedPhoto);
   await invalidateNameLookup(caches.default, result.name);
   await invalidateNameSnapshot(caches.default);
@@ -3271,7 +3273,6 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   const reserved = await callLnLedger<{ ok: true; record: ReceiveRecord } | { ok: false; error: string }>(env, "/reserve", {
     hash: paymentHash,
     name: target.name,
-    address: target.address,
     amountSats: amountResult.sats,
     comment: commentResult.comment,
     pr: invoiceResult.json.invoice,
@@ -3456,6 +3457,8 @@ async function handleNameLnToggle(request: Request, env: Env): Promise<Response>
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(404, result.error);
   await invalidateNameOfMailbox(env, mailboxId);
+  // Off: nothing more to seal, so no reason to keep the key. The app gives it again when it is back on.
+  if (!result.lnAddress) await callLnLedger(env, "/receipt-key/forget", { mailboxId });
   return new Response(JSON.stringify({ lnAddress: result.lnAddress }), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -3471,12 +3474,15 @@ async function handleNameLnToggle(request: Request, env: Env): Promise<Response>
 async function handleLnAddrReceipts(request: Request, env: Env): Promise<Response> {
   const parsed = await readAuthorizedNameWrite(request, env);
   if (parsed instanceof Response) return parsed;
-  const { mailboxId, mailboxAuthorization } = parsed;
+  // `receiptKey`: what this owner's receipts are to be sealed to. `from` (ms): only what was paid since. Both optional.
+  const { mailboxId, mailboxAuthorization, receiptKey, from } = parsed;
+  if (receiptKey !== undefined && (typeof receiptKey !== "string" || !RECEIPT_KEY_RE.test(receiptKey))) return jsonError(400, "Invalid receiptKey.");
+  if (from !== undefined && (!Number.isSafeInteger(from) || (from as number) < 0)) return jsonError(400, "Invalid from.");
   // A read, like `mine`: it must not spend the KV-backed daily name-write cap.
   const proofError = await proveNameMailbox(env, mailboxId, mailboxAuthorization, { countsAsWrite: false });
   if (proofError) return proofError;
 
-  const receipts = await callLnLedger<ReceiveRecord[]>(env, "/receipts", { mailboxId });
+  const receipts = await callLnLedger<OwnerReceipt[]>(env, "/receipts", { mailboxId, key: receiptKey, from });
   if (!receipts) return jsonError(502, "Ledger unavailable.");
   return new Response(JSON.stringify(receipts), {
     status: 200,

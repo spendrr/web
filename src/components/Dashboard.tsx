@@ -157,6 +157,7 @@ import { useChatEnabled } from "../lib/chat/chatEnabled";
 import { fetchMyName } from "../lib/names/names";
 import { shouldTriggerBackup } from "../lib/backup/backupTrigger";
 import { getCachedName, hasHandleFlag, maybeTouchName, setCachedName, type CachedName } from "../lib/names/nameTouch";
+import { useLnCommentSync } from "../lib/names/lnComments";
 import { lastLnAddressServiceOk, lnAddressServiceOk } from "../lib/names/lnAddrHealth";
 import { type ActionMenuItem } from "./ActionMenu";
 import { getPendingGiftPassword, hasClaimedGift } from "../lib/gift/giftStore";
@@ -2317,6 +2318,10 @@ export default function Dashboard({
       cancelled = true;
     };
   }, [view, profileOpen, address, wallet]);
+
+  // Messages of those who paid this wallet's Lightning address, for everyone who has one: the server forgets them
+  // after three months (lnComments.ts). The payment detail shows them.
+  useLnCommentSync(wallet, address, headerName?.lnAddress, visibleHistory);
 
   const [lnServiceOk, setLnServiceOk] = useState(lastLnAddressServiceOk);
   const myLnAddressOn = myName?.lnAddress === true;

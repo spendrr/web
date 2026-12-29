@@ -24,7 +24,7 @@ import {
 import { useDesignVersion } from "../../lib/ui/designVersion";
 import { Screen, Sheet, useSheetClose } from "../sheet/PaySheet";
 import { amountScaleClass } from "../../lib/ui/amountScale";
-import { useLnComment, type LnMovement } from "../../lib/names/lnComments";
+import { isLnAddressCandidate, lnMovementOf, useLnComment } from "../../lib/names/lnComments";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
 import Avatar from "../Avatar";
 import { rememberedPhoto } from "../../lib/names/photo";
@@ -671,19 +671,6 @@ export const HistoryPanel = memo(function HistoryPanel({
 // still carrying the invoice in sentToAddresses, duplicating the Faktura
 // row with the same value under "Adresa" too. Whether m.lightningInvoice is
 // populated is the more reliable signal, so it's checked alongside the kind.
-// An incoming Ark receive with no Lightning hash of its own: how a payment to
-// the wallet's Lightning address reaches it (docs/ln-address-plan.md, flow).
-function isLnAddressCandidate(m: Movement): boolean {
-  const kind = movementKind(m);
-  return (
-    m.effectiveBalanceSats > 0 && (kind === "arkoor" || kind === "receive") && !m.paymentHash && !m.lightningInvoice && !isRefreshMovement(m)
-  );
-}
-
-function lnMovementOf(m: Movement): LnMovement {
-  return { id: m.id, sats: m.effectiveBalanceSats, atMs: new Date(m.completedAt ?? m.createdAt).getTime() };
-}
-
 const LIGHTNING_KINDS = new Set(["lightning", "lightning_send", "lightning_receive"]);
 
 // Best-effort, decorative context, not a precise accounting figure — finds
@@ -852,11 +839,11 @@ function TxDetailModal({
   // direction is the attempted one, as in the history row.
   const failed = m.status === "failed" || m.status === "canceled";
   const positive = !isOutgoing(m);
-  // A message the payer attached to a Lightning-address payment (beta). That
+  // A message the payer attached to a Lightning-address payment. That
   // payment arrives as a plain Ark receive, so it is found by amount and time
-  // among the incoming ones, and asked once per movement.
+  // among the incoming ones. Usually already on the device (useLnCommentSync).
   const lnCandidates = useMemo(() => (history ?? []).filter(isLnAddressCandidate).map(lnMovementOf), [history]);
-  const lnComment = useLnComment(wallet, isBeta && isLnAddressCandidate(m) ? lnMovementOf(m) : undefined, lnCandidates);
+  const lnComment = useLnComment(wallet, isLnAddressCandidate(m) ? lnMovementOf(m) : undefined, lnCandidates);
   const noAddresses = LIGHTNING_KINDS.has(movementKind(m)) || !!m.lightningInvoice;
   const sentTo = noAddresses ? [] : m.sentToAddresses;
   // This wallet's own address, not the sender's.
@@ -964,7 +951,7 @@ function TxDetailModal({
           <strong className="txd-note">{chatInfo.note}</strong>
         </div>
       )}
-      {isBeta && !chatInfo?.note && lnComment && (
+      {!(isBeta && chatInfo?.note) && lnComment && (
         <div className="info-row txd-note-row">
           <span>{t("Zpráva")}</span>
           <strong className="txd-note">{lnComment}</strong>
