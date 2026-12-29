@@ -1,20 +1,6 @@
-/* Standalone tip page (TipPage.tsx). Same language as the landing page and the
-   app: heavy type, 2.5px ink outlines with a hard offset shadow, one accent.
-   Theme tokens come from src/index.css. */
-
-:root {
-  --tip-accent-2: #7c3aed;
-  --tip-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --tip-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --tip-accent-2: #a78bfa;
-  }
-}
-:root[data-theme="dark"] {
-  --tip-accent-2: #a78bfa;
-}
+/* The tip page (TipPage.tsx): one card with everything on it, in the parts of the app. The app's own stylesheets are
+   not loaded here, so what is shared is restated: the button of App.css and design-v2.css, .page-back, .rcv-chip,
+   .qr-wrap. Colours come from src/index.css. */
 
 body {
   margin: 0;
@@ -22,46 +8,249 @@ body {
   color: var(--text);
 }
 
-.tip {
+.tn {
+  --tn-w: 440px;
+  --tn-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  padding: 0 max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
-    max(24px, env(safe-area-inset-left));
+  padding: 0 max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
 }
 
-.tip-brand {
+.tn button,
+.tn a,
+.tn input {
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tn :focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+/* ---------- header ---------- */
+
+.tn-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: var(--tn-w);
+  margin: 0 auto;
+  padding: max(22px, env(safe-area-inset-top)) 0 18px;
+}
+
+.tn a.tn-brand {
   display: inline-block;
   font-size: 30px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-h);
   text-decoration: none;
   transform: rotate(-3deg);
 }
 
-.tip-r {
+.tn-r {
   display: inline-block;
-  color: var(--tip-accent-2);
+  color: var(--accent-2);
   font-style: italic;
 }
-.tip-r1 {
+
+.tn-r1 {
   transform: rotate(-4deg);
 }
-.tip-r2 {
+
+.tn-r2 {
   transform: rotate(9deg);
 }
 
-/* ---------- amount ---------- */
+.tn .tn-toplink,
+.tn .tn-textlink {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 
-.tip-amount-field,
-.tip-amount-input,
-.tip-amount-ghost {
-  font: inherit;
-  font-size: clamp(56px, 17vw, 88px);
-  font-weight: 800;
-  /* Tight enough to read as one number, loose enough that 5555 does not fuse. */
+.tn .tn-textlink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .tn .tn-toplink:hover,
+  .tn .tn-textlink:hover:not(:disabled) {
+    color: var(--text-h);
+  }
+}
+
+/* ---------- card ---------- */
+
+/* A fixed step down from the header, not vertical centring: the invoice step is taller, and centring would move the
+   recipient between steps. */
+.tn-main {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: clamp(16px, 7vh, 72px);
+}
+
+.tn-card {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: var(--tn-w);
+  padding: 34px 32px 22px;
+  border: var(--border-w) solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  text-align: center;
+  animation: tn-in 0.6s var(--tn-out) both;
+}
+
+/* Phone: the screen is the card, as in the app. It sits lower, nearer the thumb. */
+@media (max-width: 520px) {
+  .tn-main {
+    padding-top: clamp(16px, 12vh, 120px);
+  }
+
+  .tn-card {
+    padding: 10px 0 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+}
+
+.tn .tn-back {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1.5px solid var(--border-ring);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-h);
+  cursor: pointer;
+  animation: tn-land 0.4s var(--ease-spring) both;
+}
+
+@media (max-width: 520px) {
+  .tn .tn-back {
+    top: 2px;
+    left: 0;
+  }
+}
+
+/* ---------- recipient ---------- */
+
+.tn-who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.tn-avatar {
+  display: block;
+  width: 64px;
+  height: 64px;
+  line-height: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  animation: tn-land 0.4s var(--ease-spring) both;
+}
+
+/* The heart of /donate: a drawn mark, not a photo, so it has the outline and the hard shadow of a control, tilted like
+   the wordmark. */
+.tn-avatar.is-heart {
+  width: 60px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: 0;
+  overflow: visible;
+  transform: rotate(-6deg);
+}
+
+.tn-avatar.is-heart svg {
+  width: 100%;
+  height: 100%;
+  fill: var(--accent);
+  stroke: var(--border);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(2px 2px 0 var(--border));
+}
+
+.tn-name {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+/* A long name pushes the domain to a line of its own, whole. */
+.tn-domain {
+  display: inline-block;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.tn-note {
+  margin: 22px 0 14px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* ---------- pick ---------- */
+
+.tn-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: 18px;
+  animation: tn-in 0.45s var(--tn-out) both;
+}
+
+.tn-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  cursor: text;
+}
+
+/* The digits of the app's headline balance (.balance-value): the tabular "1" has a foot. */
+.tn-amount-field,
+.tn .tn-amount-input,
+.tn-amount-ghost {
+  font-size: calc(clamp(56px, 16vw, 76px) * var(--amt-fit, 1));
+  font-weight: 700;
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
   letter-spacing: -0.01em;
   line-height: 1;
   color: var(--text-h);
@@ -69,26 +258,38 @@ body {
 
 /* The input is stretched over a hidden copy of its own text, so the field is
    exactly as wide as the number (field-sizing is not in Safari or Firefox). */
-.tip-amount-field {
+.tn-amount-field {
+  position: relative;
   display: inline-grid;
   max-width: 70vw;
-  padding-bottom: 6px;
-  border-bottom: 2px solid transparent;
-  transition: border-color 0.2s ease;
 }
 
-.tip-amount-field:focus-within {
-  border-bottom-color: var(--accent);
+/* Always underlined, softly: it reads as a field you can type into. The line box is far taller than the digits, so the
+   line is drawn at the baseline, not at the box edge. */
+.tn-amount-field::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.05em;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-ring);
+  transition: background-color 0.2s ease;
 }
 
-.tip-amount-ghost {
+.tn-amount-field:focus-within::after {
+  background: var(--accent);
+}
+
+.tn-amount-ghost {
   grid-area: 1 / 1;
   visibility: hidden;
   white-space: pre;
   min-width: 0.6em;
 }
 
-.tip-amount-input {
+.tn .tn-amount-input {
   grid-area: 1 / 1;
   /* No width of its own (an input's default is ~20 characters): the hidden
      copy sets the column, the input just fills it. */
@@ -104,165 +305,398 @@ body {
   text-align: left;
 }
 
-.tip-amount-input::selection {
+.tn-amount-input::selection {
   background: var(--accent);
   color: var(--accent-ink);
 }
 
-.tip-error {
-  margin: 4px 0 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--danger);
+/* An emptied amount shows a quiet 0, not a bare underline. */
+.tn .tn-amount-input::placeholder {
+  color: var(--border-ring);
+  opacity: 1;
 }
 
-/* ---------- controls ---------- */
-
-.tip-chip,
-.tip-pill {
-  border: 1.5px solid var(--border);
-  box-shadow: 2px 2px 0 var(--border);
-  background: var(--surface);
-  color: var(--text-h);
-  font: inherit;
-  font-weight: 700;
-  text-decoration: none;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    transform 0.14s var(--tip-spring),
-    box-shadow 0.14s ease,
-    background-color 0.14s ease;
-}
-
-.tip-chip {
-  min-width: 68px;
-  height: 44px;
-  padding: 0 18px;
-  border-radius: 999px;
-  font-size: 16px;
-}
-
-.tip-chip.is-on {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.tip-pill {
+/* The unit after the number, as in the app's amount field; its chevron alone says it can be changed. */
+.tn .tn-unit {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 12px 20px;
-  border-radius: 999px;
-  font-size: 16px;
+  gap: 1px;
+  padding: 4px 6px 4px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-size: clamp(20px, 5.4vw, 24px);
+  font-weight: 700;
+  color: var(--text-dim);
+  cursor: pointer;
 }
 
-.tip-pill--primary {
-  padding: 12px;
-  background: var(--accent);
-  color: var(--accent-ink);
+.tn-unit svg {
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  color: var(--accent-text);
+  transition: transform 0.2s var(--tn-out);
 }
 
-.tip-pill-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border);
-  box-shadow: 1.5px 1.5px 0 var(--border);
-  background: var(--surface);
-  color: var(--text-h);
-}
-
-.tip-pill-icon svg {
-  width: 21px;
-  height: 21px;
-  transition: transform 0.3s var(--tip-spring);
-}
-
-.tip-pill-label {
-  flex: 1;
-  text-align: center;
-  min-width: 0;
-}
-
-/* Icon on the left, an equal spacer on the right: the label sits in the middle of the button. */
-.tip-pill--primary {
-  display: grid;
-  grid-template-columns: 40px 1fr 40px;
-}
-
-.tip-pill--primary::after {
-  content: "";
+.tn-unit svg.is-open {
+  transform: rotate(180deg);
 }
 
 @media (hover: hover) {
-  .tip-chip:hover:not(:disabled),
-  .tip-pill:hover:not(:disabled) {
-    transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--border);
-  }
-  .tip-pill:hover:not(:disabled) .tip-pill-icon svg {
-    transform: translateX(3px);
+  .tn button.tn-unit:hover {
+    color: var(--text-h);
   }
 }
 
-.tip-chip:active:not(:disabled),
-.tip-pill:active:not(:disabled) {
-  transform: translate(2px, 2px) scale(0.98);
-  box-shadow: 0 0 0 var(--border);
+.tn .tn-unit.is-fixed {
+  cursor: default;
 }
 
-.tip-chip:disabled,
-.tip-pill:disabled {
+/* It belongs to the amount above, not to the shortcuts below. */
+.tn-sub {
+  margin: 6px 0 0;
+  min-height: 1.4em;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tn-sub.is-warn {
+  color: var(--danger);
+}
+
+.tn-presets {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.tn .tn-chip {
+  min-width: 64px;
+  height: 42px;
+  padding: 0 16px;
+  border: var(--border-w) solid var(--btn-line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-h);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+
+.tn .tn-chip.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.tn .tn-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.tn .tn-chip:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.tip-amount-input:focus-visible {
+.tn-msg {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.tn .tn-msg-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 50px;
+  padding: 0 16px;
+  border: var(--border-w) solid var(--field-line);
+  border-radius: 14px;
   outline: 0;
-}
-
-:where(.tip) :focus-visible {
-  outline: 3px solid var(--tip-accent-2);
-  outline-offset: 4px;
-}
-
-.tip .tip-amount-input:focus-visible {
-  outline: 0;
-}
-
-.tip-paid {
-  margin: 0;
-  font-size: clamp(56px, 18vw, 92px);
-  font-weight: 800;
-  letter-spacing: -0.05em;
-  line-height: 0.95;
+  background: var(--surface);
   color: var(--text-h);
-  animation: tip-land 0.6s var(--tip-spring) both;
+  /* Under 16px iOS Safari zooms into the field and stays zoomed. */
+  font-size: 16px;
+  transition: box-shadow 0.12s ease;
 }
 
-.tip-paid-dot {
-  color: var(--accent);
+.tn .tn-msg-input:focus {
+  box-shadow: var(--pop-accent);
+}
+
+.tn .tn-msg-input::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+/* Room for the counter, so the text never runs under it. */
+.tn .tn-msg.has-count .tn-msg-input {
+  padding-right: 52px;
+}
+
+.tn-msg-count {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.tn-error {
+  margin: 14px 0 -4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+/* The app's primary button. */
+.tn .tn-cta {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 54px;
+  margin-top: 18px;
+  padding: 12px 20px;
+  border: var(--border-w) solid var(--btn-edge);
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.tn .tn-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tn .tn-cta:disabled,
+.tn .tn-cta.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tn .tn-cta.is-disabled {
+  pointer-events: none;
+}
+
+.tn .tn-cta + .tn-textlink {
+  margin-top: 12px;
+}
+
+/* ---------- invoice ---------- */
+
+.tn-shown {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tn-shown-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 46px;
+  font-weight: 700;
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--text-h);
+}
+
+.tn-shown-unit {
+  font-size: 0.5em;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+
+.tn-sats {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The payer's message on the invoice step: quiet, under the amount. */
+.tn-note-line,
+.tn-quote {
+  margin: 10px 0 0;
+  max-width: 32ch;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.tn-qr {
+  margin-top: 18px;
+  padding: 12px;
+  line-height: 0;
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+  background: white;
+  animation: tn-land 0.5s var(--ease-spring) both;
+}
+
+.tn-qr svg {
+  width: min(240px, 64vw);
+  height: auto;
+}
+
+.tn-qr.is-small svg {
+  width: min(168px, 46vw);
+}
+
+.tn-scan {
+  margin: 14px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.tn-wait {
+  margin: 14px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-h);
+}
+
+.tn-or {
+  margin: 20px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tn-or + .tn-qr {
+  margin-top: 12px;
+}
+
+.tn-qr + .tn-textlink {
+  margin-top: 8px;
+}
+
+.tn-links {
+  display: flex;
+  gap: 22px;
+  margin-top: 10px;
+}
+
+/* ---------- paid, expired ---------- */
+
+.tn-end {
+  padding: 8px 0 4px;
+}
+
+.tn-mark {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 14px;
+  fill: none;
+  stroke: var(--success);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: tn-land 0.5s var(--ease-spring) both;
+}
+
+/* The ring closes, then the check draws itself. */
+.tn-mark circle,
+.tn-mark path {
+  stroke-dasharray: 1;
+  animation: tn-draw 0.5s var(--ease-out) 0.05s backwards;
+}
+
+.tn-mark circle {
+  stroke-width: 4;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+}
+
+.tn-mark path {
+  stroke-width: 5;
+  animation-duration: 0.36s;
+  animation-delay: 0.42s;
+}
+
+.tn-end-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-h);
+}
+
+.tn-end-amount {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+.tn-end-alt {
+  margin-left: 8px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tn .tn-end-again {
+  margin-top: 24px;
+}
+
+/* ---------- footnote ---------- */
+
+.tn-foot {
+  margin: 20px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  text-wrap: balance;
+  color: var(--text-dim);
+}
+
+.tn .tn-foot-why {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 /* ---------- motion ---------- */
 
-@keyframes tip-in {
+@keyframes tn-in {
   from {
     opacity: 0;
     transform: translateY(12px);
   }
 }
 
-@keyframes tip-land {
+@keyframes tn-land {
   from {
     opacity: 0;
     transform: scale(0.94);
+  }
+}
+
+@keyframes tn-draw {
+  from {
+    stroke-dashoffset: 1;
   }
 }
 
@@ -271,6 +705,7 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
 }

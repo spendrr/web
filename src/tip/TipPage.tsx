@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonH
 import { QRCodeSVG } from "qrcode.react";
 import Avatar from "../components/Avatar";
 import { useCopyLink } from "../components/sheet/ShareLink";
+import { BackGlyph } from "../components/ui/glyphs";
 import type { FiatCurrency } from "../lib/currency";
 import { currentLocale, getLang, tf, useLang, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { payName } from "./path";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
-import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
+import { fetchBtcRates, formatFiat, formatFiatParts, satsToFiat } from "../lib/price";
 import { decodeBolt11Expiry } from "../lib/send/destination";
 import { buildRequestUrl, generateRequestId } from "../lib/send/paymentRequest";
 import {
@@ -44,7 +45,6 @@ const MAX_AMOUNT_CHARS = 7; // digits and the decimal separator, spaces not coun
 
 type Unit = FiatCurrency | "sat";
 const UNITS: Unit[] = ["czk", "eur", "usd", "sat"];
-const SYMBOL: Record<Unit, string> = { eur: "€", usd: "$", czk: "Kč", sat: "sat" };
 const START: Record<Unit, string> = { eur: "5", czk: "100", usd: "5", sat: "5000" };
 const PRESETS: Record<Unit, string[]> = {
   eur: ["2", "5", "20"],
@@ -52,7 +52,18 @@ const PRESETS: Record<Unit, string[]> = {
   usd: ["2", "5", "20"],
   sat: ["1000", "5000", "21000"],
 };
-const unitLabel = (u: Unit) => (u === "sat" ? "sat" : u.toUpperCase());
+const unitLabel = (u: Unit) => (u === "sat" ? "sats" : u.toUpperCase());
+
+// A whole amount on a shortcut, the symbol where the language puts it: "€5", "5 €".
+function shortAmount(n: number, unit: Unit): string {
+  const num = n.toLocaleString(currentLocale());
+  if (unit === "sat") return num;
+  const { symbol, symbolFirst } = formatFiatParts(n, unit);
+  if (!symbolFirst) return `${num}\u00a0${symbol}`;
+  return /\p{L}$/u.test(symbol) ? `${symbol}\u00a0${num}` : `${symbol}${num}`;
+}
+
+const quoted = (note: string) => (getLang() === "cs" ? `„${note}“` : `“${note}”`);
 
 // The payer's currency. A Spendrr user's own setting wins; otherwise the browser decides:
 // Czech language or a Prague clock is CZK, an American clock is USD, the rest EUR.
@@ -73,25 +84,26 @@ function browserHasWallet(): boolean {
   return !!(localStorage.getItem("btc-wallet-vault") || localStorage.getItem("btc-wallet-device-vault"));
 }
 
-// alt: the amount in the other unit ("≈ 5 263 sat", or the fiat value when paying in sat).
+// alt: the amount in the other unit ("≈ 5 263 sats", or the fiat value when paying in sat).
 type Shown = { value: string; unit: Unit; sats: number; note: string; alt: string | null };
 type Live = { invoice: TipInvoice; expiresAt: number | null };
 type Step = { kind: "pick" } | { kind: "loading" } | { kind: "invoice"; shown: Shown; live: Live; paid: boolean };
 
-// Thousands grouped as everywhere else on the page ("5 000"); the state keeps the bare digits.
-function groupAmount(raw: string): string {
+// Thousands grouped; the state keeps the bare digits. A comma only where it cannot be a decimal one, so in sats and
+// not in Czech: whoever types "0,5" in English means a half, and money keeps the space.
+function groupAmount(raw: string, wholeOnly: boolean): string {
   const i = raw.search(/[.,]/);
   const whole = i === -1 ? raw : raw.slice(0, i);
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + (i === -1 ? "" : raw.slice(i));
+  const separator = wholeOnly && getLang() !== "cs" ? "," : "\u00a0";
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, separator) + (i === -1 ? "" : raw.slice(i));
 }
 
+// What of the field's text is the amount itself, not the grouping.
+const amountChars = (text: string, wholeOnly: boolean) => (text.match(wholeOnly ? /[0-9]/g : /[0-9.,]/g) ?? []).length;
+
 // Caret position in the grouped text after `kept` digits or separators.
-function caretAfter(grouped: string, kept: number): number {
-  let seen = 0;
-  for (let i = 0; i < grouped.length; i++) {
-    if (seen === kept) return i;
-    if (/[0-9.,]/.test(grouped[i])) seen++;
-  }
+function caretAfter(grouped: string, kept: number, wholeOnly: boolean): number {
+  for (let i = 0; i < grouped.length; i++) if (amountChars(grouped.slice(0, i), wholeOnly) === kept) return i;
   return grouped.length;
 }
 
@@ -110,15 +122,6 @@ function sameAmount(typed: string, preset: string): boolean {
   return typed !== "" && Number.isFinite(n) && n === Number(preset);
 }
 
-function ArrowIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M5 12h12" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M13 7l5 5-5 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={open ? "is-open" : ""}>
@@ -135,21 +138,17 @@ function HeartIcon() {
   );
 }
 
-// The arrow marks moving the payment forward ("Poslat"); plain actions go without it.
-function Primary({ children, plain = false, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { plain?: boolean }) {
+function Primary(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} className={`tn-cta${props.className ? ` ${props.className}` : ""}`} />;
+}
+
+// The app's mark of a payment that arrived (StatusMark in sheet/PaySheet.tsx, which would bring the whole sheet here).
+function PaidMark() {
   return (
-    <button
-      type="button"
-      {...rest}
-      className={`tip-pill tip-pill--primary tn-cta${plain ? " tn-cta--plain" : ""} ${rest.className ?? ""}`}
-    >
-      {!plain && (
-        <span className="tip-pill-icon">
-          <ArrowIcon />
-        </span>
-      )}
-      <span className="tip-pill-label">{children}</span>
-    </button>
+    <svg className="tn-mark" viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="28" pathLength="1" />
+      <path d="M20 33.5l8 8 16-17" pathLength="1" />
+    </svg>
   );
 }
 
@@ -186,11 +185,11 @@ export default function TipPage({ name }: { name: string }) {
   const isAlias = payAs !== name;
 
   return (
-    <div className="tn tn--neo">
+    <div className="tn">
       <header className="tn-top">
-        <a className="tip-brand" href="/learn" aria-label="Spendrr">
-          Spend<span className="tip-r tip-r1">r</span>
-          <span className="tip-r tip-r2">r</span>
+        <a className="tn-brand" href="/learn" aria-label="Spendrr">
+          Spend<span className="tn-r tn-r1">r</span>
+          <span className="tn-r tn-r2">r</span>
         </a>
         <a className="tn-toplink" href="/learn">
           {t("Co je Spendrr?")}
@@ -201,7 +200,7 @@ export default function TipPage({ name }: { name: string }) {
         <section className="tn-card">
           {back && (
             <button type="button" className="tn-back" onClick={back} aria-label={t("Jiná částka")}>
-              <ArrowIcon />
+              <BackGlyph />
             </button>
           )}
 
@@ -279,8 +278,8 @@ function Flow({
   const abort = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // Regrouping rewrites the field; put the caret back after the same digit.
-  const pendingCaret = useRef<number | null>(null);
-  // A long amount ("1 000 000 sat") shrinks to fit the row instead of being clipped.
+  const pendingCaret = useRef<{ kept: number; wholeOnly: boolean } | null>(null);
+  // A long amount ("1 000 000 sats") shrinks to fit the row instead of being clipped.
   const amountRow = useRef<HTMLDivElement>(null);
   const ghost = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState(1);
@@ -306,7 +305,7 @@ function Flow({
   useLayoutEffect(() => {
     const el = input.current;
     if (pendingCaret.current === null || !el) return;
-    const at = caretAfter(el.value, pendingCaret.current);
+    const at = caretAfter(el.value, pendingCaret.current.kept, pendingCaret.current.wholeOnly);
     pendingCaret.current = null;
     el.setSelectionRange(at, at);
   }, [amount]);
@@ -331,12 +330,13 @@ function Flow({
   // Without a price the page still works in sats; the fiat units just step aside.
   const units = ratesFailed ? (["sat"] as Unit[]) : UNITS;
   const activeUnit: Unit = ratesFailed ? "sat" : unit;
+  const wholeOnly = activeUnit === "sat";
   const sats = activeUnit === "sat" ? parseTipAmount(amount) : rates ? satsForFiat(amount, rates[activeUnit]) : null;
   const alt =
     sats === null
       ? null
       : activeUnit !== "sat"
-        ? `≈ ${sats.toLocaleString(currentLocale())} sat`
+        ? `≈ ${sats.toLocaleString(currentLocale())} sats`
         : rates
           ? `≈ ${formatFiat(satsToFiat(sats, rates[lastFiat]), lastFiat)}`
           : null;
@@ -385,7 +385,7 @@ function Flow({
   // The allowed range in the unit the visitor is typing, not always in sats.
   const rangeText =
     activeUnit === "sat" || !rates
-      ? `${TIP_MIN_SATS.toLocaleString(currentLocale())} ${t("až")} ${TIP_MAX_SATS.toLocaleString(currentLocale())} sat`
+      ? `${TIP_MIN_SATS.toLocaleString(currentLocale())} ${t("až")} ${TIP_MAX_SATS.toLocaleString(currentLocale())} sats`
       : `${formatFiat(satsToFiat(TIP_MIN_SATS, rates[activeUnit]), activeUnit)} ${t("až")} ${formatFiat(
           satsToFiat(TIP_MAX_SATS, rates[activeUnit]),
           activeUnit,
@@ -415,24 +415,24 @@ function Flow({
         style={{ "--amt-fit": fit } as CSSProperties}
         onClick={() => input.current?.focus()}
       >
-        <span className="tip-amount-field tn-amount-field">
-          <span ref={ghost} className="tip-amount-ghost" aria-hidden="true">
-            {groupAmount(amount) || "0"}
+        <span className="tn-amount-field">
+          <span ref={ghost} className="tn-amount-ghost" aria-hidden="true">
+            {groupAmount(amount, wholeOnly) || "0"}
           </span>
           <input
             ref={input}
-            className="tip-amount-input"
+            className="tn-amount-input"
             type="text"
             inputMode={activeUnit === "sat" ? "numeric" : "decimal"}
             autoComplete="off"
             spellCheck={false}
-            value={groupAmount(amount)}
+            value={groupAmount(amount, wholeOnly)}
             placeholder="0"
             onChange={(e) => {
               const el = e.target;
-              const kept = (el.value.slice(0, el.selectionStart ?? el.value.length).match(/[0-9.,]/g) ?? []).length;
-              const next = cleanAmount(el.value, activeUnit === "sat").slice(0, MAX_AMOUNT_CHARS);
-              pendingCaret.current = Math.min(kept, next.length);
+              const kept = amountChars(el.value.slice(0, el.selectionStart ?? el.value.length), wholeOnly);
+              const next = cleanAmount(el.value, wholeOnly).slice(0, MAX_AMOUNT_CHARS);
+              pendingCaret.current = { kept: Math.min(kept, next.length), wholeOnly };
               setAmount(next);
               setError(null);
             }}
@@ -456,7 +456,7 @@ function Flow({
             <Chevron open={pickingUnit} />
           </button>
         ) : (
-          <span className="tn-unit is-fixed">sat</span>
+          <span className="tn-unit is-fixed">{unitLabel("sat")}</span>
         )}
       </div>
 
@@ -469,7 +469,7 @@ function Flow({
               <button
                 key={u}
                 type="button"
-                className={`tip-chip${u === activeUnit ? " is-on" : ""}`}
+                className={`tn-chip${u === activeUnit ? " is-on" : ""}`}
                 aria-pressed={u === activeUnit}
                 onClick={() => {
                   if (u !== activeUnit) {
@@ -488,7 +488,7 @@ function Flow({
               <button
                 key={p}
                 type="button"
-                className={`tip-chip${sameAmount(amount, p) ? " is-on" : ""}`}
+                className={`tn-chip${sameAmount(amount, p) ? " is-on" : ""}`}
                 aria-pressed={sameAmount(amount, p)}
                 disabled={busy}
                 onClick={() => {
@@ -496,8 +496,7 @@ function Flow({
                   setError(null);
                 }}
               >
-                {Number(p).toLocaleString(currentLocale())}
-                {activeUnit !== "sat" && ` ${SYMBOL[activeUnit]}`}
+                {shortAmount(Number(p), activeUnit)}
               </button>
             ))}
       </div>
@@ -516,19 +515,16 @@ function Flow({
         {note.length > MAX_NOTE - 30 && <span className="tn-msg-count">{MAX_NOTE - note.length}</span>}
       </label>
 
-      {error && <p className="tip-error">{error}</p>}
+      {error && <p className="tn-error">{error}</p>}
 
       {hasWallet ? (
         <>
           <a
-            className={`tip-pill tip-pill--primary tn-cta${shown ? "" : " is-disabled"}`}
+            className={`tn-cta${shown ? "" : " is-disabled"}`}
             href={spendrrHref}
             aria-disabled={!shown}
           >
-            <span className="tip-pill-icon">
-              <ArrowIcon />
-            </span>
-            <span className="tip-pill-label">{t("Zaplatit ve Spendrru")}</span>
+            {t("Zaplatit ve Spendrru")}
           </a>
           <button type="button" className="tn-textlink" disabled={busy || !shown} onClick={() => shown && void create(shown)}>
             {busy ? t("Načítám…") : t("Jinou peněženkou")}
@@ -570,14 +566,14 @@ function EndDetails({ shown }: { shown: Shown }) {
         {shown.unit === "sat" ? shown.sats.toLocaleString(currentLocale()) : shownDecimal(shown.value)} {unitLabel(shown.unit)}
         {shown.alt && <span className="tn-end-alt">{shown.alt}</span>}
       </p>
-      {shown.note && <p className="tn-quote">„{shown.note}“</p>}
+      {shown.note && <p className="tn-quote">{quoted(shown.note)}</p>}
     </>
   );
 }
 
 // The payer's message under the amount, so they see it goes with the payment.
 function NoteLine({ note }: { note: string }) {
-  return note ? <p className="tn-note-line">„{note}“</p> : null;
+  return note ? <p className="tn-note-line">{quoted(note)}</p> : null;
 }
 
 function useNow(active: boolean) {
@@ -672,11 +668,9 @@ function InvoiceView({
 
   if (paid) {
     return (
-      <div className="tn-body tn-done tn-end">
-        <p className="tip-paid">
-          {t("Zaplaceno")}
-          <span className="tip-paid-dot">.</span>
-        </p>
+      <div className="tn-body tn-end">
+        <PaidMark />
+        <p className="tn-end-title">{t("Zaplaceno")}</p>
         <EndDetails shown={shown} />
         <button type="button" className="tn-textlink tn-end-again" onClick={onAgain}>
           {t("Poslat znovu")}
@@ -687,10 +681,10 @@ function InvoiceView({
 
   if (expired) {
     return (
-      <div className="tn-body tn-done tn-end">
-        <p className="tn-expired">{t("Faktura vypršela.")}</p>
+      <div className="tn-body tn-end">
+        <p className="tn-end-title">{t("Faktura vypršela.")}</p>
         <EndDetails shown={shown} />
-        <Primary onClick={onRenew} plain className="tn-end-again">
+        <Primary onClick={onRenew} className="tn-end-again">
           {t("Vytvořit novou")}
         </Primary>
       </div>
@@ -715,8 +709,8 @@ function InvoiceView({
     <div className="tn-body">
       <ShownAmount shown={shown} />
       <NoteLine note={shown.note} />
-      <a className="tip-pill tip-pill--primary tn-cta tn-cta--plain" href={`lightning:${invoice.pr}`}>
-        <span className="tip-pill-label">{t("Otevřít v peněžence")}</span>
+      <a className="tn-cta" href={`lightning:${invoice.pr}`}>
+        {t("Otevřít v peněžence")}
       </a>
       {status}
       <p className="tn-or">{t("nebo naskenuj z jiného telefonu")}</p>
