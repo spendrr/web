@@ -942,9 +942,9 @@ async function handleFeesProxy(request: Request, env: Env): Promise<Response> {
   });
 }
 
-// Last mined block for Settings' v2 fee widget: height, timestamp, tx_count
-// and weight of the newest block, nothing else (the upstream list is ten full
-// block objects). Same shape as handleFeesProxy: shared edge cache, per-IP
+// Last mined block for Settings' network card: height, timestamp, tx_count and
+// weight of the newest block, plus `recent`, the [height, timestamp] of the
+// upstream's ten, newest first (the waits between blocks are drawn from it). Same shape as handleFeesProxy: shared edge cache, per-IP
 // limit only on a miss, one upstream fetch per isolate at a time.
 const TIP_CACHE_KEY = new Request("https://fees-cache.internal/tip");
 const TIP_CACHE_TTL_SECONDS = 30;
@@ -952,6 +952,7 @@ const tipRequestsInFlight = new Map<string, Promise<CachedResult>>();
 const bip353InFlight = new Map<string, Promise<CachedResult>>();
 const TIP_STALE_TTL_SECONDS = 15 * 60;
 const TIP_FAILURE_TTL_SECONDS = 15;
+const TIP_RECENT_BLOCKS = 10;
 
 function pickTipBlock(data: unknown): string | null {
   if (!Array.isArray(data) || data.length === 0) return null;
@@ -959,7 +960,13 @@ function pickTipBlock(data: unknown): string | null {
   const { height, timestamp, tx_count, weight } = b;
   const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   if (!ok(height) || !ok(timestamp) || !ok(tx_count) || !ok(weight)) return null;
-  return JSON.stringify({ height, timestamp, tx_count, weight });
+  // Only an unbroken run: across a missing height a wait would be two blocks long.
+  const recent: [number, number][] = [];
+  for (const item of data.slice(0, TIP_RECENT_BLOCKS) as (Record<string, unknown> | null)[]) {
+    if (!item || !ok(item.timestamp) || item.height !== (height as number) - recent.length) break;
+    recent.push([item.height, item.timestamp as number]);
+  }
+  return JSON.stringify({ height, timestamp, tx_count, weight, recent });
 }
 
 async function handleTipBlock(request: Request, env: Env): Promise<Response> {
@@ -1008,8 +1015,9 @@ async function putPublicChainJson(env: Env, key: string, value: Record<string, u
   });
 }
 
-// Fees every 2nd minute, the block every 5th: one upstream call and one write
-// each, never both in a tick unless the minutes coincide.
+// Fees on even minutes, the block on odd ones: one upstream call and one write
+// a tick. The card counts the wait since the last block, so an older copy would
+// keep counting past a block that has come.
 // The first source that answers with usable numbers.
 async function fetchPublicFees(): Promise<{ fastestFee: number; halfHourFee: number; economyFee: number } | null> {
   const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
@@ -1050,7 +1058,7 @@ export async function publishPublicChainData(env: Env, scheduledTime: number): P
     console.error("public fees write failed", e instanceof Error ? e.message : e);
   }
   try {
-    if (minute % 5 === 1) {
+    if (minute % 2 === 1) {
       for (const source of [TIP_BLOCKS_PRIMARY, TIP_BLOCKS_FALLBACK]) {
         try {
           const res = await fetch(source, { signal: upstreamSignal(FEES_FETCH_TIMEOUT_MS) });

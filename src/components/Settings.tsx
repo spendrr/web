@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { FeeEstimate, RoundFlowKind, RoundState, Vtxo, VtxoState, WalletTransaction } from "@secondts/bark";
 import {
@@ -55,18 +55,9 @@ import {
   type PendingVtxoRefresh,
 } from "../lib/maintenance/vtxoRefresh";
 import { getFiatCurrency, setFiatCurrency, type FiatCurrency } from "../lib/currency";
-import {
-  fetchOnchainFees,
-  fetchTipBlock,
-  getLastKnownFees,
-  getLastKnownTipBlock,
-  type OnchainFees,
-  type TipBlock,
-} from "../lib/send/fees";
-import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { getBackupEngineNote, getLastBackupStatus } from "../lib/backup/backup";
 import { isHapticsEnabled, isHapticsSupported, setHapticsEnabled } from "../lib/ui/haptics";
-import { useMotionOn, withViewTransition } from "../lib/ui/motion";
+import { withViewTransition } from "../lib/ui/motion";
 import {
   setChatEnabled,
   setChatPushSettings,
@@ -85,6 +76,7 @@ import { isPasswordStrong, passwordProblem } from "../lib/vault/password";
 import ChangelogSheet from "./ChangelogSheet";
 import GuideSheet from "./GuideSheet";
 import { isGuideRead, markGuideRead } from "../lib/ui/guideRead";
+import NetworkFeesWidget from "./NetworkFees";
 import SettingsPriceCard from "./SettingsPriceCard";
 import BtcPriceModal from "./BtcPriceModal";
 import {
@@ -315,179 +307,6 @@ export default function Settings({
       {section === "biometric" && <BiometricUnlock />}
       {section === "chat-settings" && <ChatSettingsPage />}
       {section === "limits" && <SpendLimitsSettings />}
-    </div>
-  );
-}
-
-// Live low/medium/high onchain fee estimates. Deliberately fetched via the
-// same-origin /api/fees/recommended proxy (src/lib/send/fees.ts, worker/index.ts)
-// rather than wallet.onchainWallet.feeRates() — that call would go through
-// the wallet Worker's single FIFO queue, which Dashboard's own background
-// refresh cycle (8s Ark watch, 30s onchain poll — still running underneath
-// even while Settings is open, see ARCHITECTURE.md) keeps busy enough that a fee
-// lookup queued behind it can lose the race against its own timeout, even
-// though the upstream API itself answers instantly. This path never touches
-// that queue. Refreshes every 30s while mounted, which is only while the
-// user is actually looking at the Settings menu — SettingsMenu unmounts on
-// navigating to any other section (see Settings.tsx's `{section === "..."
-// && ...}` branches), so this stops polling on its own the moment it's not
-// visible.
-// A typical one-input, two-output payment, for the footer's "what would a
-// payment cost now" line.
-const TYPICAL_PAYMENT_VB = 140;
-// Consensus block weight limit: the mined block's fill is weight / this.
-const MAX_BLOCK_WEIGHT = 4_000_000;
-
-// Fee rates can be fractional (sub-1 sat/vB); show one decimal only there.
-function formatFeeRate(rate: number): string {
-  return rate < 10 && !Number.isInteger(rate) ? rate.toFixed(1) : String(Math.round(rate));
-}
-
-// mempool.space-style blocks. The three tiers are drawn as pending blocks
-// whose fill is the tier's rate relative to "Vysoká" (a picture of how the
-// rates compare, not of mempool fullness, which this endpoint doesn't give);
-// the last mined block behind the dashed line is filled by its real weight.
-function NetworkFeesWidget() {
-  const t = useT();
-  const lang = useLang();
-  const motionOn = useMotionOn();
-  const [rates, setRates] = useState<OnchainFees | null>(getLastKnownFees);
-  const [tip, setTip] = useState<TipBlock | null>(getLastKnownTipBlock);
-  const [error, setError] = useState(false);
-  const [btcRate, setBtcRate] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  // Height the widget was showing before the latest tip, so only a block that
-  // actually arrived while looking plays the entrance (not the first paint).
-  const [enteringHeight, setEnteringHeight] = useState<number | null>(null);
-  const shownHeight = useRef<number | null>(tip?.height ?? null);
-  const currency = getFiatCurrency();
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      setNow(Date.now());
-      fetchOnchainFees()
-        .then((fees) => {
-          if (cancelled) return;
-          setRates(fees);
-          setError(false);
-        })
-        .catch(() => {
-          if (!cancelled) setError(true);
-        });
-      fetchTipBlock()
-        .then((block) => {
-          if (cancelled) return;
-          if (shownHeight.current !== null && block.height > shownHeight.current) setEnteringHeight(block.height);
-          shownHeight.current = block.height;
-          setTip(block);
-        })
-        .catch(() => {});
-      fetchBtcRates()
-        .then((r) => {
-          if (!cancelled) setBtcRate(r[currency]);
-        })
-        .catch(() => {});
-    };
-    load();
-    // Fees and blocks move on a scale of minutes and every poll is two Worker
-    // requests, so a minute, and none while the page is hidden (coming back
-    // loads at once).
-    const tick = () => {
-      if (!document.hidden) load();
-    };
-    const interval = setInterval(tick, 60_000);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [currency]);
-
-  if (!rates && error) {
-    return (
-      <div className="settings-group fee-widget">
-        <div className="settings-label">
-          <span>{t("Poplatky v síti")}</span>
-        </div>
-        <p className="muted small" style={{ padding: "0 16px 14px" }}>
-          {t("Nepodařilo se načíst poplatky.")}
-        </p>
-      </div>
-    );
-  }
-
-  const tiers = [
-    { label: "Nízká", rate: rates?.low, eta: "~hodiny", reco: false },
-    { label: "Střední", rate: rates?.medium, eta: "~30 min", reco: true },
-    { label: "Vysoká", rate: rates?.high, eta: "~10 min", reco: false },
-  ];
-  const high = rates?.high ?? 0;
-  const fillOf = (rate: number | undefined) =>
-    rate === undefined || high <= 0 ? 0 : Math.min(1, Math.max(0.18, rate / high));
-  const emptyPct = (fill: number) => `${Math.round((1 - fill) * 100)}%`;
-
-  const locale = localeFor(lang);
-  const paymentSats = rates ? Math.round(rates.medium * TYPICAL_PAYMENT_VB) : null;
-  const age = tip ? Math.max(0, Math.floor(now / 1000 - tip.timestamp)) : 0;
-  const ageText =
-    age < 60
-      ? tf(t("před {n} s"), { n: age })
-      : age < 3600
-        ? tf(t("před {n} min"), { n: Math.floor(age / 60) })
-        : tf(t("před {n} h"), { n: Math.floor(age / 3600) });
-  const entering = motionOn && tip !== null && tip.height === enteringHeight;
-
-  return (
-    <div className="settings-group fee-widget">
-      <div className="settings-label">
-        <span>{t("Poplatky v síti")}</span>
-      </div>
-      <div className="mp-strip">
-        <div className={`mp-row${entering ? " mp-shift" : ""}`} key={entering ? `shift-${tip!.height}` : "row"}>
-          {tiers.map((tier) => (
-            <div className={`mp-col${tier.reco ? " reco" : ""}`} key={tier.label}>
-              <div className="mp-label">{t(tier.label)}</div>
-              <div className="mp-block" style={{ "--mp-e": emptyPct(fillOf(tier.rate)) } as CSSProperties}>
-                <div className="mp-top" />
-                <div className="mp-side" />
-                <div className="mp-front">
-                  <span className="mp-fee">{tier.rate === undefined ? "…" : formatFeeRate(tier.rate)}</span>
-                  <span className="mp-unit">sat/vB</span>
-                  <span className="mp-eta">{t(tier.eta)}</span>
-                </div>
-              </div>
-            </div>
-          ))}
-          <div className="mp-divider" aria-hidden="true" />
-          {tip && (
-            <div className={`mp-col mined${entering ? " mp-enter" : ""}`} key={tip.height}>
-              <div className="mp-label">{tip.height.toLocaleString(locale)}</div>
-              <div
-                className="mp-block"
-                style={{ "--mp-e": emptyPct(Math.min(1, tip.weight / MAX_BLOCK_WEIGHT)) } as CSSProperties}
-              >
-                <div className="mp-top" />
-                <div className="mp-side" />
-                <div className="mp-front">
-                  <span className="mp-eta">{ageText}</span>
-                  <span className="mp-unit">{tip.txCount.toLocaleString(locale)} tx</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="mp-foot">
-        <span>{t("Běžná platba")}</span>
-        {paymentSats !== null && (
-          <span className="mp-foot-cost">
-            ≈ {paymentSats.toLocaleString(locale)} sat
-            {btcRate !== null && ` · ${formatFiat(satsToFiat(paymentSats, btcRate), currency)}`}
-          </span>
-        )}
-      </div>
     </div>
   );
 }

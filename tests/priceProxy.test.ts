@@ -148,13 +148,26 @@ describe("/api/fees/recommended", () => {
 });
 
 describe("/api/fees/tip", () => {
-  const BLOCKS = JSON.stringify([{ height: 900000, timestamp: 1, tx_count: 2000, weight: 4000000, extra: "x" }]);
+  const BLOCKS = JSON.stringify([
+    { height: 900000, timestamp: 900, tx_count: 2000, weight: 4000000, extra: "x" },
+    { height: 899999, timestamp: 300 },
+    { height: 899997, timestamp: 1 }, // a gap: not part of the run
+  ]);
 
   it("returns only the picked fields, cached", async () => {
     upstream = () => new Response(BLOCKS, { status: 200 });
     for (let i = 0; i < 20; i++) {
       const body = await (await get("/api/fees/tip")).json();
-      expect(body).toEqual({ height: 900000, timestamp: 1, tx_count: 2000, weight: 4000000 });
+      expect(body).toEqual({
+        height: 900000,
+        timestamp: 900,
+        tx_count: 2000,
+        weight: 4000000,
+        recent: [
+          [900000, 900],
+          [899999, 300],
+        ],
+      });
     }
     expect(upstreamCalls).toHaveLength(1);
   });
