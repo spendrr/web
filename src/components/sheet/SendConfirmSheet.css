@@ -249,11 +249,11 @@
   color: var(--text-dim);
   font-weight: 500;
 }
-.sht-send-title-ln.is-wrapped {
+.sht-send-title-ln.is-stacked {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.sht-send-title-ln.is-wrapped .sht-send-title-lndomain {
+.sht-send-title-ln.is-stacked .sht-send-title-lndomain {
   display: block;
   margin-top: 4px;
   font-size: 18px;
