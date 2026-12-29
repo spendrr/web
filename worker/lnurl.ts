@@ -25,13 +25,18 @@ export const MAX_COMMENT_CHARS = 140; // LUD-12
 // would let anyone park 20 requests on a name and switch its Lightning address
 // off for that whole time. Tracking the payment (LnLedger's p: index) keeps
 // going until the invoice's own expiry regardless.
+// Up to MAX_OPEN_PER_NAME anyone may open one. Past it, only a source holding no open invoice on the name gets one, up
+// to MAX_OPEN_PER_NAME_HARD: a handful of networks filling the name must not turn away the next payer.
 export const MAX_OPEN_PER_NAME = 20;
+export const MAX_OPEN_PER_NAME_HARD = 100;
 export const MAX_OPEN_GLOBAL = 2000;
 export const OPEN_SLOT_MS = 10 * 60 * 1000;
 // Per payer network (IPv4 address / IPv6 /64, bumpRateLimitKey) and name, so
 // one source can't take a name's whole budget on its own. Not 1: a custodial
 // wallet's users all arrive from its servers' few addresses.
 export const MAX_OPEN_PER_SOURCE_PER_NAME = 10;
+// Per payer network over all names (guardPrefix), so one source cannot fill MAX_OPEN_GLOBAL by walking names.
+export const MAX_OPEN_PER_SOURCE = 50;
 
 export interface PayRequest {
   tag: "payRequest";

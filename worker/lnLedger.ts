@@ -29,6 +29,12 @@
 //                                    Records from before this index (n:<name>:
 //                                    keys) have no owner and are in no one's
 //                                    receipts.
+//   q:<source>:<hash> { name, createdAt }  the same slot indexed by payer
+//                                    network, for the cap over all names. It
+//                                    counts only while the o: slot it points to
+//                                    exists, so closing a slot need not touch
+//                                    it; dead ones are dropped by reserve (its
+//                                    own source) and the cron (aged out)
 //   g:openCount     number          number of o: keys, kept in lockstep by
 //                                    every writer (stale-but-unpruned ones
 //                                    included, so it can lag by one cron tick)
@@ -41,7 +47,14 @@
 //   s:invoices      InvoiceOutcomes how real invoice requests to the node
 //                                    ended lately (status page)
 import { decodeBolt11Expiry } from "../src/lib/send/destination";
-import { MAX_OPEN_GLOBAL, MAX_OPEN_PER_NAME, MAX_OPEN_PER_SOURCE_PER_NAME, OPEN_SLOT_MS } from "./lnurl";
+import {
+  MAX_OPEN_GLOBAL,
+  MAX_OPEN_PER_NAME,
+  MAX_OPEN_PER_NAME_HARD,
+  MAX_OPEN_PER_SOURCE,
+  MAX_OPEN_PER_SOURCE_PER_NAME,
+  OPEN_SLOT_MS,
+} from "./lnurl";
 
 export interface LedgerStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -87,6 +100,11 @@ export interface OpenSlot {
   createdAt: number;
   // sourceKey(): a keyed hash of the payer's network, only ever compared.
   source: string;
+}
+
+interface SourceSlot {
+  name: string;
+  createdAt: number;
 }
 
 export interface PendingItem {
@@ -182,6 +200,7 @@ const pendingKey = (hash: string) => `p:${hash}`;
 const openByNameKey = (name: string, hash: string) => `o:${name}:${hash}`;
 const receiptKey = (mailboxId: string, createdAt: number, hash: string) =>
   `w:${mailboxId}:${String(createdAt).padStart(15, "0")}:${hash}`;
+const sourceSlotKey = (sourceKey: string, hash: string) => `q:${sourceKey}:${hash}`;
 const OPEN_COUNT_KEY = "g:openCount";
 const VERIFY_BUDGET_KEY = "g:verifyChecks";
 const SALT_KEY = "s:salt";
@@ -374,8 +393,9 @@ export class LnLedgerCore {
       fresh++;
       if (sourceKey !== null && value.source === sourceKey) fromSource++;
     }
-    if (fresh >= MAX_OPEN_PER_NAME) return "name-limit";
+    if (fresh >= MAX_OPEN_PER_NAME_HARD || (fresh >= MAX_OPEN_PER_NAME && fromSource > 0)) return "name-limit";
     if (fromSource >= MAX_OPEN_PER_SOURCE_PER_NAME) return "source-limit";
+    if (sourceKey !== null && (await this.openFromSource(sourceKey)) >= MAX_OPEN_PER_SOURCE) return "source-limit";
     const globalCount = (await this.storage.get<number>(OPEN_COUNT_KEY)) ?? 0;
     if (globalCount >= MAX_OPEN_GLOBAL) return "global-limit";
     return null;
@@ -412,6 +432,7 @@ export class LnLedgerCore {
     // the cap.
     const sourceKey = (await this.sourceKey(input.source)) as string;
     await this.pruneStaleSlots(`o:${input.name}:`);
+    await this.pruneSourceSlots(sourceKey);
     const error = await this.budgetError(input.name, input.source, true);
     if (error !== null) return { ok: false, error };
 
@@ -436,6 +457,7 @@ export class LnLedgerCore {
         createdAt: now,
         source: sourceKey,
       } satisfies OpenSlot),
+      this.storage.put(sourceSlotKey(sourceKey, input.hash), { name: input.name, createdAt: now }),
       this.storage.put(receiptKey(input.mailboxId, now, input.hash), 1),
       this.storage.put(OPEN_COUNT_KEY, globalCount + 1),
     ]);
@@ -491,9 +513,39 @@ export class LnLedgerCore {
     return stale.length;
   }
 
+  // The source's open invoices over all names: its q: entries that are fresh and whose slot is still there.
+  private async openFromSource(sourceKey: string): Promise<number> {
+    const now = this.now();
+    const entries = await this.storage.list<SourceSlot>({ prefix: `q:${sourceKey}:`, limit: 1000 });
+    let open = 0;
+    for (const [key, entry] of entries) {
+      if (entry.createdAt <= now - OPEN_SLOT_MS) continue;
+      const hash = key.slice(key.lastIndexOf(":") + 1);
+      if ((await this.storage.get(openByNameKey(entry.name, hash))) !== undefined) open++;
+      if (open >= MAX_OPEN_PER_SOURCE) break;
+    }
+    return open;
+  }
+
+  // Drops q: entries that no longer count: aged out, or their slot closed.
+  private async pruneSourceSlots(sourceKey?: string): Promise<void> {
+    const now = this.now();
+    const prefix = sourceKey === undefined ? "q:" : `q:${sourceKey}:`;
+    const entries = await this.storage.list<SourceSlot>({ prefix, limit: 1000 });
+    for (const [key, entry] of entries) {
+      const hash = key.slice(key.lastIndexOf(":") + 1);
+      // The cron (every source) goes by age alone, so it costs no read per entry.
+      const dead =
+        entry.createdAt <= now - OPEN_SLOT_MS ||
+        (sourceKey !== undefined && (await this.storage.get(openByNameKey(entry.name, hash))) === undefined);
+      if (dead) await this.storage.delete(key);
+    }
+  }
+
   // Cron: frees the global budget held by slots that aged out without their
   // invoice settling or expiring (which, for an unpaid invoice, is the norm).
   async pruneSlots(): Promise<number> {
+    await this.pruneSourceSlots();
     return this.pruneStaleSlots("o:");
   }
 

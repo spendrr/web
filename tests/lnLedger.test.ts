@@ -4,6 +4,8 @@ import {
   classifyBarkdStatus,
   MAX_OPEN_GLOBAL,
   MAX_OPEN_PER_NAME,
+  MAX_OPEN_PER_NAME_HARD,
+  MAX_OPEN_PER_SOURCE,
   MAX_OPEN_PER_SOURCE_PER_NAME,
   OPEN_SLOT_MS,
 } from "../worker/lnurl";
@@ -50,6 +52,8 @@ class MemoryStorage implements LedgerStorage {
     return out;
   }
 }
+
+const HOLDER = "10.9.9.9";
 
 function setup() {
   let t = 1_000_000;
@@ -101,18 +105,48 @@ describe("LnLedgerCore.reserve", () => {
     expect(again).toEqual({ ok: false, error: "exists" });
   });
 
-  it("enforces the per-name open cap", async () => {
+  it("past the per-name cap only a source with no open invoice on the name gets one", async () => {
     const { core } = setup();
-    for (let i = 0; i < MAX_OPEN_PER_NAME; i++) {
-      const result = await core.reserve(invoice(hashOf(i)));
-      expect(result.ok).toBe(true);
-    }
-    const overLimit = await core.reserve(invoice(hashOf(0xff)));
-    expect(overLimit).toEqual({ ok: false, error: "name-limit" });
+    expect((await core.reserve(invoice(hashOf(0), "pavel", HOLDER))).ok).toBe(true);
+    for (let i = 1; i < MAX_OPEN_PER_NAME; i++) expect((await core.reserve(invoice(hashOf(i)))).ok).toBe(true);
+    expect(await core.reserve(invoice(hashOf(0xff), "pavel", HOLDER))).toEqual({ ok: false, error: "name-limit" });
+
+    expect((await core.reserve(invoice(hashOf(0xfd), "pavel", "8.8.8.8"))).ok).toBe(true);
+    expect(await core.reserve(invoice(hashOf(0xfc), "pavel", "8.8.8.8"))).toEqual({ ok: false, error: "name-limit" });
 
     // A different name is unaffected by pavel's cap.
-    const other = await core.reserve(invoice(hashOf(0xfe), "jana"));
-    expect(other.ok).toBe(true);
+    expect((await core.reserve(invoice(hashOf(0xfe), "jana", HOLDER))).ok).toBe(true);
+  });
+
+  it("refuses everybody at the hard per-name cap", async () => {
+    const { core } = setup();
+    for (let i = 0; i < MAX_OPEN_PER_NAME_HARD; i++) expect((await core.reserve(invoice(hashOf(i)))).ok).toBe(true);
+    expect(await core.reserve(invoice(hashOf(0xfff), "pavel", "8.8.8.8"))).toEqual({ ok: false, error: "name-limit" });
+  });
+
+  it("caps one source over all names, and a paid invoice frees its place", async () => {
+    const { core, advance } = setup();
+    for (let i = 0; i < MAX_OPEN_PER_SOURCE; i++) {
+      expect((await core.reserve(invoice(hashOf(i), `name${i}`, HOLDER))).ok).toBe(true);
+    }
+    expect(await core.reserve(invoice(hashOf(0xff), "pavel", HOLDER))).toEqual({ ok: false, error: "source-limit" });
+    expect((await core.reserve(invoice(hashOf(0xfe), "pavel", "8.8.8.8"))).ok).toBe(true);
+
+    await core.settle(hashOf(0), "preimage".padEnd(64, "0"));
+    expect((await core.reserve(invoice(hashOf(0xfd), "pavel", HOLDER))).ok).toBe(true);
+
+    advance(OPEN_SLOT_MS + 1);
+    expect(await core.precheck("pavel", HOLDER)).toEqual({ ok: true });
+  });
+
+  it("the cron drops aged entries of the per-source index", async () => {
+    const { core, storage, advance } = setup();
+    await core.reserve(invoice(hashOf(1), "pavel", HOLDER));
+    const indexed = () => [...storage.data.keys()].filter((k) => k.startsWith("q:")).length;
+    expect(indexed()).toBe(1);
+    advance(OPEN_SLOT_MS + 1);
+    await core.pruneSlots();
+    expect(indexed()).toBe(0);
   });
 
   it("caps one source per name, without touching other sources or names", async () => {
@@ -127,11 +161,12 @@ describe("LnLedgerCore.reserve", () => {
 
   it("a slot stops counting after OPEN_SLOT_MS even though the invoice is still pending", async () => {
     const { core, advance } = setup();
-    for (let i = 0; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
-    expect(await core.precheck("pavel", "9.9.9.9")).toEqual({ ok: false, error: "name-limit" });
+    await core.reserve(invoice(hashOf(0), "pavel", HOLDER));
+    for (let i = 1; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
+    expect(await core.precheck("pavel", HOLDER)).toEqual({ ok: false, error: "name-limit" });
 
     advance(OPEN_SLOT_MS + 1);
-    expect(await core.precheck("pavel", "9.9.9.9")).toEqual({ ok: true });
+    expect(await core.precheck("pavel", HOLDER)).toEqual({ ok: true });
     expect((await core.reserve(invoice(hashOf(0xff)))).ok).toBe(true);
     // Tracking is untouched: every one of them is still waiting for payment.
     expect((await core.status(hashOf(0)))?.state).toBe("pending");
@@ -187,18 +222,20 @@ describe("LnLedgerCore.precheck", () => {
 
   it("reports the same limit a real reserve would hit", async () => {
     const { core } = setup();
-    for (let i = 0; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
-    expect(await core.precheck("pavel", "1.2.3.4")).toEqual({ ok: false, error: "name-limit" });
+    await core.reserve(invoice(hashOf(0), "pavel", HOLDER));
+    for (let i = 1; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
+    expect(await core.precheck("pavel", HOLDER)).toEqual({ ok: false, error: "name-limit" });
   });
 });
 
 describe("LnLedgerCore.settle / expire", () => {
   it("settling frees the open-name slot", async () => {
     const { core } = setup();
-    for (let i = 0; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
+    await core.reserve(invoice(hashOf(0), "pavel", HOLDER));
+    for (let i = 1; i < MAX_OPEN_PER_NAME; i++) await core.reserve(invoice(hashOf(i)));
     const settled = await core.settle(hashOf(0), "preimage".padEnd(64, "0"));
     expect(settled?.state).toBe("settled");
-    expect(await core.precheck("pavel", "1.2.3.4")).toEqual({ ok: true });
+    expect(await core.precheck("pavel", HOLDER)).toEqual({ ok: true });
   });
 
   it("settling twice is a no-op success (idempotent)", async () => {
