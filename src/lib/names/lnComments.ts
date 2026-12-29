@@ -5,8 +5,10 @@
 // invoice is paid), with no Lightning hash on it, so a receipt is tied to a
 // movement by amount and time.
 //
-// The app fetches the messages by itself: after an unlock and after an incoming
-// payment (useLnCommentSync, messages the payment detail then finds here). One
+// The app fetches the messages by itself: after an unlock and some time after an
+// incoming payment (useLnCommentSync, messages the payment detail then finds here),
+// never right after one: next to the payer's lookup of a @name, a request at that
+// moment would tell our server who was paid by whom. One
 // answer settles every payment that was waiting, "none" included, and is kept on
 // this device by movement id, so a payment costs one request, ever. A failed ask
 // settles nothing and is repeated later; nothing in the app waits for it.
@@ -15,6 +17,7 @@ import type { Movement } from "@secondts/bark";
 import { isRefreshMovement } from "../maintenance/refreshHistory";
 import { openReceipts, receiptPublicKey, type WalletClient } from "../wallet/bark";
 import { fetchLnaddrReceipts, fetchMyName, ReceiptsUnavailable, type LnReceipt } from "./names";
+import { knownPayers, onPayersChange, payerOf, type Payer } from "./payerNotes";
 import { getCachedName, hasHandleFlag, setCachedName, setHasHandle } from "./nameTouch";
 
 export const LN_COMMENTS_KEY = "btc-wallet-ln-comments";
@@ -43,6 +46,9 @@ export const LN_YOUNG_MS = 10 * 60 * 1000;
 export const LN_AGAIN_MS = 2 * 60 * 1000;
 // Several payments often come together: one ask for them all.
 export const LN_GATHER_MS = 2_000;
+// How long a payment is kept from our server: at random between the two, so the ask does not say when it came.
+export const LN_QUIET_MIN_MS = 5 * 60 * 1000;
+export const LN_QUIET_MAX_MS = 30 * 60 * 1000;
 // After an ask that failed: a minute, then three times as long each time.
 export const LN_RETRY_MS = 60 * 1000;
 export const LN_RETRY_MAX_MS = 60 * 60 * 1000;
@@ -61,6 +67,11 @@ export function isLnAddressCandidate(m: Movement): boolean {
     !m.lightningInvoice &&
     !isRefreshMovement(m)
   );
+}
+
+// The payments a message may belong to. One whose payer left their @name came over Ark, not over the Lightning address.
+export function lnCandidates(history: readonly Movement[], payers: Readonly<Record<string, Payer>>): LnMovement[] {
+  return history.filter((m) => isLnAddressCandidate(m) && !payerOf(m, payers)).map(lnMovementOf);
 }
 
 export function lnMovementOf(m: Movement): LnMovement {
@@ -212,6 +223,23 @@ function waitingOf(movements: readonly LnMovement[], storage: Storage): LnMoveme
   return movements.filter((m) => lookUp(known, m.id) === undefined);
 }
 
+// By movement id: when it may be asked about by itself. Kept for the session, so that a new payment does not draw again.
+const quietUntil = new Map<number, number>();
+
+// How long until the first of these may be asked about (ms); the others go with it.
+export function quietFor(waiting: readonly LnMovement[], now: number): number {
+  let first = Infinity;
+  for (const m of waiting) {
+    let at = quietUntil.get(m.id);
+    if (at === undefined) {
+      at = Math.min(m.atMs, now) + LN_QUIET_MIN_MS + Math.random() * (LN_QUIET_MAX_MS - LN_QUIET_MIN_MS);
+      quietUntil.set(m.id, at);
+    }
+    first = Math.min(first, at);
+  }
+  return Number.isFinite(first) ? Math.max(0, first - now) : 0;
+}
+
 // Asks once and settles every waiting movement. All movements take part in the
 // matching: one already settled keeps its receipt from another of the same amount.
 async function askAndSettle(movements: readonly LnMovement[], fetcher: ReceiptFetcher, key: string | undefined, storage: Storage, now: number): Promise<void> {
@@ -286,6 +314,7 @@ export async function loadLnComment(
 
 export function clearLnComments(storage: Storage = localStorage): void {
   epoch++;
+  quietUntil.clear();
   for (const key of [LN_COMMENTS_KEY, LN_ASKED_KEY]) {
     try {
       storage.removeItem(key);
@@ -317,7 +346,8 @@ let ownFails = 0;
 // Fetches the messages while the app is open, for every wallet with a Lightning address. `on`: what the device knows
 // about it, undefined when it does not.
 export function useLnCommentSync(wallet: WalletClient, address: string | null, on: boolean | undefined, history: readonly Movement[]): void {
-  const movements = useMemo(() => (on === false ? [] : history.filter(isLnAddressCandidate).map(lnMovementOf)), [on, history]);
+  const payers = useSyncExternalStore(onPayersChange, knownPayers);
+  const movements = useMemo(() => (on === false ? [] : lnCandidates(history, payers)), [on, history, payers]);
   useEffect(() => {
     if (!address) return;
     if (on === false) {
@@ -334,13 +364,20 @@ export function useLnCommentSync(wallet: WalletClient, address: string | null, o
       if (cancelled || navigator.onLine === false) return;
       const again = await oneAtATime(async () => {
         if (cancelled) return null;
+        const waiting = waitingOf(movements, localStorage);
+        const quiet = quietFor(waiting, Date.now());
+        const nameless = on === undefined && !hasHandleFlag();
         // A wallet nobody has paid has no reason to ask whether it has a name.
-        if (on === undefined && !hasHandleFlag() && waitingOf(movements, localStorage).length === 0) return null;
-        if (!(await hasLnAddress(wallet, address))) return null;
+        if (nameless && waiting.length === 0) return null;
+        // Nothing here may be asked because of a payment that has just come, a repeat of something that failed included.
+        if (quiet > 0 && (nameless || ownFails > 0)) return quiet;
         const key = await receiptPublicKey();
+        // The key is given at the start, whatever waits.
+        if (quiet > 0 && loadAsked(localStorage).key === key) return quiet;
+        if (!(await hasLnAddress(wallet, address))) return null;
         const next = await syncLnComments(movements, (from) => fetchLnaddrReceipts(wallet, { key, open: openReceipts }, from), key);
         ownFails = 0;
-        return next;
+        return next === null ? null : Math.max(next, quietFor(waitingOf(movements, localStorage), Date.now()));
       }).catch(() => retryDelay(++ownFails));
       if (!cancelled && again !== null) timer = window.setTimeout(run, again);
     };
@@ -359,7 +396,7 @@ export function useLnCommentSync(wallet: WalletClient, address: string | null, o
 }
 
 // The comment for an incoming payment, or null. `target` undefined (not such a payment) never asks. Usually the
-// background sync has it already. Asked here only for a wallet with a @name: without one there is no Lightning address,
+// background sync has it already; opening the payment before that asks at once. Asked here only for a wallet with a @name: without one there is no Lightning address,
 // and opening a payment must not cost everybody a request.
 export function useLnComment(wallet: WalletClient, target: LnMovement | undefined, candidates: readonly LnMovement[]): string | null {
   const id = target?.id;

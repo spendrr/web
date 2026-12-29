@@ -150,7 +150,7 @@ The build must stay reproducible (no timestamps or machine values).
   fallback made a relay outage cost the whole DO budget); a relay outage alerts via `RELAY_HEALTHCHECK_PING_URL`.
   `worker/mailboxProto.ts` is shared with the relay: no imports.
 - Payer names (`payerNotes.ts`, `chat/payerNote.ts`): who paid a @name travels between the two wallets only. Never let
-  either side ask our server for it because of a payment (Lightning receipts still do, above): the name comes signed by the registry
+  either side ask our server anything because of a payment: the name comes signed by the registry
   (`nameCert.ts`, lifetime at most `NAME_QUARANTINE_MS`) and is checked on the device. Envelopes use their own
   connections to relays outside `CHAT_RELAYS`, under a label from the spent coin (`wallet/coinSecret.ts`, whose parser
   follows bark's VTXO encoding: run `scripts/dev/coin-secret-wasm-check.mjs` on an SDK bump).
@@ -164,7 +164,8 @@ The build must stay reproducible (no timestamps or machine values).
   (`src/lib/names/receiptSeal.ts`, key from the seed in `receiptKey.ts`, secret only in the wallet worker) and deleted
   after `RECEIPT_DAYS`; an invoice is answered for a day after it was paid or ran out. Never store a payer's words
   readable for an owner whose key is known. Records without `v` are older: nothing deletes or seals them. The app
-  fetches messages by itself, one request per payment (`lnComments.ts`), never one per opening.
+  fetches messages by itself, one request per payment (`lnComments.ts`), never one per opening, and at a random time
+  after it (`LN_QUIET_MIN_MS`, `LN_QUIET_MAX_MS`): never add a request to our server that a new payment sets off at once.
 
 ## Conventions
 

@@ -6,12 +6,16 @@ import {
   LN_COMMENTS_KEY,
   LN_COMMENTS_MAX,
   LN_NONE_MAX,
+  LN_QUIET_MAX_MS,
+  LN_QUIET_MIN_MS,
   LN_RETRY_MAX_MS,
   LN_RETRY_MS,
   cachedLnComment,
   clearLnComments,
+  lnCandidates,
   loadLnComment,
   matchLnComments,
+  quietFor,
   syncLnComments,
 } from "../src/lib/names/lnComments";
 import { ReceiptsUnavailable, type LnReceipt } from "../src/lib/names/names";
@@ -239,5 +243,35 @@ describe("syncLnComments", () => {
     answer([rc(1000, T, "díky")]);
     expect(await Promise.all(both)).toEqual(["díky", "díky"]);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("keeping the ask away from the payment", () => {
+  beforeEach(() => clearLnComments(memStorage()));
+
+  it("waits a random time, the same one however often it is looked at", () => {
+    const waits = Array.from({ length: 200 }, (_, id) => quietFor([mv(id, 1000, T)], T));
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(LN_QUIET_MIN_MS);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(LN_QUIET_MAX_MS);
+    expect(new Set(waits).size).toBeGreaterThan(150);
+    expect(quietFor([mv(0, 1000, T)], T + MIN)).toBe(waits[0] - MIN);
+  });
+
+  it("a new payment neither hurries nor puts off the ask for an older one", () => {
+    const first = quietFor([mv(1, 1000, T)], T);
+    const later = T + first - 1000;
+    expect(quietFor([mv(1, 1000, T), mv(2, 1000, later)], later)).toBe(1000);
+  });
+
+  it("does not wait with a payment from an earlier session, nor for a clock that jumped", () => {
+    expect(quietFor([mv(1, 1000, T - DAY)], T)).toBe(0);
+    expect(quietFor([], T)).toBe(0);
+    expect(quietFor([mv(2, 1000, T + 400 * DAY)], T)).toBeLessThanOrEqual(LN_QUIET_MAX_MS);
+  });
+
+  it("leaves out a payment whose payer is known by @name", () => {
+    const m = (id: number) =>
+      ({ id, effectiveBalanceSats: 1000, subsystemName: "bark.arkoor", subsystemKind: "receive", outputVtxoIds: [`c${id}:0`], createdAt: new Date(T).toISOString(), metadataJson: "{}", inputVtxoIds: [] }) as never;
+    expect(lnCandidates([m(1), m(2)], { "c1:0": { name: "alice", address: "a", chatPubkey: "b" } }).map((x) => x.id)).toEqual([2]);
   });
 });

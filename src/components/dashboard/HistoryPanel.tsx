@@ -24,7 +24,7 @@ import {
 import { useDesignVersion } from "../../lib/ui/designVersion";
 import { Screen, Sheet, useSheetClose } from "../sheet/PaySheet";
 import { amountScaleClass } from "../../lib/ui/amountScale";
-import { isLnAddressCandidate, lnMovementOf, useLnComment } from "../../lib/names/lnComments";
+import { isLnAddressCandidate, lnCandidates, lnMovementOf, useLnComment } from "../../lib/names/lnComments";
 import { usePayerNames } from "../../lib/names/usePayerNames";
 import { payerOf } from "../../lib/names/payerNotes";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
@@ -883,8 +883,10 @@ function TxDetailModal({
   // A message the payer attached to a Lightning-address payment. That
   // payment arrives as a plain Ark receive, so it is found by amount and time
   // among the incoming ones. Usually already on the device (useLnCommentSync).
-  const lnCandidates = useMemo(() => (history ?? []).filter(isLnAddressCandidate).map(lnMovementOf), [history]);
-  const lnComment = useLnComment(wallet, isLnAddressCandidate(m) ? lnMovementOf(m) : undefined, lnCandidates);
+  // One whose payer is known by @name was no such payment: nothing to ask about.
+  const payers = usePayerNames();
+  const candidates = useMemo(() => lnCandidates(history ?? [], payers), [history, payers]);
+  const lnComment = useLnComment(wallet, isLnAddressCandidate(m) && !payerOf(m, payers) ? lnMovementOf(m) : undefined, candidates);
   const noAddresses = LIGHTNING_KINDS.has(movementKind(m)) || !!m.lightningInvoice;
   const sentTo = noAddresses ? [] : m.sentToAddresses;
   // This wallet's own address, not the sender's.
@@ -897,7 +899,6 @@ function TxDetailModal({
   const onchainDetail = useOnchainTxDetail(wallet, onchainTxid, isOnchainKind);
   // A payment is titled by its direction (PAYMENT_KINDS).
   const isPayment = PAYMENT_KINDS.has(movementKind(m)) && !isRefreshMovement(m);
-  const payers = usePayerNames();
   const person = isPayment && !noAddresses ? paymentPerson(m, chatInfo, contacts, undefined, payerOf(m, payers)) : null;
   const title =
     isRefreshMovement(m)

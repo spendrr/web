@@ -62,7 +62,16 @@ async function names(wallet, label) {
       const r = await registry.setChatPubkey(b.mailboxId, b.chatPubkey);
       return r.ok ? json(200, r) : json(404, r);
     }
+    if (path === "ln") {
+      const r = await registry.setLnAddress(b.mailboxId, b.enabled);
+      return r.ok ? json(200, r) : json(404, r);
+    }
     return json(404, {});
+  });
+  // What the app asks by itself about its Lightning address, for messages. None here.
+  await wallet.context.route("**/api/lnaddr/receipts", async (route) => {
+    heard[label].push("POST receipts");
+    return route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
   });
 }
 
@@ -74,6 +83,14 @@ async function claim(page, name) {
   await page.getByText("Jméno je volné.").waitFor({ timeout: 10_000 });
   await page.getByRole("button", { name: "Uložit jméno" }).click();
   await page.getByText(`${name}@spendrr.app`).first().waitFor({ timeout: 15_000 });
+  // With the Lightning address on, as most have it: the app then asks us for messages by itself.
+  const on = page.getByRole("button", { name: "Zapnout", exact: true });
+  await page.waitForTimeout(600);
+  if (!(await on.isVisible())) await page.getByRole("switch", { name: "Lightning adresa" }).click();
+  await on.click();
+  await on.waitFor({ state: "detached", timeout: 10_000 });
+  // The weekly check of the own name comes 30 s after opening, by the clock: done, so that it does not meet a payment.
+  await page.evaluate((k) => localStorage.setItem(k, String(Date.now())), "btc-wallet-handle-touched-v5");
   await page.getByRole("button", { name: "Zavřít" }).first().click();
   await page.locator(".sht-backdrop").waitFor({ state: "detached", timeout: 5_000 });
 }
@@ -124,6 +141,8 @@ try {
   current = a.page;
   // So that its absence below means something.
   assert(heard.A.includes("GET name-key.json") && heard.B.includes("GET name-key.json"), "the key is read at the start");
+  while (Date.now() < end && ![heard.A, heard.B].every((h) => h.includes("POST receipts"))) await a.page.waitForTimeout(300);
+  assert(heard.A.includes("POST receipts") && heard.B.includes("POST receipts"), "messages are asked for at the start");
   heard.B.length = 0;
   heard.A.length = 0;
   await payName(a.page, "@bobby", 5_000);
@@ -138,6 +157,7 @@ try {
   step(`our server heard, A: ${heard.A.join(", ") || "nothing"}; B: ${heard.B.join(", ") || "nothing"}`);
   // The name to pay is looked up; nothing else around a payment may reach us, or the two could be lined up by time.
   assert(heard.A.every((h) => h === "GET bobby") && heard.B.length === 0, "a payment must be quiet");
+  assert([...data].every(([k, v]) => !k.startsWith("n:") || v.lnAddress), "with the Lightning address on, or the above means less");
 
   // Off in Settings: the next payment comes without a name.
   current = a.page;
@@ -158,6 +178,9 @@ try {
   step(`B sees: ${after.join(" | ")}`);
   assert(after.some((x) => x.includes("7 000") && x.includes("Přijato")), "switched off, the payment has no name");
   assert(after.some((x) => x.includes("5 000") && x.includes("@alice")), "the earlier name stays");
+  // Ten seconds after a payment with no name to it, which may have come over the Lightning address.
+  step(`our server heard since, B: ${heard.B.join(", ") || "nothing"}`);
+  assert(heard.B.length === 0, "a payment without a name must be quiet too");
   failOnPageProblems();
   console.log("PASS");
 } catch (e) {
