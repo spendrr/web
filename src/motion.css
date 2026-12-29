@@ -143,18 +143,18 @@
    as is (its CSS animation keeps running), the old one is dropped unless the
    toast is gone in the new state, where it fades out. Only one of the three
    island render sites in Dashboard is ever mounted at a time. */
-:root:is([data-nav-dir], [data-scan-lock]) .toast-island-wrap {
+:root:is([data-nav-dir], [data-scan-lock], [data-unlock-flight]) .toast-island-wrap {
   view-transition-name: toast-island;
 }
-:root:is([data-nav-dir], [data-scan-lock])::view-transition-group(toast-island),
-:root:is([data-nav-dir], [data-scan-lock])::view-transition-new(toast-island) {
+:root:is([data-nav-dir], [data-scan-lock], [data-unlock-flight])::view-transition-group(toast-island),
+:root:is([data-nav-dir], [data-scan-lock], [data-unlock-flight])::view-transition-new(toast-island) {
   animation: none;
 }
-:root:is([data-nav-dir], [data-scan-lock])::view-transition-old(toast-island) {
+:root:is([data-nav-dir], [data-scan-lock], [data-unlock-flight])::view-transition-old(toast-island) {
   animation: none;
   opacity: 0;
 }
-:root:is([data-nav-dir], [data-scan-lock])::view-transition-old(toast-island):only-child {
+:root:is([data-nav-dir], [data-scan-lock], [data-unlock-flight])::view-transition-old(toast-island):only-child {
   opacity: 1;
   animation: 150ms ease both motion-fade-out;
 }

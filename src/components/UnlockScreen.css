@@ -316,6 +316,12 @@
   animation-timing-function: var(--ease-morph);
 }
 
+/* An island that comes during the flight starts when it is over, not under the avatar (unlockFlight.ts). */
+:root[data-unlock-flight="ready"] .toast-island-wrap:not([data-layered]) .toast-island {
+  animation: none;
+  opacity: 0;
+}
+
 /* The rest of one screen goes before the other comes: the two never show through each other. */
 :root[data-unlock-flight]::view-transition {
   background: var(--bg);
