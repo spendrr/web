@@ -34,7 +34,7 @@ describe("fetchLnaddrReceipts", () => {
     const open = vi.fn(async (_mailbox: string, sealed: { note: string }[]) =>
       sealed.map(({ note }) =>
         note === "n1"
-          ? { note: { sats: 1000, at: 1, comment: "díky" }, paid: { at: 2 } }
+          ? { note: { sats: 1000, at: 1, comment: "díky", payer: { name: "Alice", email: "x", identifier: 5 } }, paid: { at: 2 } }
           : note === "n2"
             ? { note: { sats: 2000, at: 3, comment: null }, paid: null }
             : note === "strange"
@@ -44,7 +44,7 @@ describe("fetchLnaddrReceipts", () => {
     );
     expect(await fetchLnaddrReceipts(wallet, { key: KEY, open }, 77)).toEqual([
       { amountSats: 5, at: 20, settled: true, comment: "čitelná" },
-      { amountSats: 1000, at: 2, settled: true, comment: "díky" },
+      { amountSats: 1000, at: 2, settled: true, comment: "díky", payer: { name: "Alice" } },
       { amountSats: 2000, at: 3, settled: false, comment: null },
     ]);
     expect(open.mock.calls[0][0]).toBe(MAILBOX);

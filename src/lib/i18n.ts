@@ -277,6 +277,8 @@ const DICT: Record<string, string> = {
     "The wallet restarted. Your data is fine, just unlock it.",
   "Nedokončeno": "Unfinished",
   "Čeká na vyzvednutí": "Awaiting claim",
+  "neověřeno": "not verified",
+  "Odesílatel": "From",
   "Čeká, neověřeno": "Waiting, unverified",
   "Nejspíš vyzvednuto": "Probably claimed",
   "Vráceno tobě": "Returned to you",

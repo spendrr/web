@@ -2419,6 +2419,22 @@ button.qr-torch-a11y {
   overflow-wrap: anywhere;
 }
 
+/* Who paid over Lightning, in the payer's own words. */
+.txd-payer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.txd-payer-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
 /* Money out is not an error: red is left for a payment that failed. */
 .txd-amount--in .txd-amount-num {
   color: var(--success);

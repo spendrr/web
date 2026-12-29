@@ -12,15 +12,23 @@
 // answer settles every payment that was waiting, "none" included, and is kept on
 // this device by movement id, so a payment costs one request, ever. A failed ask
 // settles nothing and is repeated later; nothing in the app waits for it.
+//
+// Who paid (LUD-18) comes in the same envelope, in the payer's own words. A message on the wrong payment is a riddle, a
+// name on the wrong payment is a lie, so a name needs more than the best match: see surePairs.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { Movement } from "@secondts/bark";
 import { isRefreshMovement } from "../maintenance/refreshHistory";
 import { openReceipts, receiptPublicKey, type WalletClient } from "../wallet/bark";
-import { fetchLnaddrReceipts, fetchMyName, ReceiptsUnavailable, type LnReceipt } from "./names";
+import { fetchLnaddrReceipts, fetchMyName, readLnPayer, ReceiptsUnavailable, type LnReceipt } from "./names";
+import type { LnPayer } from "./receiptSeal";
 import { knownPayers, onPayersChange, payerOf, type Payer } from "./payerNotes";
 import { getCachedName, hasHandleFlag, setCachedName, setHasHandle } from "./nameTouch";
 
 export const LN_COMMENTS_KEY = "btc-wallet-ln-comments";
+// By movement id: who the payer said they were. null: known only from an invoice not seen paid yet, or paid a moment
+// ago; asked again.
+export const LN_PAYERS_KEY = "btc-wallet-ln-payers";
+export const LN_PAYERS_MAX = 500;
 // What the server was last asked, apart from the messages themselves.
 export const LN_ASKED_KEY = "btc-wallet-ln-asked";
 // Oldest entries go first, messages and "none" each on their own, so a long
@@ -125,6 +133,75 @@ function pairUp(movements: readonly LnMovement[], receipts: readonly LnReceipt[]
   return out;
 }
 
+// A payment that reached an open wallet does so within seconds; this much a phone's clock may be behind the node's.
+const NAME_SOON_MS = 2 * 60 * 1000;
+const NAME_SLACK_MS = 60 * 1000;
+// Another payment, or another receipt, of the same amount this near, and it could be either.
+const NAME_ALONE_MS = 10 * 60 * 1000;
+
+// The pairs a name may be shown for. Only paid receipts: anybody can open an invoice under any name. First the payments
+// that came right after theirs with no other of that amount around, oldest first: a receipt still without its payment
+// keeps every later one from being sure, as the wallet may have been closed and that payment be its own. Then what is
+// left, where only one fits one. `movements` must hold every payment that could be meant, or alone means nothing.
+export function surePairs(movements: readonly LnMovement[], receipts: readonly LnReceipt[]): Map<number, LnReceipt> {
+  const sure = new Map<number, LnReceipt>();
+  const near = (m: LnMovement, r: LnReceipt) => Math.abs(m.atMs - r.at) <= NAME_ALONE_MS;
+  const possible = (m: LnMovement, r: LnReceipt) => m.atMs - r.at >= -CLOCK_SLACK_MS && m.atMs - r.at <= LN_MATCH_WINDOW_MS;
+  for (const sats of new Set(receipts.map((r) => r.amountSats))) {
+    const paid = receipts.filter((r) => r.amountSats === sats && r.settled).sort((a, b) => a.at - b.at);
+    const ms = new Set(movements.filter((m) => m.sats === sats));
+    const rs = new Set(paid);
+    for (const r of paid) {
+      const [m, other] = [...ms].filter((x) => near(x, r));
+      if (!m || other || m.atMs - r.at < -NAME_SLACK_MS || m.atMs - r.at > NAME_SOON_MS) continue;
+      if ([...rs].some((o) => o !== r && (near(m, o) || possible(m, o)))) continue;
+      sure.set(m.id, r);
+      ms.delete(m);
+      rs.delete(r);
+    }
+    for (const r of rs) {
+      const [m, other] = [...ms].filter((x) => possible(x, r));
+      if (!m || other || m.atMs < r.at - NAME_SLACK_MS) continue;
+      if ([...rs].every((o) => o === r || !possible(m, o))) sure.set(m.id, r);
+    }
+  }
+  return sure;
+}
+
+type Payers = Record<string, LnPayer | null>;
+let shownPayers: Payers | null = null;
+
+function loadPayers(storage: Storage): Payers {
+  const out: Payers = {};
+  try {
+    const v: unknown = JSON.parse(storage.getItem(LN_PAYERS_KEY) ?? "null");
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return out;
+    for (const [id, p] of Object.entries(v)) {
+      const payer = p === null ? null : readLnPayer(p);
+      if (/^\d+$/.test(id) && payer !== undefined) out[id] = payer;
+    }
+  } catch {
+    // Unreadable: no names.
+  }
+  return out;
+}
+
+function savePayers(storage: Storage, payers: Payers): void {
+  const kept = Object.entries(payers).sort((a, b) => Number(b[0]) - Number(a[0])).slice(0, LN_PAYERS_MAX);
+  try {
+    if (kept.length === 0) storage.removeItem(LN_PAYERS_KEY);
+    else storage.setItem(LN_PAYERS_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // Storage full or blocked: this payment stays without a name.
+  }
+  shownPayers = null;
+}
+
+// Who the payers of this wallet's Lightning payments said they were, by movement id.
+export function useLnPayers(): Readonly<Payers> {
+  return useSyncExternalStore(subscribe, () => (shownPayers ??= loadPayers(localStorage)));
+}
+
 // By movement id; "" is "none". `dropped`: the newest id that no longer fits. Whatever is missing up to there was
 // asked about once, and must not read as waiting: a long history would make the app ask without end.
 type Known = { by: Map<number, string>; dropped: number };
@@ -220,7 +297,8 @@ function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
 
 function waitingOf(movements: readonly LnMovement[], storage: Storage): LnMovement[] {
   const known = load(storage);
-  return movements.filter((m) => lookUp(known, m.id) === undefined);
+  const payers = loadPayers(storage);
+  return movements.filter((m) => lookUp(known, m.id) === undefined || payers[m.id] === null);
 }
 
 // By movement id: when it may be asked about by itself. Kept for the session, so that a new payment does not draw again.
@@ -252,6 +330,26 @@ async function askAndSettle(movements: readonly LnMovement[], fetcher: ReceiptFe
   if (started !== epoch) return;
   const matched = pairUp(movements, receipts);
   const known = load(storage);
+  const payers = loadPayers(storage);
+  const sure = surePairs(movements, receipts);
+  let named = false;
+  for (const m of movements) {
+    // Together with the message, once: later there may be receipts missing that would make it less than sure.
+    if (lookUp(known, m.id) === undefined || payers[m.id] === null) {
+      const found = sure.get(m.id);
+      // Paid only just now: its own payment may still be on the way, and this one another of that amount.
+      const fresh = found?.payer !== undefined && now - found.at < NAME_SOON_MS;
+      const payer = fresh ? undefined : found?.payer;
+      const best = matched.get(m.id);
+      const open = !payer && now - m.atMs < LN_YOUNG_MS && (fresh || (best?.settled === false && best.payer !== undefined));
+      if (payer) payers[m.id] = payer;
+      else if (open) payers[m.id] = null;
+      else if (m.id in payers) delete payers[m.id];
+      else continue;
+      named = true;
+    }
+  }
+  if (named) savePayers(storage, payers);
   for (const m of movements) {
     if (lookUp(known, m.id) !== undefined) continue;
     const comment = matched.get(m.id)?.comment;
@@ -315,13 +413,15 @@ export async function loadLnComment(
 export function clearLnComments(storage: Storage = localStorage): void {
   epoch++;
   quietUntil.clear();
-  for (const key of [LN_COMMENTS_KEY, LN_ASKED_KEY]) {
+  shownPayers = null;
+  for (const key of [LN_COMMENTS_KEY, LN_ASKED_KEY, LN_PAYERS_KEY]) {
     try {
       storage.removeItem(key);
     } catch {
       // Nothing to clear.
     }
   }
+  for (const listener of listeners) listener();
 }
 
 // Whether this wallet has a Lightning address. The device usually knows (nameTouch.ts); one that does not, such as

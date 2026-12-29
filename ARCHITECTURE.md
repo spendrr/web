@@ -166,6 +166,9 @@ The build must stay reproducible (no timestamps or machine values).
   readable for an owner whose key is known. Records without `v` are older: nothing deletes or seals them. The app
   fetches messages by itself, one request per payment (`lnComments.ts`), never one per opening, and at a random time
   after it (`LN_QUIET_MIN_MS`, `LN_QUIET_MAX_MS`): never add a request to our server that a new payment sets off at once.
+- A Lightning payer's name (LUD-18, `LN_PAYER_NAMES`, `parsePayerData`) is their own words: only ever inside that
+  envelope, dropped when there is no key to seal to, never a title, an avatar, a contact or a pay target, and always
+  "not verified" in the detail. The app shows it only for a sure pair (`surePairs`): better no name than a wrong one.
 
 ## Conventions
 

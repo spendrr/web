@@ -3282,6 +3282,7 @@ export default function Dashboard({
                   {!historyLoaded && <HistorySkeleton />}
                   {historyLoaded && <HistoryPanel
                     history={giftRevealHold ? [] : visibleHistory.slice(0, RECENT_HISTORY_LIMIT)}
+                    wholeHistory={visibleHistory}
                     currency={currency}
                     balanceHidden={balanceHidden}
                     wallet={wallet}
@@ -3357,6 +3358,7 @@ export default function Dashboard({
                 {page === "history" && historyLoaded && (
                   <HistoryPanel
                     history={giftRevealHold ? [] : visibleHistory}
+                    wholeHistory={visibleHistory}
                     currency={currency}
                     balanceHidden={balanceHidden}
                     wallet={wallet}

@@ -19,6 +19,14 @@ const KEY_BYTES = 32;
 export type ReceiptPart = "note" | "paid";
 const PAD_STEP: Record<ReceiptPart, number> = { note: 1024, paid: 32 };
 
+// Who a payer says they are (LUD-18). Nothing proves either field: anybody can write anybody's name here, so whoever
+// shows it must not present it as known.
+export interface LnPayer {
+  name?: string;
+  // Their own Lightning address.
+  identifier?: string;
+}
+
 export const RECEIPT_KEY_RE = /^[0-9a-f]{64}$/;
 
 export interface SealedReceipt {

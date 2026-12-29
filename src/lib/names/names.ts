@@ -11,7 +11,7 @@ import { currentClientNameSnapshot } from "./nameSnapshotClient";
 import { clearOwnCert, ownCertEra, storeOwnCert } from "./ownCert";
 import { isPhotoId, rememberPhoto } from "./photo";
 import { withTimeout } from "../wallet/walletCall";
-import type { SealedReceipt } from "./receiptSeal";
+import type { LnPayer, SealedReceipt } from "./receiptSeal";
 
 const PROOF_TIMEOUT_MS = 20_000;
 const PROOF_TIMEOUT_MESSAGE = "Počkej chvíli…";
@@ -319,7 +319,16 @@ export async function setMyLnAddress(
 // ledger has not noticed the payment yet (it settles on a once-a-minute sweep,
 // after the Ark payment has already reached the wallet), when the invoice was
 // issued.
-export type LnReceipt = { amountSats: number; at: number; settled: boolean; comment: string | null };
+export type LnReceipt = { amountSats: number; at: number; settled: boolean; comment: string | null; payer?: LnPayer };
+
+const MAX_PAYER_CHARS = 200;
+// What the server or this device's storage says about a payer, or undefined.
+export function readLnPayer(v: unknown): LnPayer | undefined {
+  const { name, identifier } = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
+  const text = (x: unknown): x is string => typeof x === "string" && x !== "" && x.length <= MAX_PAYER_CHARS;
+  if (!text(name) && !text(identifier)) return undefined;
+  return { ...(text(name) ? { name } : {}), ...(text(identifier) ? { identifier } : {}) };
+}
 
 // Our side did not answer: the network, or the server. Anything else that goes
 // wrong is this wallet's own (locked meanwhile, no proof).
@@ -346,16 +355,16 @@ export async function fetchLnaddrReceipts(wallet: WalletClient, keys: ReceiptKey
   const sealed = rows.filter((r) => typeof r.note === "string");
   const opened = sealed.length > 0 ? await keys.open(proof.mailboxId, sealed.map((r) => ({ note: r.note as string, ...(typeof r.paid === "string" ? { paid: r.paid } : {}) }))) : [];
   const out: LnReceipt[] = [];
-  const add = (state: unknown, sats: unknown, issuedAt: unknown, paidAt: unknown, comment: unknown) => {
+  const add = (state: unknown, sats: unknown, issuedAt: unknown, paidAt: unknown, comment: unknown, who?: unknown) => {
     const settled = state === "settled";
     const at = settled && typeof paidAt === "number" ? paidAt : issuedAt;
     if (typeof sats !== "number" || typeof at !== "number") return;
-    out.push({ amountSats: sats, at, settled, comment: typeof comment === "string" && comment !== "" ? comment : null });
+    out.push({ amountSats: sats, at, settled, comment: typeof comment === "string" && comment !== "" ? comment : null, ...(readLnPayer(who) ? { payer: readLnPayer(who) } : {}) });
   };
   for (const r of rows) if (typeof r.note !== "string") add(r.state, r.amountSats, r.createdAt, r.settledAt, r.comment);
   sealed.forEach((r, i) => {
-    const note = opened[i]?.note as { sats?: unknown; at?: unknown; comment?: unknown } | null | undefined;
-    if (note) add(r.state, note.sats, note.at, (opened[i].paid as { at?: unknown } | null)?.at, note.comment);
+    const note = opened[i]?.note as { sats?: unknown; at?: unknown; comment?: unknown; payer?: unknown } | null | undefined;
+    if (note) add(r.state, note.sats, note.at, (opened[i].paid as { at?: unknown } | null)?.at, note.comment, note.payer);
   });
   return out;
 }

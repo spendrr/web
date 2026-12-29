@@ -45,6 +45,10 @@ describe("parseCallbackComment", () => {
     expect(parseCallbackComment(atLimit)).toEqual({ ok: true, comment: atLimit });
     expect(parseCallbackComment(atLimit + "x")).toEqual({ ok: false });
   });
+
+  it("keeps line breaks, other control characters become a space", () => {
+    expect(parseCallbackComment("a\nb\u0000c\u001bd\u0085e")).toEqual({ ok: true, comment: "a\nb c d e" });
+  });
 });
 
 describe("buildPayRequest", () => {

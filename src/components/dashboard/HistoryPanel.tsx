@@ -24,7 +24,7 @@ import {
 import { useDesignVersion } from "../../lib/ui/designVersion";
 import { Screen, Sheet, useSheetClose } from "../sheet/PaySheet";
 import { amountScaleClass } from "../../lib/ui/amountScale";
-import { isLnAddressCandidate, lnCandidates, lnMovementOf, useLnComment } from "../../lib/names/lnComments";
+import { isLnAddressCandidate, lnCandidates, lnMovementOf, useLnComment, useLnPayers } from "../../lib/names/lnComments";
 import { usePayerNames } from "../../lib/names/usePayerNames";
 import { payerOf } from "../../lib/names/payerNotes";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
@@ -343,6 +343,7 @@ export function HistorySkeleton() {
 
 export const HistoryPanel = memo(function HistoryPanel({
   history,
+  wholeHistory,
   currency,
   balanceHidden,
   wallet,
@@ -352,6 +353,8 @@ export const HistoryPanel = memo(function HistoryPanel({
   onPay,
 }: {
   history: Movement[];
+  // Every payment, also when `history` is only the latest: a message or a name is matched among them all (surePairs).
+  wholeHistory: Movement[];
   currency: FiatCurrency;
   balanceHidden: boolean;
   wallet: WalletClient;
@@ -370,6 +373,9 @@ export const HistoryPanel = memo(function HistoryPanel({
   const { contacts } = useChat();
   const chatPayments = useChatPayments(history);
   const payers = usePayerNames();
+  // A Lightning payer's own words, so never the title or an avatar: those are for people we can vouch for.
+  const lnPayers = useLnPayers();
+  const isBeta = useDesignVersion() === "v2";
   const [flyingIds, setFlyingIds] = useState<Set<number>>(() => new Set());
   const seenIdsRef = useRef<Set<number>>(new Set());
   const prevHistoryRef = useRef<Movement[]>([]);
@@ -551,11 +557,13 @@ export const HistoryPanel = memo(function HistoryPanel({
               ? t("Přijato")
               : t("Odesláno")
             : historyKindName(kind, t);
+    const lnPayer = isBeta && !person && !failed && payment ? lnPayers[m.id] : null;
+    const words = chatInfo?.note ?? lnPayer?.name ?? lnPayer?.identifier;
     const wasTitle = justNamed.get(m.id);
     if (!leavingRow) shown.set(m.id, { title, named: !!person?.seed && !failed });
     const when = dateInHeader
       ? rowTime(createdAt, lang)
-      : chatInfo?.note
+      : words
         ? rowShortTime(createdAt, t, lang)
         : rowDayTime(createdAt, t, lang);
     return (
@@ -634,7 +642,7 @@ export const HistoryPanel = memo(function HistoryPanel({
             )}
           </div>
           <div className="muted small history-sub history-sub--home">
-            <span className="history-note">{chatInfo?.note ? `${chatInfo.note} · ${when}` : when}</span>
+            <span className="history-note">{words ? `${words} · ${when}` : when}</span>
           </div>
         </div>
         {statusTone && titleSaysFailed ? (
@@ -693,7 +701,7 @@ export const HistoryPanel = memo(function HistoryPanel({
           balanceHidden={balanceHidden}
           wallet={wallet}
           chatInfo={chatPayments.get(selected.id)}
-          history={history}
+          history={wholeHistory}
           onMessage={onMessage}
           onPay={onPay}
           onClose={() => setSelected(null)}
@@ -900,6 +908,8 @@ function TxDetailModal({
   // A payment is titled by its direction (PAYMENT_KINDS).
   const isPayment = PAYMENT_KINDS.has(movementKind(m)) && !isRefreshMovement(m);
   const person = isPayment && !noAddresses ? paymentPerson(m, chatInfo, contacts, undefined, payerOf(m, payers)) : null;
+  const lnPayers = useLnPayers();
+  const lnPayer = isBeta && !person && isPayment && !failed ? lnPayers[m.id] : null;
   const title =
     isRefreshMovement(m)
       ? t("Obnova mincí")
@@ -992,6 +1002,16 @@ function TxDetailModal({
         <div className="info-row txd-note-row">
           <span>{t("Zpráva")}</span>
           <strong className="txd-note">{chatInfo.note}</strong>
+        </div>
+      )}
+      {lnPayer && (
+        <div className="info-row txd-note-row">
+          <span>{t("Odesílatel")}</span>
+          <span className="txd-payer">
+            <strong>{lnPayer.name ?? lnPayer.identifier}</strong>
+            {lnPayer.name && lnPayer.identifier && <span className="txd-payer-sub">{lnPayer.identifier}</span>}
+            <span className="txd-payer-sub">{t("neověřeno")}</span>
+          </span>
         </div>
       )}
       {!(isBeta && chatInfo?.note) && lnComment && (

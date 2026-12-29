@@ -54,7 +54,7 @@
 //   k:<mailboxId>   string          the owner's receipt key, public half
 // Once a receipt is in e:, its w: entry is gone and r: is only the invoice (whose text
 // has the amount and the @name), for ANSWER_MS.
-import { RECEIPT_KEY_RE, sealReceipt, type SealedReceipt } from "../src/lib/names/receiptSeal";
+import { RECEIPT_KEY_RE, sealReceipt, type LnPayer, type SealedReceipt } from "../src/lib/names/receiptSeal";
 import { decodeBolt11Expiry } from "../src/lib/send/destination";
 import {
   MAX_OPEN_GLOBAL,
@@ -274,6 +274,8 @@ export interface ReceiptNote {
   sats: number;
   at: number;
   comment: string | null;
+  // Who the payer says they are. Only ever in here: without a key to seal to it is not kept at all.
+  payer?: LnPayer;
 }
 
 // A receipt as the owner gets it: sealed, or readable while it is not.
@@ -561,6 +563,7 @@ export class LnLedgerCore {
     name: string;
     amountSats: number;
     comment: string | null;
+    payer?: LnPayer | null;
     pr: string;
     source: string;
     mailboxId: string;
@@ -572,7 +575,7 @@ export class LnLedgerCore {
     // the cap.
     const sourceKey = (await this.sourceKey(input.source)) as string;
     const now = this.now();
-    const note = await this.sealNote(input.mailboxId, { sats: input.amountSats, at: now, comment: input.comment });
+    const note = await this.sealNote(input.mailboxId, { sats: input.amountSats, at: now, comment: input.comment, ...(input.payer ? { payer: input.payer } : {}) });
     await this.pruneStaleSlots(`o:${input.name}:`);
     await this.pruneSourceSlots(sourceKey);
     const error = await this.budgetError(input.name, input.source, true);
@@ -915,7 +918,9 @@ export class LnLedger {
       if (mailboxId === null) return json({ error: "Invalid body" }, 400);
       const comment = str("comment");
       const source = str("source") ?? "unknown";
-      return json(await this.core.reserve({ hash, name, amountSats, comment, pr, source, mailboxId }));
+      // Parsed by the Worker (lnurl.ts parsePayerData), the only one that calls here.
+      const payer = typeof body.payer === "object" ? (body.payer as LnPayer | null) : null;
+      return json(await this.core.reserve({ hash, name, amountSats, comment, payer, pr, source, mailboxId }));
     }
     if (path === "/settle") {
       const hash = str("hash");

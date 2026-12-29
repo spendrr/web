@@ -60,6 +60,7 @@ import { WRITE_TOKEN_RE, checkWriteToken, hashWriteToken } from "./backupAuth";
 import { HEIGHT_TOKEN_RE, hashHeightToken } from "./pushHeight";
 import { isRemindAt, MAX_REMIND_BODY_BYTES, REMINDER_BLOB_RE } from "./reminder";
 import {
+  asksPayer,
   buildPayRequest,
   buildVerifyResponse,
   classifyBarkdStatus,
@@ -71,6 +72,7 @@ import {
   lnurlJsonResponse,
   parseCallbackAmountMsat,
   parseCallbackComment,
+  parsePayerData,
 } from "./lnurl";
 import type { OwnerReceipt, ReceiveRecord } from "./lnLedger";
 import { RECEIPT_KEY_RE } from "../src/lib/names/receiptSeal";
@@ -279,6 +281,8 @@ export interface Env {
   // not a secret: the hostname itself isn't sensitive, Cloudflare Access and
   // barkd's own bearer auth are what actually gate it.
   BARKD_URL?: string;
+  // Whose payers are asked who they are (asksPayer in lnurl.ts).
+  LN_PAYER_NAMES?: string;
   // Cloudflare Access service-token credentials for BARKD_URL (secrets):
   //   npx wrangler secret put CF_ACCESS_CLIENT_ID
   //   npx wrangler secret put CF_ACCESS_CLIENT_SECRET
@@ -3200,7 +3204,7 @@ async function handleLnurlPayRequest(request: Request, url: URL, env: Env): Prom
   if (available.kind === "limited") return lnurlErrorResponse("Too many requests.");
   if (available.kind === "no") return lnurlErrorResponse("This Lightning address is unavailable.");
 
-  return lnurlJsonResponse(buildPayRequest(available.name, url.origin));
+  return lnurlJsonResponse(buildPayRequest(available.name, url.origin, asksPayer(available.name, env.LN_PAYER_NAMES)));
 }
 
 // GET /api/lnurlp/<name>/cb?amount=<msat>&comment=…: the actual invoice
@@ -3294,6 +3298,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
     name: target.name,
     amountSats: amountResult.sats,
     comment: commentResult.comment,
+    payer: asksPayer(target.name, env.LN_PAYER_NAMES) ? parsePayerData(url.searchParams.get("payerdata")) : null,
     pr: invoiceResult.json.invoice,
     source,
     mailboxId: target.mailboxId,

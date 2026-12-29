@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { receiptPublicKey } from "../src/lib/names/receiptKey";
 import { openReceipt, type SealedReceipt } from "../src/lib/names/receiptSeal";
+import { MAX_COMMENT_CHARS, parseCallbackComment, parsePayerData } from "../worker/lnurl";
 import { ANSWER_MS, LnLedger, LnLedgerCore, PRUNE_RESTART_COOLDOWN_MS, RECEIPT_DAYS, type LedgerStorage } from "../worker/lnLedger";
 
 class MemoryStorage implements LedgerStorage {
@@ -85,6 +86,40 @@ describe("an owner whose key is known", () => {
     const [receipt] = await s.core.receiptsForMailbox(MB);
     expect(receipt.state).toBe("settled");
     expect(await open(receipt)).toEqual({ note: { sats: 4321, at: T, comment: COMMENT }, paid: { at: T + 60_000 } });
+  });
+
+  it("who paid is only ever in the envelope, whose size does not tell", async () => {
+    const s = setup();
+    await s.core.setReceiptKey(MB, key);
+    const payer = { name: "Alice", identifier: "alice@example-wallet.com" };
+    await s.core.reserve(invoice(1, { payer }));
+    await s.core.reserve(invoice(2));
+    expect(everything(s)).not.toMatch(/alice/i);
+    const [a, b] = await s.core.receiptsForMailbox(MB);
+    expect((a as { note: string }).note.length).toBe((b as { note: string }).note.length);
+    const notes = await Promise.all([a, b].map(async (r) => (await open(r)).note as { payer?: unknown }));
+    expect(notes.map((n) => n.payer).filter(Boolean)).toEqual([payer]);
+  });
+
+  it("the longest message and payer still fit the fixed size", async () => {
+    const s = setup();
+    await s.core.setReceiptKey(MB, key);
+    const payer = parsePayerData(JSON.stringify({ name: "\u{1F600}".repeat(30), identifier: `${"a".repeat(64)}@${"b".repeat(31)}.com` }));
+    expect(payer?.identifier).toHaveLength(100);
+    const texts = ["\u0001", "\n", '"', "\u5b57"].map((c) => parseCallbackComment(c.repeat(MAX_COMMENT_CHARS)));
+    await s.core.reserve(invoice(1, { comment: null }));
+    let i = 2;
+    for (const c of texts) if (c.ok) await s.core.reserve(invoice(i++, { payer, comment: c.comment }));
+    const sizes = (await s.core.receiptsForMailbox(MB)).map((r) => (r as { note: string }).note.length);
+    expect(sizes).toHaveLength(5);
+    expect(new Set(sizes).size).toBe(1);
+  });
+
+  it("without the owner's key a payer's name is not kept at all", async () => {
+    const s = setup();
+    await s.core.reserve(invoice(1, { payer: { name: "Alice" } }));
+    expect(everything(s)).toContain(COMMENT);
+    expect(everything(s)).not.toContain("Alice");
   });
 
   it("a paid invoice still answers its payer, and leads to nobody's mailbox", async () => {

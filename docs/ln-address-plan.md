@@ -124,6 +124,8 @@ New files: `worker/lnurl.ts` (pure logic, testable without a network, modelled o
   the same text goes into the invoice memo.
 - `commentAllowed: 140` (LUD-12), the comment is stored only in `LnLedger`, it does not go into the
   invoice.
+- `payerData`: `name` and `identifier`, neither mandatory (LUD-18), for the names in `LN_PAYER_NAMES`. Kept only sealed to
+  the owner, with the comment; anything unreadable in `payerdata` is dropped, the payment goes on.
 - Headers: `Access-Control-Allow-Origin: *`, `Cache-Control: no-store`.
 - Errors are always `{status: "ERROR", reason}` with HTTP 200 (as wallets expect), short, in Czech and
   English.
