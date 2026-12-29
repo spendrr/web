@@ -1,9 +1,11 @@
 # Spendrr
 
 A Bitcoin wallet for people who don't want to learn how Bitcoin works.
-Self-custodial, instant and cheap payments, no jargon. Runs in the browser and installs as an app.
+Self-custodial, no account, no jargon. Payments over Lightning and Ark take seconds.
+Runs in the browser and installs as an app.
 
-**[Open the wallet](https://spendrr.app)** · **[What is it?](https://spendrr.app/learn/en)**
+**[Open the wallet](https://spendrr.app)** · **[What is it?](https://spendrr.app/learn/en)** ·
+**[Changelog](https://github.com/spendrr/web/blob/main/CHANGELOG.md)** · **[Status](https://spendrr.app/status)**
 
 [![Deploy watch](https://github.com/spendrr/web/actions/workflows/deploy-watch.yml/badge.svg)](https://github.com/spendrr/web/actions/workflows/deploy-watch.yml)
 
@@ -26,60 +28,115 @@ Self-custodial, instant and cheap payments, no jargon. Runs in the browser and i
 > Real money on Bitcoin mainnet. No independent security audit yet. Keep only what you can afford to
 > lose, and keep your seed phrase backed up.
 
-## ⚡ What it does
+## What it does
 
-- **Send to anything.** Paste or scan, the wallet works out the rest: Ark address, Lightning invoice,
-  Lightning address, LNURL, on-chain address. Every send shows a confirmation screen. Larger amounts
-  ask for the password again.
-- **Receive** with a QR code. Push notification on incoming payments, even with the app closed.
-- **Gift links.** Send bitcoin as a link. Unclaimed gifts can be taken back.
-- **BIP 353 names** (beta). Pay `₿alice@example.com`: the payment record is read from DNS and checked
-  against the DNS root on your device, our server only relays it. Sending only. See
-  [docs/bip353-design.md](docs/bip353-design.md).
-- **@names.** Pay `@alice` instead of an address. Profile page at `spendrr.app/@alice`, Lightning address
-  `alice@spendrr.app`.
-- **Tap to pay.** Tap two phones together to pay.
-- **Point of sale.** A till for a tablet or computer, with a price list.
-- **Encrypted cloud backup** of wallet state, on top of the seed phrase. The server only ever sees ciphertext.
+**Paying**
+
+- **Send to anything.** Paste or scan, and the wallet works out the rest: @name, Lightning address, Lightning
+  invoice or offer, LNURL, Ark address, on-chain address.
+- **Confirmation and limits.** You see the recipient, the amount and the fee before you send. Larger amounts ask for
+  the password again. In Settings you can change that amount, set a daily limit, or turn on quick pay, which
+  sends small payments without the confirmation.
+- **Bitcoin addresses that look like email (BIP 353).** Pay `₿alice@example.com`. The record comes from DNS and
+  is checked on your device. Sending only.
+- **Gift links.** Send bitcoin as a link, also to someone without a wallet. Unclaimed gifts can be taken back and
+  return on their own after 7 days, once you open the wallet.
+- **Tap to pay** (beta). Tap two phones together to pay.
+
+**Getting paid**
+
+- **@names.** Pick a name and people pay `@alice` instead of an address. It comes with a public page at
+  `spendrr.app/@alice` and, if you turn it on, a Lightning address `alice@spendrr.app` that works with the
+  wallet closed.
+- **Notifications** of incoming payments, even with the app closed.
+- **Point of sale.** A till for a tablet or computer at [pos.spendrr.app](https://pos.spendrr.app), with a price
+  list. It holds no wallet and pays into your Lightning address.
+
+**Keeping it safe**
+
+- **Encrypted cloud backup** of the wallet's state, on top of the seed phrase. The server only ever sees ciphertext.
 - **Emergency exit.** Move funds to a regular Bitcoin address without the Ark server's cooperation.
-- **Automatic coin refresh**, so Ark coins don't expire unnoticed.
-- **Chat** (beta). Messages over Nostr that can carry a payment.
-- Password plus optional fingerprint or Face ID unlock, auto-lock, shake to hide the balance, offline mode,
-  light and dark themes, Czech and English.
+- **Automatic coin refresh** while the wallet is open, so Ark coins don't expire unnoticed.
+- Password, fingerprint or Face ID unlock, auto-lock, shake to hide the balance.
 
-Some of these are still in beta: turn them on with "Try the beta version" in Settings.
+**Also**
 
-## 🔐 Why you can trust it
+- **Messages.** Encrypted chat over Nostr that can carry a payment. Sending photos is in beta.
+- **Sign in with Lightning** on sites that support LNURL-auth.
+- Opens offline (payments need a connection), light and dark themes, Czech and English.
 
-You shouldn't, blindly. Here is what you can check.
+Features marked beta are off until you turn on "Try the beta version" in Settings. Tap to pay then has its own
+switch there.
 
-**Your keys stay with you.** The seed phrase is generated and stored on your device, encrypted with your
-password (PBKDF2-SHA256, 600k iterations, AES-GCM). Decrypted, it exists only inside a dedicated Web Worker.
-Spendrr's server never sees it and never holds funds.
+## What to know before you use it
 
-**A malicious dependency can't phone home.** Both places that ever hold the seed run behind a network
-allowlist ([`fetch-guard.js`](public/fetch-guard.js), [`walletWorkerGuard.ts`](src/lib/wallet/walletWorkerGuard.ts)),
-and a strict Content Security Policy blocks third-party scripts.
+- **No independent security audit.** It is a new project handling real money.
+- **The seed phrase is what restores your keys.** Write the 12 words down. If you lose them and the device,
+  nobody can give the money back.
+- **Open the wallet now and then.** Ark coins expire, and Spendrr renews them while it is open. If notifications are
+  on, you get a reminder. Once a coin has expired, the Ark server can take it.
+- **The emergency exit is slow and costs on-chain fees.** It takes hours to days with the app open, and you need
+  some regular bitcoin to pay the fees. A coin whose exit isn't finished when it expires can be lost.
+- **You rely on the Ark server for everyday payments.** It is `ark.second.tech`, run by
+  [Second](https://second.tech). If it is down, you can't pay until it is back or you exit.
+- **The first load is large.** The WASM SDK is about 8.7 MB, 4.6 MB compressed.
 
-**Names from DNS are verified on your device.** For `₿user@domain` the Worker only carries the DNSSEC proof;
-the chain from the DNS root to the payment record is checked in your browser
-([`src/lib/bip353/`](src/lib/bip353/)). A record that fails the check stops the payment, it never falls back to
-another destination.
+## Security
+
+You shouldn't trust a wallet blindly. Here is what you can check.
+
+**Your keys stay with you.** The seed phrase is generated and stored on your device, encrypted with your password
+(PBKDF2-SHA256, 600k iterations, AES-GCM). While the wallet is open, the decrypted seed is held in a dedicated Web
+Worker. The page itself handles it only when you create, restore or show it, change the password, or turn on
+fingerprint unlock. Spendrr's server never receives it.
+
+You can skip the password. The seed is then encrypted with a key kept in the same browser, which protects much
+less, so set a password before you keep more than small change there.
+
+**Network access is restricted.** The page and the wallet worker each run behind an allowlist
+([`fetch-guard.js`](public/fetch-guard.js), [`walletWorkerGuard.ts`](src/lib/wallet/walletWorkerGuard.ts)) and a
+Content Security Policy ([`_headers`](public/_headers)) that blocks third-party scripts. This makes it harder for a
+malicious dependency to send your keys away. It is not a guarantee: code running in the page could see the
+password as you type it.
 
 **Spending rules are an allowlist.** Every wallet operation is classified in
-[`walletSpendPolicy.ts`](src/lib/wallet/walletSpendPolicy.ts). Anything that moves money above a small
-threshold needs the password, and so does every exit.
+[`walletSpendPolicy.ts`](src/lib/wallet/walletSpendPolicy.ts), and one that isn't is refused. A payment at or above
+your limit (250,000 sats by default) needs the password. Smaller ones share a 24-hour budget of the same size. An
+emergency exit always needs the password, or a confirmation if the wallet has none.
 
-**The site runs the code in this repo.** The build is reproducible, so you can rebuild a tagged
-release and compare every file spendrr.app serves with your build, byte for byte. Steps are in
-[VERIFY.md](VERIFY.md). A public workflow ([`deploy-watch`](.github/workflows/deploy-watch.yml)) does the
-same every hour, and a failed run is the alert.
+**Names from DNS are verified on your device.** For `₿user@domain` our server only carries the DNSSEC proof. The
+chain from the DNS root to the payment record is checked in your browser ([`src/lib/bip353/`](src/lib/bip353/)). A
+record that fails the check stops the payment. It never falls back to another destination.
 
-This covers the app itself, not the code of the Cloudflare Worker that serves it.
+**You can check that the site runs this code.** The build is reproducible: rebuild a tagged release and compare
+every file spendrr.app serves with yours, byte for byte. The steps are in [VERIFY.md](VERIFY.md). A public workflow
+([`deploy-watch`](.github/workflows/deploy-watch.yml)) does the same every hour, and a failed run is the alert.
+This covers the app itself, not the Cloudflare Worker that serves it.
 
-## 🛠️ Run it locally
+### Report a vulnerability
 
-Needs Node.js. CI builds with Node 26.
+Don't open a public issue. Use
+[GitHub's private vulnerability reporting](../../security/advisories/new). Scope and what to expect are in
+[SECURITY.md](SECURITY.md).
+
+## Privacy
+
+No account, no ads, no tracking scripts. That doesn't make payments invisible:
+
+- The Ark server sees the payments that go through it, and your IP address.
+- When you pay a Lightning address or LNURL, the recipient's service sees your IP address.
+- An @name is public. Anyone can look up its Ark address.
+- A Lightning address `alice@spendrr.app` is served by our Lightning node. It can't spend from your wallet, but it
+  sees the amounts and times of those payments, and the payer relies on it to issue the right invoice.
+- Messages go through public Nostr relays. They can't read them, but they see your IP address.
+- When you pay an @name and have one yourself, your wallet tells the recipient who paid, encrypted, through the
+  same kind of relays. You can turn it off in Settings.
+
+What our server stores and for how long is in the [privacy policy](https://spendrr.app/privacy/en).
+
+## Run it locally
+
+Needs Node.js 26, the version CI builds with.
 
 ```bash
 npm ci
@@ -87,60 +144,54 @@ npm run dev -- --mode signet   # https://localhost:5173 on signet, test coins on
 npm run dev                    # mainnet: real money
 ```
 
+The dev server uses a local HTTPS certificate made by [mkcert](https://github.com/FiloSottile/mkcert), so the first
+run may ask for your system password. On signet the parts that need our server (@names, notifications, cloud
+backup) are off.
+
 ```bash
 npm run build   # typecheck + production build
 npm run lint
 npm run test    # unit tests
-npm run e2e     # end-to-end against a local regtest Ark server, see e2e/README.md
+npm run e2e     # end-to-end against a local regtest Ark server, needs the setup in e2e/README.md
 ```
 
-**How the code is organised**
+**How the code is organized**
 
 | Path | What's there |
 |---|---|
 | `src/components` | Screens and sheets (React) |
 | `src/lib/wallet` | The WASM bridge, the wallet worker, the spend policy |
-| `src/lib/vault` | Seed encryption, password, passkeys |
-| `src/lib/send` | Recognising and checking payment destinations |
-| `src/lib/exit`, `backup`, `gift`, `names`, `bump`, `pos`, ... | One folder per feature |
-| `worker` | Cloudflare Worker: push, @names, Lightning address, backup storage, price proxy |
+| `src/lib/vault` | Seed encryption, password, fingerprint and Face ID unlock |
+| `src/lib/send` | Recognizing and checking payment destinations |
+| `src/lib/exit`, `backup`, `gift`, `names`, `chat`, `lnurl`, ... | One folder per feature |
+| `src/pos`, `src/tip` | The till and the tip page, built without the wallet |
+| `worker` | Cloudflare Worker: notifications, @names, Lightning address, backup storage, public price data |
+| `relay` | Small server that tells the Worker about incoming payments |
+| `status` | The checks behind the status page |
 | `tests`, `e2e` | Unit tests and regtest end-to-end tests |
 
-Under the hood: React 19 and Vite, the [Ark protocol](https://second.tech) through the
-[`@secondts/bark`](https://www.npmjs.com/package/@secondts/bark) WASM SDK, server `ark.second.tech`.
+It is React 19 and Vite, with the [Ark protocol](https://second.tech) through the
+[`@secondts/bark`](https://www.npmjs.com/package/@secondts/bark) WASM SDK. The rules every change has to keep are in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
-## 🏠 Running your own copy
+## Running your own copy
 
 Self-hosting isn't packaged yet. The app is a static build that talks to the Ark server directly.
-The extras (push notifications, @names, Lightning address, cloud backup, price data) come from the Worker
+The extras (notifications, @names, Lightning address, cloud backup, price data) come from the Worker
 in `worker/`, and [`wrangler.toml`](wrangler.toml) is the production config for spendrr.app. To run your
-own, point its routes and bindings at your own Cloudflare account. The KV namespace ids in the file are
-placeholders, and every secret the Worker reads (`env.*` in `worker/`) is set with `wrangler secret put`,
-never stored in the repo.
+own, point its routes and bindings at your own Cloudflare account, and change the hosts that are fixed in the
+code, such as those in `public/_headers` and `public/fetch-guard.js`. The KV namespace ids in the file are
+placeholders, and every secret the Worker reads is set with `wrangler secret put`, never stored in the repo.
 
 A public copy must not be called Spendrr or use its logo (see [TRADEMARKS.md](TRADEMARKS.md)).
 
-## 🤝 Contributing
+## Contributing
 
 Issues are welcome: bug reports, questions, and notes from reading the code. Pull requests are not
-accepted for now. Releases are published as snapshots of the maintainers' tree, so a merged PR would
-not keep its author. Say what you found and the fix goes into the next release.
+accepted for now, because this repository is exported from the maintainers' tree with each release and a merged PR
+would not keep its author. Say what you found and the fix goes into a later release.
 
-## 🛡️ Security
-
-Found a vulnerability? Don't open a public issue. Report it privately through
-[GitHub's private vulnerability reporting](../../security/advisories/new). Scope and what to expect are in
-[SECURITY.md](SECURITY.md).
-
-## ⚠️ Known limitations
-
-- The WASM SDK is ~7.7 MB (~4.3 MB gzipped), so the first load is slow on a poor connection.
-- An Ark coin that is still partly off-chain when it expires is lost. Automatic refresh and expiry
-  reminders exist to prevent that, but the risk comes with Ark itself.
-- BIP 353 names are send only (beta). Spendrr cannot publish its own BIP 353 records yet.
-- No independent security audit.
-
-## 📄 License
+## License
 
 Copyright (c) 2026 The Spendrr developers.
 
