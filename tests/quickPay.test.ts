@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { QUICK_OFF, chargeQuick, loadQuickLedger, quickAllows, quickDecision, quickThresholdSats, scanAutoQuick, type QuickInput } from "../src/lib/send/quickPay";
+import { QUICK_OFF, chargeQuick, loadQuickLedger, quickDecision, quickThresholdSats, scanAutoQuick, type QuickInput } from "../src/lib/send/quickPay";
 
 const NOW = 1_700_000_000_000;
 const RATE = 80_000; // EUR per BTC: 1 EUR = 1250 sats
@@ -37,24 +37,24 @@ describe("quickThresholdSats", () => {
   });
 });
 
-describe("quickAllows", () => {
+describe("quickDecision: allowed or not", () => {
   it("allows a payment under the threshold", () => {
-    expect(quickAllows(base())).toBe(true);
+    expect(quickDecision(base()).ok).toBe(true);
   });
   it("refuses over the threshold, zero and fractions of nothing", () => {
-    expect(quickAllows(base({ amountSats: 2501 }))).toBe(false);
-    expect(quickAllows(base({ amountSats: 0 }))).toBe(false);
+    expect(quickDecision(base({ amountSats: 2501 })).ok).toBe(false);
+    expect(quickDecision(base({ amountSats: 0 })).ok).toBe(false);
   });
   it("refuses what would not fit under the daily limit", () => {
-    expect(quickAllows(base({ hardRemainingSats: 500 }))).toBe(false);
-    expect(quickAllows(base({ hardRemainingSats: 1000 }))).toBe(true);
+    expect(quickDecision(base({ hardRemainingSats: 500 })).ok).toBe(false);
+    expect(quickDecision(base({ hardRemainingSats: 1000 })).ok).toBe(true);
   });
   it("stops at the daily quick budget, and the window lets it go again", () => {
     // 2500 sats x 5 = 12500
     for (let i = 0; i < 12; i++) chargeQuick(1000, NOW + i);
-    expect(quickAllows(base({ now: NOW + 100 }))).toBe(false);
+    expect(quickDecision(base({ now: NOW + 100 })).ok).toBe(false);
     expect(loadQuickLedger(NOW + 25 * 3_600_000)).toEqual([]);
-    expect(quickAllows(base({ now: NOW + 25 * 3_600_000 }))).toBe(true);
+    expect(quickDecision(base({ now: NOW + 25 * 3_600_000 })).ok).toBe(true);
   });
 });
 

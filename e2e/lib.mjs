@@ -112,12 +112,13 @@ export async function restoreWallet(browser, mnemonic, label = "restored") {
   await page.getByRole("button", { name: /^Vytvořit peněženku/i }).click();
   await page.getByRole("button", { name: /^Odeslat$/ }).waitFor({ timeout: 120_000 });
   await page.getByRole("button", { name: /^Rozumím$/ }).click({ timeout: 5_000 }).catch(() => {});
+  await dismissSetupSheet(page);
   return { context, page };
 }
 
-// The lock button beside the bottom bar (home only).
+// The lock button: in the side menu on a wide window, beside the bottom bar on a phone.
 export async function lockWallet(page) {
-  await page.locator(".bottom-lock").click();
+  await page.getByRole("button", { name: /^Zamknout$/ }).first().click();
 }
 
 export async function control(path) {

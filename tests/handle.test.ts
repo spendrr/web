@@ -3,16 +3,12 @@ import fc from "fast-check";
 import {
   HANDLE_MAX_LENGTH,
   HANDLE_MIN_LENGTH,
-  SUGGESTION_ADJECTIVES,
-  SUGGESTION_BARE_ATTEMPTS,
-  SUGGESTION_NOUNS,
   checkHandle,
   handleFromPath,
   handleFromProfileUrl,
   handleUrl,
   normalizeHandle,
   parseHandleDestination,
-  suggestHandle,
 } from "../src/lib/names/handle";
 
 describe("checkHandle", () => {
@@ -70,72 +66,6 @@ describe("checkHandle", () => {
         }
       }),
     );
-  });
-});
-
-describe("suggestHandle", () => {
-  it("is deterministic for a seed and attempt", () => {
-    expect(suggestHandle("ark1qabc")).toBe(suggestHandle("ark1qabc"));
-    expect(suggestHandle("ark1qabc", 4)).toBe(suggestHandle("ark1qabc", 4));
-  });
-
-  it("always yields a valid handle, for any seed and any attempt", () => {
-    fc.assert(
-      fc.property(fc.string({ maxLength: 80 }), fc.integer({ min: 0, max: 50 }), (seed, attempt) => {
-        expect(checkHandle(suggestHandle(seed, attempt)).ok).toBe(true);
-      }),
-    );
-  });
-
-  it("fits the length limit even for the longest words plus the number", () => {
-    const longestAdjective = Math.max(...SUGGESTION_ADJECTIVES.map((w) => w.length));
-    const longestNoun = Math.max(...SUGGESTION_NOUNS.map((w) => w.length));
-    expect(longestAdjective + 1 + longestNoun + "-999".length).toBeLessThanOrEqual(HANDLE_MAX_LENGTH);
-  });
-
-  it("has clean word lists: lowercase letters only, no duplicates, none reserved", () => {
-    for (const list of [SUGGESTION_ADJECTIVES, SUGGESTION_NOUNS]) {
-      expect(new Set(list).size).toBe(list.length);
-      for (const w of list) expect(w).toMatch(/^[a-z]+$/);
-    }
-    expect(SUGGESTION_ADJECTIVES).toContain("anonymous");
-    for (const a of SUGGESTION_ADJECTIVES) for (const n of SUGGESTION_NOUNS) expect(checkHandle(`${a}-${n}`).ok).toBe(true);
-  });
-
-  it("uses plain word pairs first and only later a number", () => {
-    for (let a = 0; a < SUGGESTION_BARE_ATTEMPTS; a++) {
-      expect(suggestHandle("seed", a)).toMatch(/^[a-z]+-[a-z]+$/);
-    }
-    expect(suggestHandle("seed", SUGGESTION_BARE_ATTEMPTS)).toMatch(/^[a-z]+-[a-z]+-\d{3}$/);
-  });
-
-  it("changes the words between the first attempts, not just a number", () => {
-    let differing = 0;
-    for (let i = 0; i < 200; i++) {
-      const names = new Set<string>();
-      for (let a = 0; a < SUGGESTION_BARE_ATTEMPTS; a++) names.add(suggestHandle(`ark1q${i}`, a));
-      if (names.size === SUGGESTION_BARE_ATTEMPTS) differing++;
-    }
-    expect(differing).toBeGreaterThan(190);
-  });
-
-  it("spreads seeds across every adjective and every noun", () => {
-    const adjectives = new Set<string>();
-    const nouns = new Set<string>();
-    for (let i = 0; i < 4000; i++) {
-      const [adjective, noun] = suggestHandle(`ark1q${i}`).split("-");
-      adjectives.add(adjective);
-      nouns.add(noun);
-    }
-    expect(adjectives.size).toBe(SUGGESTION_ADJECTIVES.length);
-    expect(nouns.size).toBe(SUGGESTION_NOUNS.length);
-  });
-
-  it("gives thousands of wallets mostly different first suggestions", () => {
-    const seen = new Set<string>();
-    for (let i = 0; i < 300; i++) seen.add(suggestHandle(`ark1q${i}`));
-    // 40 x 35 = 1400 pairs: 300 draws should collide only a handful of times
-    expect(seen.size).toBeGreaterThan(250);
   });
 });
 

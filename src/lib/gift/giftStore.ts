@@ -85,79 +85,8 @@ export function clearNeedsSeedBackup(): void {
   window.dispatchEvent(new Event(SEED_BACKUP_CHANGED_EVENT));
 }
 
-// --- Last known claim status (display only) ---------------------------
-// What the Settings list last found when it looked into each waiting gift,
-// so a row can show its answer immediately instead of making the user wait
-// out a fresh check every time. That wait is the whole budget for a claimed
-// gift, because a claimed gift's mailbox pull never finishes and the timeout
-// *is* the answer (see bark.ts's GIFT_SLOW_MESSAGE).
-//
-// Deliberately NOT a field on the OutgoingGift record. The record is the
-// reclaim state machine's, written by whole-object puts from whatever copy
-// the writer happened to read; a display path writing it too could race a
-// reclaim and put back a stale state. Nothing that decides what happens to
-// the money reads this key.
-
-const PEEK_CACHE_KEY = "btc-wallet-gift-peek";
-
-// "claimed": the pull completed and the gift wallet was empty (definite).
-// "likely-claimed": the pull never finished, which is how a claimed gift
-// presents but also how a bad connection does (bark.ts GIFT_SLOW_MESSAGE).
-export type GiftPeekHint = "claimed" | "likely-claimed" | "unclaimed";
-export interface GiftPeekEntry {
-  hint: GiftPeekHint;
-  // When the look finished, ms. 0 for entries written before this existed.
-  at: number;
-}
-
-const PEEK_HINTS: ReadonlySet<string> = new Set(["claimed", "likely-claimed", "unclaimed"]);
-
-export function readGiftPeekCache(): Record<string, GiftPeekEntry> {
-  try {
-    const raw = localStorage.getItem(PEEK_CACHE_KEY);
-    const obj = raw ? (JSON.parse(raw) as unknown) : {};
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
-    const out: Record<string, GiftPeekEntry> = {};
-    for (const [id, v] of Object.entries(obj)) {
-      // Legacy format: the bare hint string. Its "claimed" also covered a pull
-      // that only timed out, so it cannot be taken as definite.
-      if (typeof v === "string" && PEEK_HINTS.has(v)) {
-        out[id] = { hint: v === "claimed" ? "likely-claimed" : (v as GiftPeekHint), at: 0 };
-      }
-      else if (v && typeof v === "object") {
-        const { hint, at } = v as { hint?: unknown; at?: unknown };
-        if (typeof hint === "string" && PEEK_HINTS.has(hint)) {
-          out[id] = { hint: hint as GiftPeekHint, at: typeof at === "number" && Number.isFinite(at) ? at : 0 };
-        }
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-// Keeps only the ids passed in (the gifts still not finished), so the key can't
-// grow with every gift ever sent. `updates` are merged in after pruning.
-export function writeGiftPeekCache(keepIds: string[], updates: Record<string, GiftPeekEntry> = {}): void {
-  try {
-    const current = readGiftPeekCache();
-    const next: Record<string, GiftPeekEntry> = {};
-    for (const id of keepIds) {
-      const v = updates[id] ?? current[id];
-      if (v) next[id] = v;
-    }
-    localStorage.setItem(PEEK_CACHE_KEY, JSON.stringify(next));
-  } catch {
-    // Display convenience only: a failed write just means the next open
-    // checks from scratch.
-  }
-}
-
 // --- Last scan result (display only, beta list) -----------------------
-// Same rules as the peek cache above (never read by anything that decides what
-// happens to the money), under its own key so the old list's guesses are not
-// mistaken for scan results.
+// Never read by anything that decides what happens to the money.
 
 const SCAN_CACHE_KEY = "btc-wallet-gift-scan";
 const SCAN_HINTS: ReadonlySet<string> = new Set(["waiting", "opened", "claimed"]);
@@ -333,10 +262,6 @@ async function tx<T>(
 
 export async function putGift(rec: OutgoingGift): Promise<void> {
   await tx("readwrite", (s) => s.put(rec), true);
-}
-
-export async function getGift(id: string): Promise<OutgoingGift | undefined> {
-  return (await tx("readonly", (s) => s.get(id))) as OutgoingGift | undefined;
 }
 
 export async function listGifts(): Promise<OutgoingGift[]> {

@@ -14,8 +14,7 @@ import {
 } from "../../lib/wallet/bark";
 import { effectiveEngineMode } from "../../lib/refreshEngine/mode";
 import { isRefreshNoteSafe } from "../../lib/refreshEngine/runner";
-import { ErrorCircleIcon } from "../BannerIcons";
-import { fiatToSats, formatFiat, satsToFiat } from "../../lib/price";
+import { formatFiat, satsToFiat } from "../../lib/price";
 import { type FiatCurrency } from "../../lib/currency";
 import { hapticError, hapticSuccess } from "../../lib/ui/haptics";
 import { shake, useMotionOn } from "../../lib/ui/motion";
@@ -40,10 +39,7 @@ import {
   SEND_WATCHDOG_MS,
   TIMEOUT_MESSAGE,
 } from "../../lib/wallet/walletCall";
-import { useDesignVersion } from "../../lib/ui/designVersion";
 import { lnurlFailureText, requestLnurlInvoice } from "../../lib/lnurl/lnurlClient";
-import { sendPageOn, useSendPage } from "../../lib/send/sendPage";
-import { useQuickPay } from "../../lib/send/quickPayGate";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { chargeQuick, refundQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
 import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLimitsStatus } from "../../lib/wallet/spendLimitsClient";
@@ -51,7 +47,6 @@ import { surfaceError } from "../../lib/appErrors";
 import { parseLnurlAuth, type LnurlAuthRequest } from "../../lib/auth/lnurlAuthRequest";
 import { isOffline } from "../../lib/connectivity/connectivity";
 import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
-import Avatar from "../Avatar";
 import { NAME_DOMAIN, handleFromProfileUrl, parseHandleDestination } from "../../lib/names/handle";
 import { cachedLookup, lookupName, type LookupOutcome, type NameAbsentStatus } from "../../lib/names/names";
 import { rememberedPhoto, warmPhotos } from "../../lib/names/photo";
@@ -89,14 +84,10 @@ import {
   shortDay,
   type RecipientLook,
 } from "./SendPage";
-import { PeopleIcon, ScanIcon } from "../dashboard/icons";
+import { PeopleIcon } from "../dashboard/icons";
 import { type ToastDetail } from "../dashboard/toastIsland";
-import { unitName, withUnit } from "../../lib/ui/unitSymbol";
 import { Sats } from "../ui/Sats";
 
-
-// Taps on Send this soon after a paste are ignored (a double tap on Paste).
-const SEND_AFTER_PASTE_GUARD_MS = 350;
 
 /* ---------- Send ---------- */
 
@@ -234,113 +225,6 @@ function quickNoteText(reason: QuickReason, t: (cs: string) => string): string |
     default:
       return null;
   }
-}
-
-const CURRENCY_SYMBOLS: Record<FiatCurrency, string> = { czk: "Kč", eur: "EUR", usd: "USD" };
-
-// Shared by Send and both Receive forms — every amount the wallet itself
-// works with is sats, but a human thinking in Kč/EUR/USD shouldn't have to
-// do the conversion by hand. `sats` stays the single source of truth passed
-// up to the parent; the fiat text box is a local, self-syncing view onto it.
-function AmountInput({
-  label,
-  hint,
-  sats,
-  onSatsChange,
-  rates,
-  currency,
-  placeholder,
-  actionSlot,
-  onUnitChange,
-}: {
-  label: string;
-  hint?: ReactNode;
-  sats: string;
-  onSatsChange: (v: string) => void;
-  rates: Record<FiatCurrency, number> | null;
-  currency: FiatCurrency;
-  placeholder?: string;
-  actionSlot?: ReactNode;
-  onUnitChange?: (unit: "sats" | "fiat") => void;
-}) {
-  const lang = useLang();
-  const [unit, setUnit] = useState<"sats" | "fiat">("sats");
-  const [fiatText, setFiatText] = useState("");
-  const rate = rates ? rates[currency] : null;
-  // Tracks the sats string this component itself last emitted via the fiat
-  // box, so the sync effect below can tell "the parent changed `sats` out
-  // from under us (Poslat vše, a QR scan)" apart from "we just caused this
-  // very change ourselves" — without it, every keystroke in the fiat box
-  // would immediately overwrite itself with a rounded-off echo.
-  const lastEmittedRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (unit !== "fiat" || !rate || sats === lastEmittedRef.current) return;
-    const satsNum = Number(sats);
-    setFiatText(satsNum > 0 ? satsToFiat(satsNum, rate).toFixed(2) : "");
-  }, [sats, unit, rate]);
-
-  const switchUnit = (next: "sats" | "fiat") => {
-    if (next === unit) return;
-    if (next === "fiat" && rate) {
-      const satsNum = Number(sats);
-      setFiatText(satsNum > 0 ? satsToFiat(satsNum, rate).toFixed(2) : "");
-    }
-    setUnit(next);
-    onUnitChange?.(next);
-  };
-
-  const handleFiatChange = (text: string) => {
-    setFiatText(text);
-    const amount = Number(text);
-    if (!text || !Number.isFinite(amount) || amount <= 0 || !rate) {
-      lastEmittedRef.current = "";
-      onSatsChange("");
-      return;
-    }
-    const satsStr = String(fiatToSats(amount, rate));
-    lastEmittedRef.current = satsStr;
-    onSatsChange(satsStr);
-  };
-
-  return (
-    <div className="field">
-      <div className="field-label-row">
-        <label className="field-label">
-          {label}
-          {hint}
-        </label>
-        <div className="field-label-actions">
-          {rate !== null && (
-            <div className="unit-toggle">
-              <button type="button" className={unit === "sats" ? "active" : ""} onClick={() => switchUnit("sats")}>
-                {unitName()}
-              </button>
-              <button type="button" className={unit === "fiat" ? "active" : ""} onClick={() => switchUnit("fiat")}>
-                {CURRENCY_SYMBOLS[currency]}
-              </button>
-            </div>
-          )}
-          {actionSlot}
-        </div>
-      </div>
-      {unit === "sats" ? (
-        <input type="number" min={1} value={sats} onChange={(e) => onSatsChange(e.target.value)} placeholder={placeholder} />
-      ) : (
-        <input
-          type="number"
-          min={0}
-          step="0.01"
-          value={fiatText}
-          onChange={(e) => handleFiatChange(e.target.value)}
-          placeholder="0.00"
-        />
-      )}
-      {unit === "fiat" && Number(sats) > 0 && (
-        <p className="muted small">{withUnit(`≈ ${Number(sats).toLocaleString(localeFor(lang))}`)}</p>
-      )}
-    </div>
-  );
 }
 
 const KIND_LABELS: Record<Exclude<DestinationKind, null | "invalid">, string> = {
@@ -527,24 +411,20 @@ export function SendPanel({
 }) {
   const t = useT();
   const lang = useLang();
-  // The Send page, who first, then how much (sendPage.ts). Only the rendering
-  // differs from the old form: the destination, its lookups, validation and
-  // the frozen plan are the same.
-  const sendPage = useSendPage();
   const [destination, setDestination] = useState(initialDestination ?? "");
   const [amount, setAmount] = useState(initialAmountSats ? String(initialAmountSats) : "");
   // Which unit the amount was typed in; the V2 confirm sheet leads with it.
   // The page opens in the unit last used (amountUnitPref.ts) when a rate is there to convert with.
   // Photos of the names seen last, fetched ahead so the lists paint with them.
   useEffect(() => {
-    if (sendPageOn()) warmPhotos();
+    warmPhotos();
   }, []);
   const [amountUnit, setAmountUnitState] = useState<"sats" | "fiat">(() =>
-    sendPageOn() && rates ? loadAmountUnit() : "sats",
+    rates ? loadAmountUnit() : "sats",
   );
   const setAmountUnit = useCallback((u: "sats" | "fiat") => {
     setAmountUnitState(u);
-    if (sendPageOn()) saveAmountUnit(u);
+    saveAmountUnit(u);
   }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -579,8 +459,7 @@ export function SendPanel({
   // on this panel asks for the password on every send regardless of
   // amount — without it there would be no way to supply one for a small
   // payment at all (the password field is normally only rendered above
-  // the threshold, and payments under 1000 sats skip the confirm screen
-  // entirely), leaving the user staring at an error with no way forward.
+  // the threshold, and quick pay skips the confirm screen entirely), leaving the user staring at an error with no way forward.
   // Never cleared for the session: an authorized send does not refill the
   // budget, and asking once too often is the harmless direction.
   const [spendLimitReached, setSpendLimitReached] = useState(false);
@@ -589,13 +468,10 @@ export function SendPanel({
   // to tell "wrong" apart from "correct but not finished yet" — a half-typed
   // bc1q… or ark1… fails isValidMainnetBitcoinAddress()/validateArkoorAddress
   // just as hard as actual garbage does, by design (see bitcoinAddress.ts).
-  // Showing the red "invalid" badge on every debounced re-check while the
-  // field still has focus would make it flash red for anyone typing an
-  // address by hand instead of pasting/scanning one — this only holds the
-  // *visual* alarm back until the field is blurred (tab away, or clicking
-  // Odeslat, which blurs it first); the Send button stays disabled and
-  // validationError() still rejects "invalid" regardless of focus, so
-  // nothing unsendable becomes sendable by typing quickly.
+  // Saying "invalid" on every debounced re-check would flash it at anyone
+  // typing an address by hand, so it waits until the field is blurred or the
+  // typing rests. Only the message waits: validationError() rejects "invalid"
+  // regardless of focus.
   const [destinationFocused, setDestinationFocused] = useState(false);
   // What the search held when the typing rested for a moment, or Enter was pressed: only then is it called invalid
   // while the field still has the focus, never in the middle of a word.
@@ -613,49 +489,20 @@ export function SendPanel({
   // Odeslat hold-menu (ActionMenu.tsx) — it was a third icon in the address
   // row here, next to a field it had nothing to do with.
   const motionOn = useMotionOn();
-  // Motion design: marks the destination field as the landing spot of the
-  // scanner's lock frame for one View Transition (motion.css, scan-lock).
-  const [justScanned, setJustScanned] = useState(false);
-  useEffect(() => {
-    if (!justScanned) return;
-    const timer = window.setTimeout(() => setJustScanned(false), 800);
-    return () => window.clearTimeout(timer);
-  }, [justScanned]);
   // Motion design: a refused action shakes its message, like a wrong
   // password on the unlock screen. Fires on each new message, not on re-renders.
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // The page says its own refusals in the island (tellPage); only the confirm sheet's shake here.
-    if (!error || !motionOn || (sendPage && !plan)) return;
+    if (!error || !motionOn || !plan) return;
     shake(errorRef.current);
     hapticError();
-  }, [error, motionOn, sendPage, plan]);
+  }, [error, motionOn, plan]);
   // "@pavel" / "pavel@spendrr.app" resolve through the name registry
   // instead of being read as a Lightning address at a domain with no LNURL.
   const nameQuery = useMemo(() => parseHandleDestination(destination), [destination]);
   const [nameResolution, setNameResolution] = useState<NameResolution | null>(null);
-  // Handles paid before, offered while one is being typed: local, so they show
-  // from the first letter, before any lookup could answer. Not tied to the
-  // field's focus on purpose: on a touch screen the blur can land before the
-  // tap, which would unmount the list under the finger. The exact name typed
-  // is never suggested, so the list empties by itself once one is picked.
-  const nameSuggestions = useMemo(
-    () => (nameQuery !== null ? pinnedNamesStartingWith(nameQuery) : []),
-    [nameQuery],
-  );
   const currentNameResolution = nameQuery !== null && nameResolution?.query === nameQuery ? nameResolution : null;
-  // A pin whose address is the one the typed name already resolved to (an old
-  // or deleted handle of the same wallet) would list the same person twice.
-  const visibleSuggestions = useMemo(
-    () =>
-      distinctSuggestions(
-        nameSuggestions,
-        currentNameResolution?.state === "found" || currentNameResolution?.state === "checking"
-          ? currentNameResolution.address
-          : null,
-      ),
-    [nameSuggestions, currentNameResolution],
-  );
   // BIP 353: user@domain resolved through DNS, validated on this side.
   const bipTarget = useMemo(
     () => (nameQuery === null ? bip353Target(destination, BIP353_BARE_NAMES) : null),
@@ -1051,15 +898,13 @@ export function SendPanel({
     if (isOffline()) {
       refundQuickCharge();
       setQuickSheet(false);
-      if (sendPage) setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
-      else surfaceError(new Error(t("Jsi offline. Platbu pošleš, až se připojíš.")), setError);
+      setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
       return;
     }
     if (plan.bip353 && bip353Expired(plan.bip353.validUntil, Date.now())) {
       refundQuickCharge();
       setPlan(null);
-      if (sendPage) setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
-      else surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
+      setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
       return;
     }
     setBusy(true);
@@ -1336,10 +1181,8 @@ export function SendPanel({
     feeEstimate?.feeSats,
     onSentBump,
     onSendComplete,
-    sendPage,
   ]);
 
-  const CONFIRM_THRESHOLD_SATS = 1000;
   // The long delay is only for a changed @name address (isLongArm).
   const CONFIRM_BUTTON_ARM_DELAY_MS = 350;
   const CONFIRM_BUTTON_ARM_DELAY_LONG_MS = 1000;
@@ -1411,14 +1254,6 @@ export function SendPanel({
     return () => window.clearTimeout(timer);
   }, [plan]);
 
-  // Beta: while the destination is empty the send button is a Paste button
-  // (it could not be pressed anyway). On the tap only, never automatically: a
-  // clipboard swapped by other software must not become the destination
-  // unseen (the kind badge shows what landed). If the browser refuses to read
-  // it, the field is focused so a long-press paste is one tap away.
-  const pasteBeta = useDesignVersion() === "v2";
-  // Quick pay and the spend limits (quickPayGate.ts).
-  const quickOn = useQuickPay();
   const [step, setStep] = useState<"who" | "amount">("who");
   const [stepDir, setStepDir] = useState<"none" | "fwd" | "back">("none");
   // Set by a paste, a scan or a prefill: the amount step follows on its own
@@ -1488,8 +1323,6 @@ export function SendPanel({
   // Re-renders the panel when the worker reports new limits, so the password field follows the user's amount.
   useSpendLimitsStatus();
   const destinationRef = useRef<HTMLInputElement>(null);
-  const pasteMode = pasteBeta && !destination.trim() && typeof navigator.clipboard?.readText === "function";
-  const pastedAtRef = useRef(0);
   const destinationLiveRef = useRef(destination);
   useEffect(() => {
     destinationLiveRef.current = destination;
@@ -1506,7 +1339,6 @@ export function SendPanel({
         // The browser's paste prompt can take seconds: a read that lands after the person typed or scanned
         // something must not overwrite it.
         if (destinationLiveRef.current.trim()) return;
-        pastedAtRef.current = Date.now();
         // Same unwrapping as a scan, so a copied bitcoin: URI fills the address (and amount) instead of
         // landing in the field as an invalid destination.
         const { destination: dest, amountSats } = parseScannedPayload(pasted);
@@ -1535,36 +1367,26 @@ export function SendPanel({
     if (kind === "lightning-invoice") {
       const expiry = decodeBolt11Expiry(normalizeDestination(destination));
       if (expiry !== null && expiry <= Date.now()) {
-        if (sendPage) setError(t("Faktura vypršela."));
-        else surfaceError(new Error(t("Faktura vypršela.")), setError);
+        setError(t("Faktura vypršela."));
         return;
       }
     }
     if (built.bip353 && bip353Expired(built.bip353.validUntil, Date.now())) {
-      if (sendPage) setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
-      else surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
+      setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
       return;
     }
-    // Small payments go straight through; anything above the threshold (or
-    // an amount we can't see yet, e.g. embedded in a Lightning invoice)
-    // gets a review step first, since sends can't be undone. On-chain always
-    // gets the review step regardless of amount — irreversible, slower/
-    // harder to reason about after the fact than an Ark/Lightning send, and
-    // the on-chain network fee itself is worth seeing before a small payment
-    // that's mostly fee anyway.
+    // Everything gets a review step, since a send can't be undone; quick pay is the one exception. Either way the same
+    // frozen plan is what gets sent: quick pay hands it straight to send(), the review parks it in state and send()
+    // receives that identical object on confirmation.
     //
-    // Either way the same frozen plan is what gets sent: the fast path
-    // hands it straight to send(), the review path parks it in state and
-    // send() receives that identical object on confirmation.
-    //
-    // The fast path is also off once the worker's no-password budget is
-    // spent (spendLimitReached): such a send now needs a password, and the
-    // fast path has no screen on which to ask for one.
+    // Quick pay is also off once the worker's no-password budget is spent (spendLimitReached): such a send needs a
+    // password, and there would be no screen to ask for one. On-chain is always reviewed: slower, and its network fee
+    // is worth seeing first.
     const fromAutoScan = autoQuickFiredRef.current;
     autoQuickFiredRef.current = false;
     // The amount of an invoice is in the invoice: amountSats is undefined for it, effectiveAmountSats is not.
     const effective = built.effectiveAmountSats;
-    const reviewable =
+    const quickPossible =
       !spendLimitReached &&
       built.kind !== "onchain" &&
       // Paying a name always gets the review step: it is the one place a look-alike or a changed address can be
@@ -1572,48 +1394,39 @@ export function SendPanel({
       built.recipient === undefined &&
       built.bip353 === undefined &&
       effective !== undefined;
-    let fast = false;
-    let quickPaid = false;
+    let quickSats: number | null = null;
     let denied: QuickReason | null = null;
-    if (reviewable) {
-      if (!quickOn) {
-        // Without quick pay (QUICK_PAY_FOR_ALL off, V1): payments up to 1000 sats typed in (never above what the worker lets through without a password).
-        fast = built.amountSats !== undefined && built.amountSats <= Math.min(CONFIRM_THRESHOLD_SATS, getNoPasswordSats() - 1);
-      } else {
-        // Quick pay is opt-in, only for what the camera just scanned, inside the user's own limits.
-        const scanned = scannedDestRef.current;
-        if (scanned !== null && normalizeDestination(built.destination) === scanned) {
-          const d = quickDecision({
-            state: loadQuickState(),
-            currency,
-            btcRate: rates?.[currency] ?? null,
-            noPasswordSats: getNoPasswordSats(),
-            hardRemainingSats: getSpendLimitsStatus()?.hardRemainingSats ?? null,
-            amountSats: effective,
-            now: Date.now(),
-          });
-          fast = d.ok;
-          quickPaid = d.ok;
-          if (!d.ok) denied = d.reason;
-        }
+    if (quickPossible) {
+      // Quick pay is opt-in, only for what the camera just scanned, inside the user's own limits.
+      const scanned = scannedDestRef.current;
+      if (scanned !== null && normalizeDestination(built.destination) === scanned) {
+        const d = quickDecision({
+          state: loadQuickState(),
+          currency,
+          btcRate: rates?.[currency] ?? null,
+          noPasswordSats: getNoPasswordSats(),
+          hardRemainingSats: getSpendLimitsStatus()?.hardRemainingSats ?? null,
+          amountSats: effective,
+          now: Date.now(),
+        });
+        if (d.ok) quickSats = effective;
+        else denied = d.reason;
       }
     }
     setQuickNote(fromAutoScan && denied !== null ? denied : null);
-    if (fast) {
-      if (quickPaid && effective !== undefined) {
-        const at = Date.now();
-        chargeQuick(effective, at);
-        quickChargeRef.current = { sats: effective, at };
-        // The sheet opens already sending: nothing to tap. It closes itself when the payment is through.
-        setQuickSheet(true);
-        setPlan(built);
-      }
+    if (quickSats !== null) {
+      const at = Date.now();
+      chargeQuick(quickSats, at);
+      quickChargeRef.current = { sats: quickSats, at };
+      // The sheet opens already sending: nothing to tap. It closes itself when the payment is through.
+      setQuickSheet(true);
+      setPlan(built);
       send(built);
     } else {
       setQuickSheet(false);
       setPlan(built);
     }
-  }, [buildPlan, send, spendLimitReached, motionOn, quickOn, currency, rates, sendPage, kind, destination, t]);
+  }, [buildPlan, send, spendLimitReached, motionOn, currency, rates, kind, destination, t]);
 
   // Same-origin gift / payment-request links and invalid gift links are decided by the Dashboard; this gets
   // only what is a payment destination.
@@ -1624,13 +1437,12 @@ export function SendPanel({
       advanceRef.current = true;
       setDestination(`@${scannedHandle}`);
       setResolvedKind(null);
-      setJustScanned(true);
       return;
     }
     const { destination: dest, amountSats } = parseScannedPayload(raw);
     // Quick pay only applies to what the camera read, and only while the field still holds exactly that.
     scannedDestRef.current = normalizeDestination(dest);
-    const auto = quickOn && scanAutoQuick(loadQuickState(), amountSats, decodeBolt11Amount(normalizeDestination(dest)));
+    const auto = scanAutoQuick(loadQuickState(), amountSats, decodeBolt11Amount(normalizeDestination(dest)));
     if (auto) {
       autoQuickUntilRef.current = Date.now() + 4000;
       holdSawPlanRef.current = false;
@@ -1644,10 +1456,8 @@ export function SendPanel({
     advanceRef.current = true;
     setDestination(dest);
     setResolvedKind(null);
-    // The scan-lock landing animation is for a field the person is about to read; a quick payment skips the field.
-    if (!auto) setJustScanned(true);
     if (amountSats !== undefined) setAmount(String(amountSats));
-  }, [quickOn]);
+  }, []);
 
   // The scanner (a Dashboard sheet) hands its result over here. The nonce keeps one result from being applied
   // twice (strict-mode effects, a changed handleScanResult).
@@ -1751,12 +1561,12 @@ export function SendPanel({
       setAmount(String(estimate.netAmountSats));
     } catch (e) {
       const message = e instanceof Error ? e.message : "";
-      if (sendPage && pageErrorField(message, t) !== null) setError(message);
+      if (pageErrorField(message, t) !== null) setError(message);
       else surfaceError(e, setError);
     } finally {
       setSendingMax(false);
     }
-  }, [wallet, destination, kind, spendable, t, bipActive, currentBip, sendPage]);
+  }, [wallet, destination, kind, spendable, t, bipActive, currentBip]);
 
   // Best-effort fee preview for the confirm screen — onchain sends here go
   // through the Ark wallet's own onchain payout (wallet.sendOnchain), which
@@ -1850,7 +1660,7 @@ export function SendPanel({
           onBack={() => {
             setPlan(null);
             // The sheet's own refusal (wrong password, the daily cap) goes with it.
-            if (sendPage) setError(null);
+            setError(null);
             setConfirmPassword("");
           }}
           quick={quickSheet}
@@ -1886,14 +1696,14 @@ export function SendPanel({
   );
   useEffect(() => {
     // The confirm sheet shows its own (wrong password, the daily cap).
-    if (!sendPage || !error || plan) return;
+    if (!error || plan) return;
     tellPage(error);
     setError(null);
-  }, [sendPage, error, plan, tellPage]);
+  }, [error, plan, tellPage]);
   // A recipient that went bad after the step changed (a name freed meanwhile,
   // an Ark address of another server): said once, the same way.
   const recipientProblem =
-    !sendPage || step !== "amount"
+    step !== "amount"
       ? null
       : nameQuery !== null && currentNameResolution && currentNameResolution.state !== "found" && currentNameResolution.state !== "checking"
         ? nameProblemText(currentNameResolution, t)
@@ -1970,10 +1780,10 @@ export function SendPanel({
     setStep("who");
   };
   // System back on the amount step returns to the recipient, like the link.
-  useBackLayer(sendPage && step === "amount", goWho);
-  useBackLayer(sendPage && step === "who" && searching, closeSearch);
+  useBackLayer(step === "amount", goWho);
+  useBackLayer(step === "who" && searching, closeSearch);
   useEffect(() => {
-    if (!sendPage || !advanceRef.current) return;
+    if (!advanceRef.current) return;
     if (kindReady || nameSettling) {
       advanceRef.current = false;
       setStepDir("fwd");
@@ -1981,7 +1791,7 @@ export function SendPanel({
     } else if (kind === "invalid") {
       advanceRef.current = false;
     }
-  }, [sendPage, kind, kindReady, nameSettling, nameQuery, bipActive]);
+  }, [kind, kindReady, nameSettling, nameQuery, bipActive]);
   // A phone keyboard covers the page instead of shrinking it, and the browser
   // only scrolls far enough to show the amount field itself: how far depends on
   // the recipient's name taking one line or two. Once the keyboard is up, the
@@ -1996,7 +1806,7 @@ export function SendPanel({
   useEffect(() => {
     const vv = window.visualViewport;
     const page = sndRef.current;
-    if (!sendPage || step !== "amount" || !vv || !page) return;
+    if (step !== "amount" || !vv || !page) return;
     let timer: number | undefined;
     let frame: number | undefined;
     let scrollTimer: number | undefined;
@@ -2044,33 +1854,33 @@ export function SendPanel({
       vv.removeEventListener("resize", onResize);
       page.style.marginBottom = "";
     };
-  }, [sendPage, step]);
+  }, [step]);
   // An expired invoice is said once, by the island, as the amount step opens
   // (and again on Continue); the SDK would only refuse it after the confirm sheet.
   const toldExpiredRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!sendPage || step !== "amount" || kind !== "lightning-invoice") return;
+    if (step !== "amount" || kind !== "lightning-invoice") return;
     const v = normalizeDestination(destination);
     const expiry = decodeBolt11Expiry(v);
     if (expiry === null || expiry > Date.now() || toldExpiredRef.current === v) return;
     toldExpiredRef.current = v;
     onSentToast(pageErrorText(t("Faktura vypršela."), t), "danger", undefined, { quiet: true });
-  }, [sendPage, step, kind, destination, onSentToast, t]);
+  }, [step, kind, destination, onSentToast, t]);
   // The confirm sheet takes over: the amount field under it lets go of the
   // keyboard, which would otherwise cover the sheet and keep typing into the
   // form behind it.
   useEffect(() => {
-    if (!sendPage || !plan) return;
+    if (!plan) return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.closest(".snd")) active.blur();
-  }, [sendPage, plan]);
+  }, [plan]);
   // The page is exactly the screen under the header (SendPage.css .snd): how far
   // down it starts, plus the Dashboard's bottom padding and room for the open
   // animation's 6 px, measured rather than guessed from the header's height.
   const sndRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = sndRef.current;
-    if (!sendPage || !el) return;
+    if (!el) return;
     const measure = () => {
       const dash = el.closest(".dashboard");
       const bottom = dash ? parseFloat(getComputedStyle(dash).paddingBottom) || 0 : 0;
@@ -2083,7 +1893,7 @@ export function SendPanel({
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [sendPage]);
+  }, []);
   // A finished send (or an indeterminate one) clears the destination: back to the start.
   useEffect(() => {
     if (step === "amount" && !destination.trim()) {
@@ -2095,475 +1905,339 @@ export function SendPanel({
     }
   }, [step, destination]);
 
-  if (sendPage) {
-    const typed = destination.trim();
-    const typing = typed !== "";
-    const normalized = normalizeDestination(destination);
-    const query = typed.toLowerCase().replace(/^@/, "").split("@")[0];
-    const resolvedAddress = nameSettling && currentNameResolution && "address" in currentNameResolution ? currentNameResolution.address : null;
-    // Contacts only for what can still become a handle ("pa", "@pa", "pa@spendrr.app").
-    const handleLike = nameQuery !== null || /^@?[a-z0-9-]+$/i.test(typed);
-    const contacts = typing && handleLike ? distinctSuggestions(pinnedNamesStartingWith(query, 4), resolvedAddress) : [];
-    const pickName = (name: string) => {
-      setDestination(`@${name}`);
-      setResolvedKind(null);
-      goAmount();
-    };
-    const pickLn = (address: string) => {
-      setDestination(address);
-      setResolvedKind(null);
-      goAmount();
-    };
-    // Paid Lightning addresses matching what is typed (not the exact one: that is the result row).
-    const lowerTyped = typed.toLowerCase();
-    const lnContacts =
-      typing && lowerTyped.length >= 2 && nameQuery === null
-        ? recentLns.filter(
-            (r) =>
-              (r.address.includes(lowerTyped) || recentLnLook(r.address).title.toLowerCase().includes(lowerTyped)) &&
-              r.address.replace(/^\u20bf/, "") !== lowerTyped.replace(/^\u20bf/, ""),
-          )
-        : [];
-    // A bare word is likely a name typed without "@": offered as one, never guessed.
-    // Handles are at most 20 characters; the start of an address or invoice typed by hand is not one.
-    const bareName =
-      typing &&
-      nameQuery === null &&
-      !kindReady &&
-      /^[a-z0-9][a-z0-9-]{1,19}$/i.test(typed) &&
-      !/^(bc1|tb1|bcrt1|t?ark1|ln(bc|tb|bcrt|url|o1))/i.test(typed)
-        ? typed.toLowerCase()
-        : null;
+  const typed = destination.trim();
+  const typing = typed !== "";
+  const normalized = normalizeDestination(destination);
+  const query = typed.toLowerCase().replace(/^@/, "").split("@")[0];
+  const resolvedAddress = nameSettling && currentNameResolution && "address" in currentNameResolution ? currentNameResolution.address : null;
+  // Contacts only for what can still become a handle ("pa", "@pa", "pa@spendrr.app").
+  const handleLike = nameQuery !== null || /^@?[a-z0-9-]+$/i.test(typed);
+  const contacts = typing && handleLike ? distinctSuggestions(pinnedNamesStartingWith(query, 4), resolvedAddress) : [];
+  const pickName = (name: string) => {
+    setDestination(`@${name}`);
+    setResolvedKind(null);
+    goAmount();
+  };
+  const pickLn = (address: string) => {
+    setDestination(address);
+    setResolvedKind(null);
+    goAmount();
+  };
+  // Paid Lightning addresses matching what is typed (not the exact one: that is the result row).
+  const lowerTyped = typed.toLowerCase();
+  const lnContacts =
+    typing && lowerTyped.length >= 2 && nameQuery === null
+      ? recentLns.filter(
+          (r) =>
+            (r.address.includes(lowerTyped) || recentLnLook(r.address).title.toLowerCase().includes(lowerTyped)) &&
+            r.address.replace(/^\u20bf/, "") !== lowerTyped.replace(/^\u20bf/, ""),
+        )
+      : [];
+  // A bare word is likely a name typed without "@": offered as one, never guessed.
+  // Handles are at most 20 characters; the start of an address or invoice typed by hand is not one.
+  const bareName =
+    typing &&
+    nameQuery === null &&
+    !kindReady &&
+    /^[a-z0-9][a-z0-9-]{1,19}$/i.test(typed) &&
+    !/^(bc1|tb1|bcrt1|t?ark1|ln(bc|tb|bcrt|url|o1))/i.test(typed)
+      ? typed.toLowerCase()
+      : null;
 
-    let result: ReactNode = null;
-    if (typing) {
-      if (nameQuery !== null) {
-        const r = currentNameResolution;
-        if (r && (r.state === "found" || r.state === "checking")) {
-          result = (
-            <PeopleList title={t("Výsledek")}>
-              <PersonRow
-                look={{ kind: "name", seed: r.address, photo: r.photo }}
-                title={`@${nameQuery}`}
-                sub="Spendrr"
-                go
-                onPick={goAmount}
-              />
-            </PeopleList>
-          );
-        } else if (r === null) {
-          result = contacts.length === 0 && (
-            <LookupStatus>
-              <WaitingDots />
-              {t("Hledám")}
-            </LookupStatus>
-          );
-        } else if (contacts.length === 0) {
-          result = <LookupStatus problem>{pageErrorText(nameProblemText(r, t), t)}</LookupStatus>;
-        }
-      } else if (bipTarget !== null && bipActive) {
-        if (currentBip === null) {
-          result = (
-            <LookupStatus>
-              <WaitingDots />
-              {t("Ověřuji adresu")}
-            </LookupStatus>
-          );
-        } else if (currentBip.state === "found") {
-          result = (
-            <PeopleList title={t("Výsledek")}>
-              <PersonRow look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }} title={bipTarget.name} sub={t(pageKindLabel(currentBip.pick.kind))} go onPick={goAmount} />
-            </PeopleList>
-          );
-        } else {
-          result = <LookupStatus problem>{pageErrorText(bip353ProblemText(currentBip, t), t)}</LookupStatus>;
-        }
-      } else if (kindReady) {
-        const k = kind as Exclude<DestinationKind, null | "invalid">;
-        const label = k === "lightning-address" ? normalized : heroLabel(k, normalized);
+  let result: ReactNode = null;
+  if (typing) {
+    if (nameQuery !== null) {
+      const r = currentNameResolution;
+      if (r && (r.state === "found" || r.state === "checking")) {
         result = (
           <PeopleList title={t("Výsledek")}>
             <PersonRow
-              look={{ kind: "mono", seed: normalized, label: label ?? "" }}
-              title={label ?? t(pageKindLabel(k))}
-              sub={label ? t(pageKindLabel(k)) : shortAddress(normalized)}
+              look={{ kind: "name", seed: r.address, photo: r.photo }}
+              title={`@${nameQuery}`}
+              sub="Spendrr"
               go
               onPick={goAmount}
             />
           </PeopleList>
         );
-      } else if (bareName !== null && contacts.length === 0 && lnContacts.length === 0) {
+      } else if (r === null) {
+        result = contacts.length === 0 && (
+          <LookupStatus>
+            <WaitingDots />
+            {t("Hledám")}
+          </LookupStatus>
+        );
+      } else if (contacts.length === 0) {
+        result = <LookupStatus problem>{pageErrorText(nameProblemText(r, t), t)}</LookupStatus>;
+      }
+    } else if (bipTarget !== null && bipActive) {
+      if (currentBip === null) {
+        result = (
+          <LookupStatus>
+            <WaitingDots />
+            {t("Ověřuji adresu")}
+          </LookupStatus>
+        );
+      } else if (currentBip.state === "found") {
         result = (
           <PeopleList title={t("Výsledek")}>
-            <PersonRow
-              look={{ kind: "address" }}
-              title={`@${bareName}`}
-              sub="Spendrr"
-              onPick={() => {
-                setDestination(`@${bareName}`);
-                setResolvedKind(null);
-              }}
-            />
+            <PersonRow look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }} title={bipTarget.name} sub={t(pageKindLabel(currentBip.pick.kind))} go onPick={goAmount} />
           </PeopleList>
         );
-      } else if (kind === "invalid" && (!destinationFocused || restedOn === destination) && contacts.length === 0 && lnContacts.length === 0) {
-        result = <LookupStatus problem>{t("Neplatná adresa")}</LookupStatus>;
+      } else {
+        result = <LookupStatus problem>{pageErrorText(bip353ProblemText(currentBip, t), t)}</LookupStatus>;
       }
+    } else if (kindReady) {
+      const k = kind as Exclude<DestinationKind, null | "invalid">;
+      const label = k === "lightning-address" ? normalized : heroLabel(k, normalized);
+      result = (
+        <PeopleList title={t("Výsledek")}>
+          <PersonRow
+            look={{ kind: "mono", seed: normalized, label: label ?? "" }}
+            title={label ?? t(pageKindLabel(k))}
+            sub={label ? t(pageKindLabel(k)) : shortAddress(normalized)}
+            go
+            onPick={goAmount}
+          />
+        </PeopleList>
+      );
+    } else if (bareName !== null && contacts.length === 0 && lnContacts.length === 0) {
+      result = (
+        <PeopleList title={t("Výsledek")}>
+          <PersonRow
+            look={{ kind: "address" }}
+            title={`@${bareName}`}
+            sub="Spendrr"
+            onPick={() => {
+              setDestination(`@${bareName}`);
+              setResolvedKind(null);
+            }}
+          />
+        </PeopleList>
+      );
+    } else if (kind === "invalid" && (!destinationFocused || restedOn === destination) && contacts.length === 0 && lnContacts.length === 0) {
+      result = <LookupStatus problem>{t("Neplatná adresa")}</LookupStatus>;
     }
+  }
 
-    const who = (
-      <div className={`snd-who${searching ? " is-searching" : ""}`}>
-        <div key={searching ? "search" : "rest"} className="snd-pick-content">
-          {result}
-          {(contacts.length > 0 || lnContacts.length > 0) && (
-            <PeopleList title={t("Kontakty")}>
-              {contacts.map((c) => (
-                <PersonRow key={c.name} look={{ kind: "name", seed: c.address, photo: rememberedPhoto(c.name, c.address) }} title={`@${c.name}`} onPick={() => pickName(c.name)} />
-              ))}
-              {lnContacts.map((c) => (
-                <PersonRow key={c.address} {...recentLnLook(c.address)} onPick={() => pickLn(c.address)} />
-              ))}
-            </PeopleList>
-          )}
-          {!typing && recents.length > 0 && (
-            <PeopleList title={t("Nedávné")}>
-              {recents.map((r) =>
-                r.kind === "name" ? (
-                  <PersonRow
-                    key={`n:${r.name}`}
-                    look={{ kind: "name", seed: r.address, photo: rememberedPhoto(r.name, r.address) }}
-                    title={`@${r.name}`}
-                    sub={r.at !== null ? shortDay(r.at, lang, t) : undefined}
-                    onPick={() => pickName(r.name)}
-                    onRemove={() => removeRecent(r)}
-                  />
-                ) : (
-                  <PersonRow
-                    key={`l:${r.address}`}
-                    {...recentLnLook(r.address)}
-                    sub={shortDay(r.at, lang, t)}
-                    onPick={() => pickLn(r.address)}
-                    onRemove={() => removeRecent(r)}
-                  />
-                ),
-              )}
-            </PeopleList>
-          )}
-          {!typing && !searching && recents.length === 0 && (
-            <div className="snd-empty">
-              <PeopleIcon />
-              <p>{t("Nedávní příjemci se objeví tady")}</p>
-            </div>
-          )}
-        </div>
-        <PickerDock
-          value={destination}
-          searching={searching}
-          onCancel={closeSearch}
-          onChange={(v) => {
-            // A pasted BIP21 URI is unwrapped exactly like a scanned one.
-            if (/^\s*(?:bitcoin|ark):/i.test(v)) {
-              const { destination: dest, amountSats } = parseScannedPayload(v);
-              advanceRef.current = true;
-              setDestination(dest);
-              if (amountSats !== undefined) setAmount(String(amountSats));
-            } else {
-              // Typed by hand: a paste or scan that did not resolve no longer advances.
-              advanceRef.current = false;
-              setDestination(v);
-            }
-            setResolvedKind(null);
-          }}
-          onEnter={() => {
-            if (kindReady || nameSettling) goAmount();
-            else if (bareName !== null) setDestination(`@${bareName}`);
-            else setRestedOn(destination);
-          }}
-          onFocus={() => {
-            window.clearTimeout(searchCloseTimer.current);
-            setDestinationFocused(true);
-            setSearchOpen(true);
-          }}
-          onBlur={() => {
-            setDestinationFocused(false);
-            // Late, so a tap on a row that blurred the field still lands on that row.
-            searchCloseTimer.current = window.setTimeout(() => setSearchOpen(false), 250);
-          }}
-          onPaste={() => {
-            if (typeof navigator.clipboard?.readText === "function") pasteFromClipboard();
-            else destinationRef.current?.focus();
-          }}
-          onScan={onOpenScanner}
-          inputRef={destinationRef}
-        />
-      </div>
-    );
-
-    let hero: ReactNode;
-    if (nameQuery !== null) {
-      const r = currentNameResolution;
-      const seed = r && "address" in r ? r.address : (pinnedAddressFor(nameQuery) ?? nameQuery);
-      hero = (
-        <RecipientHero
-          boxRef={heroRef}
-          // Until the lookup answers, the photo the list row showed (same address), not the bare drawing.
-          look={{ kind: "name", seed, photo: r && "address" in r ? r.photo : rememberedPhoto(nameQuery, seed) }}
-          name={nameQuery}
-          domain={`@${NAME_DOMAIN}`}
-          onChange={goWho}
-        />
-      );
-    } else if (bipTarget !== null && bipActive) {
-      const at = bipTarget.name.indexOf("@");
-      hero = (
-        <RecipientHero
-          boxRef={heroRef}
-          look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }}
-          name={at > 0 ? bipTarget.name.slice(0, at) : bipTarget.name}
-          domain={at > 0 ? bipTarget.name.slice(at) : undefined}
-          sub={currentBip?.state === "found" ? t(pageKindLabel(currentBip.pick.kind)) : undefined}
-          onChange={goWho}
-        />
-      );
-    } else if (kind === "lightning-address") {
-      const at = normalized.indexOf("@");
-      hero = (
-        <RecipientHero
-          boxRef={heroRef}
-          look={{ kind: "mono", seed: normalized, label: normalized }}
-          name={normalized.slice(0, at)}
-          domain={normalized.slice(at)}
-          sub={t(pageKindLabel(kind))}
-          onChange={goWho}
-        />
-      );
-    } else {
-      const k = kindReady ? (kind as Exclude<DestinationKind, null | "invalid">) : null;
-      // An offer or LNURL goes by the same name as in Recent when it has one.
-      const label = k ? heroLabel(k, normalized) : null;
-      hero = (
-        <RecipientHero
-          boxRef={heroRef}
-          look={k ? { kind: "mono", seed: normalized, label: label ?? "" } : { kind: "invoice" }}
-          name={label ?? (k ? t(pageKindLabel(k)) : t("Ověřuji…"))}
-          sub={label && k ? t(pageKindLabel(k)) : shortAddress(normalized)}
-          onChange={goWho}
-        />
-      );
-    }
-    const rate = rates ? rates[currency] : null;
-    const fmtSats = (n: number) => n.toLocaleString(localeFor(lang));
-    const howMuch = (
-      <>
-        {hero}
-        <div className="snd-amount-zone">
-          {invoiceHasAmount && invoiceAmountSats !== null ? (
-            <div ref={amountBoxRef} className="sht-bigamount snd-fixed">
-              <div className="sht-bigamount-sats">
-                <Sats text={fmtSats(invoiceAmountSats)} unitClass="sht-bigamount-unit" />
-              </div>
-              {rate && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(invoiceAmountSats, rate), currency)}</div>}
-              <p className="snd-tag">{t("Částka z faktury")}</p>
-            </div>
-          ) : (
-            <BigAmountInput
-              sats={amount}
-              onSatsChange={setAmount}
-              unit={amountUnit}
-              onUnitChange={setAmountUnit}
-              rate={rate}
-              currency={currency}
-              over={false}
-              label={t("Částka")}
-              amountRef={amountBoxRef}
-              onSubmit={proceed}
-            />
-          )}
-        </div>
-        {spendable !== undefined && (
-          <div className="snd-meta" ref={amountMetaRef}>
-            <span>
-              {tf(t("Máš {amount} sats"), { amount: fmtSats(spendable) })}
-            </span>
-            {canSendMax && !invoiceHasAmount && (
-              <button
-                type="button"
-                className={`rcv-chip snd-chip${sendingMax ? " is-busy" : ""}`}
-                disabled={sendingMax}
-                aria-busy={sendingMax}
-                aria-label={sendingMax ? t("Počítám…") : undefined}
-                onClick={sendMax}
-              >
-                <span className="snd-chip-label">{t("Vše")}</span>
-                {sendingMax && <WaitingDots />}
-              </button>
+  const who = (
+    <div className={`snd-who${searching ? " is-searching" : ""}`}>
+      <div key={searching ? "search" : "rest"} className="snd-pick-content">
+        {result}
+        {(contacts.length > 0 || lnContacts.length > 0) && (
+          <PeopleList title={t("Kontakty")}>
+            {contacts.map((c) => (
+              <PersonRow key={c.name} look={{ kind: "name", seed: c.address, photo: rememberedPhoto(c.name, c.address) }} title={`@${c.name}`} onPick={() => pickName(c.name)} />
+            ))}
+            {lnContacts.map((c) => (
+              <PersonRow key={c.address} {...recentLnLook(c.address)} onPick={() => pickLn(c.address)} />
+            ))}
+          </PeopleList>
+        )}
+        {!typing && recents.length > 0 && (
+          <PeopleList title={t("Nedávné")}>
+            {recents.map((r) =>
+              r.kind === "name" ? (
+                <PersonRow
+                  key={`n:${r.name}`}
+                  look={{ kind: "name", seed: r.address, photo: rememberedPhoto(r.name, r.address) }}
+                  title={`@${r.name}`}
+                  sub={r.at !== null ? shortDay(r.at, lang, t) : undefined}
+                  onPick={() => pickName(r.name)}
+                  onRemove={() => removeRecent(r)}
+                />
+              ) : (
+                <PersonRow
+                  key={`l:${r.address}`}
+                  {...recentLnLook(r.address)}
+                  sub={shortDay(r.at, lang, t)}
+                  onPick={() => pickLn(r.address)}
+                  onRemove={() => removeRecent(r)}
+                />
+              ),
             )}
+          </PeopleList>
+        )}
+        {!typing && !searching && recents.length === 0 && (
+          <div className="snd-empty">
+            <PeopleIcon />
+            <p>{t("Nedávní příjemci se objeví tady")}</p>
           </div>
         )}
-        <div className="snd-bottom">
-          <button
-            type="button"
-            className={`primary snd-cta${motionOn && busy ? " sending" : ""}`}
-            disabled={busy || (amountRequired && !amount)}
-            onClick={proceed}
-          >
-            {continuePending ? t("Ověřuji…") : t("Pokračovat")}
-          </button>
-        </div>
-      </>
-    );
+      </div>
+      <PickerDock
+        value={destination}
+        searching={searching}
+        onCancel={closeSearch}
+        onChange={(v) => {
+          // A pasted BIP21 URI is unwrapped exactly like a scanned one.
+          if (/^\s*(?:bitcoin|ark):/i.test(v)) {
+            const { destination: dest, amountSats } = parseScannedPayload(v);
+            advanceRef.current = true;
+            setDestination(dest);
+            if (amountSats !== undefined) setAmount(String(amountSats));
+          } else {
+            // Typed by hand: a paste or scan that did not resolve no longer advances.
+            advanceRef.current = false;
+            setDestination(v);
+          }
+          setResolvedKind(null);
+        }}
+        onEnter={() => {
+          if (kindReady || nameSettling) goAmount();
+          else if (bareName !== null) setDestination(`@${bareName}`);
+          else setRestedOn(destination);
+        }}
+        onFocus={() => {
+          window.clearTimeout(searchCloseTimer.current);
+          setDestinationFocused(true);
+          setSearchOpen(true);
+        }}
+        onBlur={() => {
+          setDestinationFocused(false);
+          // Late, so a tap on a row that blurred the field still lands on that row.
+          searchCloseTimer.current = window.setTimeout(() => setSearchOpen(false), 250);
+        }}
+        onPaste={() => {
+          if (typeof navigator.clipboard?.readText === "function") pasteFromClipboard();
+          else destinationRef.current?.focus();
+        }}
+        onScan={onOpenScanner}
+        inputRef={destinationRef}
+      />
+    </div>
+  );
 
-    return (
-      <>
-        <div ref={sndRef} className={`panel snd${quickHold ? " is-quick-hold" : ""}`}>
-          {/* While searching it leaves the search first; pressing it must not blur the field before the click. */}
-          <PageHeader
-            title={t("Odeslat")}
-            onBackPointerDown={(e) => {
-              if (searching) e.preventDefault();
-            }}
-            onBack={step === "amount" ? goWho : searching ? closeSearch : onExit}
-          />
-          <div key={step} className={`snd-step snd-step--${stepDir}`}>
-            {step === "amount" ? howMuch : who}
-          </div>
-        </div>
-        {confirmSheet}
-      </>
+  let hero: ReactNode;
+  if (nameQuery !== null) {
+    const r = currentNameResolution;
+    const seed = r && "address" in r ? r.address : (pinnedAddressFor(nameQuery) ?? nameQuery);
+    hero = (
+      <RecipientHero
+        boxRef={heroRef}
+        // Until the lookup answers, the photo the list row showed (same address), not the bare drawing.
+        look={{ kind: "name", seed, photo: r && "address" in r ? r.photo : rememberedPhoto(nameQuery, seed) }}
+        name={nameQuery}
+        domain={`@${NAME_DOMAIN}`}
+        onChange={goWho}
+      />
+    );
+  } else if (bipTarget !== null && bipActive) {
+    const at = bipTarget.name.indexOf("@");
+    hero = (
+      <RecipientHero
+        boxRef={heroRef}
+        look={{ kind: "mono", seed: bipTarget.name, label: bipTarget.name }}
+        name={at > 0 ? bipTarget.name.slice(0, at) : bipTarget.name}
+        domain={at > 0 ? bipTarget.name.slice(at) : undefined}
+        sub={currentBip?.state === "found" ? t(pageKindLabel(currentBip.pick.kind)) : undefined}
+        onChange={goWho}
+      />
+    );
+  } else if (kind === "lightning-address") {
+    const at = normalized.indexOf("@");
+    hero = (
+      <RecipientHero
+        boxRef={heroRef}
+        look={{ kind: "mono", seed: normalized, label: normalized }}
+        name={normalized.slice(0, at)}
+        domain={normalized.slice(at)}
+        sub={t(pageKindLabel(kind))}
+        onChange={goWho}
+      />
+    );
+  } else {
+    const k = kindReady ? (kind as Exclude<DestinationKind, null | "invalid">) : null;
+    // An offer or LNURL goes by the same name as in Recent when it has one.
+    const label = k ? heroLabel(k, normalized) : null;
+    hero = (
+      <RecipientHero
+        boxRef={heroRef}
+        look={k ? { kind: "mono", seed: normalized, label: label ?? "" } : { kind: "invoice" }}
+        name={label ?? (k ? t(pageKindLabel(k)) : t("Ověřuji…"))}
+        sub={label && k ? t(pageKindLabel(k)) : shortAddress(normalized)}
+        onChange={goWho}
+      />
     );
   }
+  const rate = rates ? rates[currency] : null;
+  const fmtSats = (n: number) => n.toLocaleString(localeFor(lang));
+  const howMuch = (
+    <>
+      {hero}
+      <div className="snd-amount-zone">
+        {invoiceHasAmount && invoiceAmountSats !== null ? (
+          <div ref={amountBoxRef} className="sht-bigamount snd-fixed">
+            <div className="sht-bigamount-sats">
+              <Sats text={fmtSats(invoiceAmountSats)} unitClass="sht-bigamount-unit" />
+            </div>
+            {rate && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(invoiceAmountSats, rate), currency)}</div>}
+            <p className="snd-tag">{t("Částka z faktury")}</p>
+          </div>
+        ) : (
+          <BigAmountInput
+            sats={amount}
+            onSatsChange={setAmount}
+            unit={amountUnit}
+            onUnitChange={setAmountUnit}
+            rate={rate}
+            currency={currency}
+            over={false}
+            label={t("Částka")}
+            amountRef={amountBoxRef}
+            onSubmit={proceed}
+          />
+        )}
+      </div>
+      {spendable !== undefined && (
+        <div className="snd-meta" ref={amountMetaRef}>
+          <span>
+            {tf(t("Máš {amount} sats"), { amount: fmtSats(spendable) })}
+          </span>
+          {canSendMax && !invoiceHasAmount && (
+            <button
+              type="button"
+              className={`rcv-chip snd-chip${sendingMax ? " is-busy" : ""}`}
+              disabled={sendingMax}
+              aria-busy={sendingMax}
+              aria-label={sendingMax ? t("Počítám…") : undefined}
+              onClick={sendMax}
+            >
+              <span className="snd-chip-label">{t("Vše")}</span>
+              {sendingMax && <WaitingDots />}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="snd-bottom">
+        <button
+          type="button"
+          className={`primary snd-cta${motionOn && busy ? " sending" : ""}`}
+          disabled={busy || (amountRequired && !amount)}
+          onClick={proceed}
+        >
+          {continuePending ? t("Ověřuji…") : t("Pokračovat")}
+        </button>
+      </div>
+    </>
+  );
 
   return (
     <>
-    <div className={`panel${quickHold ? " is-quick-hold" : ""}`}>
-      <div className="field">
-        <label className="field-label">{t("Komu platíš?")}</label>
-        <div className="destination-row">
-          <input
-            ref={destinationRef}
-            className={justScanned ? "just-scanned" : undefined}
-            value={destination}
-            onChange={(e) => {
-              const v = e.target.value;
-              // A pasted BIP21 URI is unwrapped exactly like a scanned one
-              // (ark=/lightning=/lno= beside the address, amount).
-              if (/^\s*(?:bitcoin|ark):/i.test(v)) {
-                const { destination: dest, amountSats } = parseScannedPayload(v);
-                setDestination(dest);
-                if (amountSats !== undefined) setAmount(String(amountSats));
-              } else {
-                setDestination(v);
-              }
-              setResolvedKind(null);
-            }}
-            onFocus={() => setDestinationFocused(true)}
-            onBlur={() => setDestinationFocused(false)}
-            placeholder={t("ark… / bc… / lnbc… / jmeno@domena.cz")}
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <button
-            type="button"
-            className="secondary scan-btn"
-            onClick={onOpenScanner}
-            aria-label={t("Naskenovat QR kód")}
-          >
-            <ScanIcon />
-          </button>
+      <div ref={sndRef} className={`panel snd${quickHold ? " is-quick-hold" : ""}`}>
+        {/* While searching it leaves the search first; pressing it must not blur the field before the click. */}
+        <PageHeader
+          title={t("Odeslat")}
+          onBackPointerDown={(e) => {
+            if (searching) e.preventDefault();
+          }}
+          onBack={step === "amount" ? goWho : searching ? closeSearch : onExit}
+        />
+        <div key={step} className={`snd-step snd-step--${stepDir}`}>
+          {step === "amount" ? howMuch : who}
         </div>
-        {visibleSuggestions.length > 0 && (
-          <div className="name-suggestions" role="listbox" aria-label={t("Dříve placená jména")}>
-            {visibleSuggestions.map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                role="option"
-                aria-selected={false}
-                className="name-suggestion"
-                onClick={() => {
-                  setDestination(`@${s.name}`);
-                  setResolvedKind(null);
-                }}
-              >
-                <Avatar seed={s.address} photo={rememberedPhoto(s.name, s.address)} size={28} />
-                <span className="recipient-chip-name">
-                  {s.name}
-                  <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        {nameQuery !== null ? (
-          // While suggestions are up, a half-typed name is not yet a mistake:
-          // "Takové jméno nikdo nemá" for "pav" would only be noise.
-          (visibleSuggestions.length === 0 ||
-            currentNameResolution?.state === "found" ||
-            currentNameResolution?.state === "checking") && (
-            <NameLookupStatus query={nameQuery} resolution={currentNameResolution} />
-          )
-        ) : bipTarget !== null && bipActive ? (
-          <Bip353LookupStatus name={bipTarget.name} resolution={currentBip} />
-        ) : (
-          <>
-            {kind && kind !== "invalid" && <span className="kind-badge">{t(KIND_LABELS[kind])}</span>}
-            {kind === "invalid" && !destinationFocused && (
-              <span className="kind-badge kind-badge-invalid">{t("Neplatná adresa nebo faktura")}</span>
-            )}
-          </>
-        )}
       </div>
-      <AmountInput
-        label={t("Částka")}
-        sats={amount}
-        onSatsChange={setAmount}
-        onUnitChange={setAmountUnit}
-        rates={rates}
-        currency={currency}
-        placeholder="21000"
-        actionSlot={
-          canSendMax ? (
-            <button type="button" className="link-btn" disabled={sendingMax} onClick={sendMax}>
-              {sendingMax ? t("Počítám…") : t("Poslat vše")}
-            </button>
-          ) : undefined
-        }
-      />
-      {/* While the V2 sheet is open it shows the error itself and owns the ref. */}
-      {error && !confirmSheet && (
-        <div className="banner banner-danger" ref={errorRef}>
-          <ErrorCircleIcon />
-          <span>{error}</span>
-        </div>
-      )}
-      <button
-        className={`send-submit${motionOn && busy ? " sending" : ""}`}
-        disabled={
-          pasteBeta
-            ? busy || (!pasteMode && (!destination.trim() || (amountRequired && !amount) || kind === null || kind === "invalid"))
-            : busy || !destination.trim() || (amountRequired && !amount) || kind === null || kind === "invalid"
-        }
-        onClick={() => {
-          if (pasteMode) pasteFromClipboard();
-          // A double tap on Paste must not carry straight on to the confirm sheet.
-          else if (Date.now() - pastedAtRef.current > SEND_AFTER_PASTE_GUARD_MS) requestSend();
-        }}
-      >
-        {pasteBeta ? (
-          <span className="send-swap" data-mode={pasteMode ? "paste" : "send"}>
-            <span className="send-swap-paste" aria-hidden={!pasteMode}>
-              {t("Vložit ze schránky")}
-            </span>
-            <span className="send-swap-send" aria-hidden={pasteMode}>
-              {t("Odeslat")}
-            </span>
-          </span>
-        ) : (
-          t("Odeslat")
-        )}
-      </button>
-    </div>
-    {confirmSheet}
+      {confirmSheet}
     </>
   );
 }
@@ -2588,31 +2262,6 @@ function bip353ProblemText(resolution: Bip353Resolution, t: (cs: string) => stri
   }
 }
 
-// The line under the send field for a BIP 353 name: who it is (avatar drawn from
-// the address the record resolved to, so a changed record is a visibly different
-// picture) and by which method it will be paid, or why it can't be.
-function Bip353LookupStatus({ name, resolution }: { name: string; resolution: Bip353Resolution | null }) {
-  const t = useT();
-  if (resolution === null) return <span className="kind-badge">{t("Ověřuji jméno…")}</span>;
-  if (resolution.state === "found") {
-    const { pick } = resolution;
-    const at = name.lastIndexOf("@");
-    return (
-      <>
-        <span className="recipient-chip">
-          <Avatar seed={pick.destination} size={24} />
-          <span className="recipient-chip-name">
-            {name.slice(0, at)}
-            <span className="recipient-chip-domain">{name.slice(at)}</span>
-          </span>
-        </span>
-        <span className="kind-badge">{t(KIND_LABELS[pick.kind])}</span>
-      </>
-    );
-  }
-  return <span className="kind-badge kind-badge-invalid">{bip353ProblemText(resolution, t)}</span>;
-}
-
 // What to tell the person when a typed @handle can't be paid.
 function nameProblemText(resolution: NameResolution, t: (cs: string) => string): string {
   if (resolution.state === "found" || resolution.state === "checking") return "";
@@ -2628,32 +2277,4 @@ function nameProblemText(resolution: NameResolution, t: (cs: string) => string):
     default:
       return t("Neplatné jméno.");
   }
-}
-
-// The line under the send field while a @handle is being typed: who it
-// resolves to (the owner's photo, else the avatar drawn from the address, where a
-// one-character typo in the name is a visibly different picture) or why it can't be paid.
-// The name is written out as the full address, "pavel@spendrr.app" with the
-// domain muted: "@pavel" is only the short way to type it in Spendrr, and the
-// full form is the one that also works from other wallets.
-function NameLookupStatus({ query, resolution }: { query: string; resolution: NameResolution | null }) {
-  const t = useT();
-  if (resolution === null) return <span className="kind-badge">{t("Ověřuji jméno…")}</span>;
-  if (resolution.state === "found" || resolution.state === "checking") {
-    return (
-      <span className={`recipient-chip${resolution.state === "checking" ? " is-checking" : ""}`}>
-        <Avatar seed={resolution.address} photo={resolution.photo} size={24} />
-        <span className="recipient-chip-name">
-          {query}
-          <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>
-        </span>
-        <span className="muted small">
-          {resolution.state === "checking"
-            ? t("ověřuji…")
-            : `${resolution.address.slice(0, 8)}…${resolution.address.slice(-4)}`}
-        </span>
-      </span>
-    );
-  }
-  return <span className="kind-badge kind-badge-invalid">{nameProblemText(resolution, t)}</span>;
 }

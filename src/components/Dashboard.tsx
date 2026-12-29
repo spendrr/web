@@ -126,7 +126,6 @@ import {
   TIMEOUT_MESSAGE,
 } from "../lib/wallet/walletCall";
 import { useDesignVersion } from "../lib/ui/designVersion";
-import { useSendPage } from "../lib/send/sendPage";
 import headerMarkInk from "../assets/header-mark-ink.png";
 import headerMarkCream from "../assets/header-mark-cream.png";
 import { clearSpendLimitsStatus, refreshSpendLimits } from "../lib/wallet/spendLimitsClient";
@@ -347,11 +346,8 @@ const TOAST_EXIT_MS = 250;
 // Motion design: the element tapped on Home and the one it grows into, per
 // morph (must match motion.css's nav-morph selectors).
 // History is deliberately not here: its transition was tried and dropped.
-// Send lands on the destination field, just under the balance: morphing into
-// the form's button at the bottom flew across the whole screen (rejected).
-type NavMorph = "send" | "receive";
+type NavMorph = "receive";
 const NAV_MORPH_ENDS: Record<NavMorph, readonly [string, string]> = {
-  send: [".big-action-btn--send", ".subview .destination-row input"],
   receive: [".big-action-btn--receive", ".subview .qr-wrap"],
 };
 
@@ -430,7 +426,6 @@ export default function Dashboard({
   const designVersion = useDesignVersion();
   const btc = useBtcSymbol();
   // Send is a page of its own, like Receive (no balance card above it).
-  const sendPage = useSendPage();
   // The wallet worker's spend limits, for the password threshold every send surface asks about.
   useEffect(() => {
     void refreshSpendLimits();
@@ -2512,7 +2507,7 @@ export default function Dashboard({
   // component always sees the current value, not whatever it was when that
   // particular callback closure was created.
   // Neither do the Send page and the full history; on a big screen the wallet's column is always there.
-  const balanceOnScreen = (wide || ((view === "home" || (view === "send" && !sendPage)) && !showSettings)) && tabVisible;
+  const balanceOnScreen = (wide || (view === "home" && !showSettings)) && tabVisible;
   balanceOnScreenRef.current = balanceOnScreen;
   // The moment the user comes back to a screen showing the balance, reveal
   // whatever payment requestBalanceBump held back while they couldn't see
@@ -2780,7 +2775,7 @@ export default function Dashboard({
   // System back: a sub-screen to home.
   useBackLayer(view !== "home", () => {
     if (view === "history") setView("home");
-    else if (view !== "home") navigate("home", view);
+    else if (view !== "home") navigate("home", view === "receive" ? view : undefined);
   });
   // Not during a gift recipient's first session (claim, reveal, password sheet): that is already a lot.
   const setupSheetAllowed =
@@ -2999,7 +2994,7 @@ export default function Dashboard({
             </BodyPortal>
           )}
 
-          {(wide || view === "home" || (view === "send" && !sendPage)) && (
+          {(wide || view === "home") && (
             <div
               className={`balance-card${homeLine || !(wide || view === "home") ? "" : " is-alone"}`}
               onPointerDown={handleBalancePointerDown}
@@ -3194,9 +3189,7 @@ export default function Dashboard({
                   kind="send"
                   label={t("Odeslat")}
                   icon={<SendArrowIcon />}
-                  // The V2 page has no destination field to grow into: a morph with no
-                  // target is dropped whole, so it slides like Receive instead.
-                  onClick={openPane(() => navigate("send", sendPage ? undefined : "send"))}
+                  onClick={openPane(() => navigate("send"))}
                   menu={sendMenu}
                 />
               </nav>
@@ -3304,9 +3297,9 @@ export default function Dashboard({
             // Keyed: on a big screen this is what scrolls, and a page starts at its top.
             <div key={page} className={`subview${receiveDissolving ? " subview--dissolving" : ""}`}>
               {/* The Send page has its own header: its amount step goes back a step first. */}
-              {!(view === "send" && sendPage) && (
+              {view !== "send" && (
                 <PageHeader
-                  title={page === "send" ? t("Odeslat") : page === "receive" ? t("Přijmout") : t("Aktivita")}
+                  title={page === "receive" ? t("Přijmout") : t("Aktivita")}
                   // History opens and closes without a transition (tried, dropped).
                   onBack={view === "home" ? undefined : () => (view === "history" ? setView("home") : navigate("home", view))}
                 />

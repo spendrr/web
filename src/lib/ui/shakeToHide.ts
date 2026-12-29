@@ -22,11 +22,6 @@ export function isShakeSupported(): boolean {
   return typeof window !== "undefined" && "DeviceMotionEvent" in window;
 }
 
-// True only on platforms that require the explicit permission prompt above.
-export function needsMotionPermission(): boolean {
-  return isShakeSupported() && permissionRequester() !== null;
-}
-
 export function isShakeEnabled(): boolean {
   return isShakeSupported() && localStorage.getItem(STORAGE_KEY) === "1";
 }

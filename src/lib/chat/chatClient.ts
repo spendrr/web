@@ -234,7 +234,15 @@ function openDb(pubkey: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(`spendrr-chat-${pubkey.slice(0, 16)}`, 1);
     req.onupgradeneeded = () => req.result.createObjectStore("messages", { keyPath: "id" });
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const opened = req.result;
+      // Someone wants to delete it (a wallet reset, here or in another tab): an open connection would hold that up.
+      opened.onversionchange = () => {
+        opened.close();
+        if (db === opened) db = null;
+      };
+      resolve(opened);
+    };
     req.onerror = () => reject(req.error);
   });
 }

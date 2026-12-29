@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   isKnownValidArkAddress,
   rememberValidArkAddress,
-  resetValidArkAddressesForTest,
+  forgetValidArkAddresses,
 } from "../src/lib/send/validArkAddresses";
 
 function fakeStorage(): Storage {
@@ -22,7 +22,7 @@ function fakeStorage(): Storage {
 const DAY = 24 * 3600 * 1000;
 
 describe("valid ark address memory", () => {
-  beforeEach(() => resetValidArkAddressesForTest());
+  beforeEach(() => forgetValidArkAddresses());
 
   it("knows nothing until an address was accepted", () => {
     expect(isKnownValidArkAddress("ark1a", fakeStorage(), 1000)).toBe(false);
@@ -31,7 +31,7 @@ describe("valid ark address memory", () => {
   it("survives a reload through storage", () => {
     const s = fakeStorage();
     rememberValidArkAddress("ark1a", s, 1000);
-    resetValidArkAddressesForTest();
+    forgetValidArkAddresses();
     expect(isKnownValidArkAddress("ark1a", s, 2000)).toBe(true);
     expect(isKnownValidArkAddress("ark1b", s, 2000)).toBe(false);
   });
@@ -41,14 +41,14 @@ describe("valid ark address memory", () => {
     rememberValidArkAddress("ark1a", s, 0);
     expect(isKnownValidArkAddress("ark1a", s, 29 * DAY)).toBe(true);
     expect(isKnownValidArkAddress("ark1a", s, 31 * DAY)).toBe(false);
-    resetValidArkAddressesForTest();
+    forgetValidArkAddresses();
     expect(isKnownValidArkAddress("ark1a", s, 31 * DAY)).toBe(false);
   });
 
   it("keeps at most 300 and drops the oldest first", () => {
     const s = fakeStorage();
     for (let i = 0; i < 305; i++) rememberValidArkAddress(`ark1addr${i}`, s, 1000 + i);
-    resetValidArkAddressesForTest();
+    forgetValidArkAddresses();
     expect(isKnownValidArkAddress("ark1addr0", s, 5000)).toBe(false);
     expect(isKnownValidArkAddress("ark1addr4", s, 5000)).toBe(false);
     expect(isKnownValidArkAddress("ark1addr5", s, 5000)).toBe(true);
@@ -57,7 +57,7 @@ describe("valid ark address memory", () => {
 
   it("ignores corrupt or hostile storage content", () => {
     for (const raw of ["not json", "[]", "null", '{"ark1a":"yes"}', '{"ark1a":-5e99}']) {
-      resetValidArkAddressesForTest();
+      forgetValidArkAddresses();
       const s = fakeStorage();
       s.setItem("btc-wallet-valid-ark-addrs-v1:bitcoin", raw);
       expect(isKnownValidArkAddress("ark1a", s, 1000)).toBe(false);

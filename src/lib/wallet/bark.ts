@@ -47,7 +47,8 @@ import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spend
 import type { SealedReceipt } from "../names/receiptSeal";
 import type { ExitLockSync, ExitStartResult } from "../exit/exitLocks";
 import { createDelegatedMaintenanceScheduler, createSettleMaintenance } from "../maintenance/delegatedMaintenance";
-import { watchdogDelayFor } from "./workerWatchdog";
+import { isWalletCallTimeout } from "./walletCall";
+import { callDeadlineMs, watchdogDelayFor } from "./workerWatchdog";
 import { classifyGiftScan, type GiftScan } from "../gift/giftScanReport";
 import { recordProgressKilled } from "../exit/exitProgressGuard";
 import {
@@ -296,6 +297,12 @@ function resetWorker(reason: string): void {
   onWorkerLost?.(reason);
 }
 
+// A payment that ended without a verdict: we stopped waiting, or the worker was restarted under it. The money may have
+// moved, so it is never "failed" and never an invitation to try again.
+export function isPaymentOutcomeUnknown(e: unknown): boolean {
+  return isWalletCallTimeout(e) || (e instanceof Error && e.message === WORKER_RESTARTED_MESSAGE);
+}
+
 export { WALLET_LOCKED_MESSAGE } from "./walletSession";
 
 // A deliberate lock: same teardown as resetWorker() minus the "worker lost"
@@ -532,7 +539,7 @@ function probeViaWorker(): Promise<{ mempool: boolean; ark: boolean } | null> {
 setWorkerNetProbe(probeViaWorker);
 
 // Temporary override for the watchdog default below — see
-// pushWorkerWatchdogOverride's own comment. null means "use the normal 25s
+// pushWorkerWatchdogOverride's own comment. null means "use the normal 60s
 // default".
 let watchdogOverrideMs: number | null = null;
 let watchdogOverrideCount = 0;
@@ -698,8 +705,10 @@ async function flushCallLogDbWrites(): Promise<void> {
   if (pendingDbWrites.size === 0) return;
   const batch = Array.from(pendingDbWrites.values());
   pendingDbWrites.clear();
+  const epoch = callLogClearEpoch;
   const db = await openCallLogDb();
-  if (!db) return;
+  // Cleared meanwhile: writing the batch would bring the old entries back.
+  if (!db || epoch !== callLogClearEpoch) return;
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(CALL_LOG_STORE, "readwrite");
@@ -887,7 +896,7 @@ export function subscribeCallLog(cb: () => void): () => void {
   return () => callLogListeners.delete(cb);
 }
 
-export function clearCallLog(): void {
+export function clearCallLog(): Promise<void> {
   callLogClearEpoch++;
   callLog.length = 0;
   sessionEntryIds.clear();
@@ -897,7 +906,7 @@ export function clearCallLog(): void {
     dbFlushTimer = null;
   }
   notifyCallLog();
-  void callLogDbClear();
+  return callLogDbClear();
 }
 
 // Only `payload.args` (the call's own arguments — addresses, amounts, vtxo
@@ -925,7 +934,7 @@ function sanitizeArgs(args: unknown): unknown[] | undefined {
 }
 
 function request(payload: Record<string, unknown>, timeoutMs?: number, transfer: Transferable[] = []): Promise<unknown> {
-  const effectiveTimeoutMs = timeoutMs ?? watchdogOverrideMs ?? WORKER_REQUEST_TIMEOUT_MS;
+  const effectiveTimeoutMs = callDeadlineMs(describePayload(payload), timeoutMs, watchdogOverrideMs ?? WORKER_REQUEST_TIMEOUT_MS);
   const id = nextRequestId++;
   const entryEpoch = callLogClearEpoch;
   const logEntry: CallLogEntry = {
@@ -1324,7 +1333,7 @@ export async function closeWallet(_client?: WalletClient): Promise<void> {
 // wallet's database and the onchain wallet's own separate one (see
 // ONCHAIN_DB_NAME in wallet.worker.ts) — leaving the onchain DB behind would
 // leak the same "incorrect mnemonic" problem for the onchain half alone.
-function deleteDb(name: string): Promise<void> {
+export function deleteDb(name: string): Promise<void> {
   return new Promise((resolve) => {
     const req = indexedDB.deleteDatabase(name);
     req.onsuccess = () => resolve();
@@ -1497,7 +1506,7 @@ export const GIFT_EMPTY_MESSAGE = "Dárek je prázdný nebo už byl vyzvednut.";
 // nothing but slowness (a 2026-09-11 change) made claimed gifts impossible to
 // recognise at all. It gets its own message so every caller can take the
 // likely reading without doing anything irreversible on it — see
-// peekGiftStatus and giftReclaim.ts for how each one does that.
+// giftReclaim.ts.
 export const GIFT_SLOW_MESSAGE = "Dárek už byl nejspíš vyzvednut, nebo je pomalé spojení. Zkus to za chvíli znovu.";
 
 // Budget for the mailbox pull *after* the wallet is open. Past this with no
@@ -1615,66 +1624,7 @@ export function claimGiftToAddress(
   });
 }
 
-// "claimed": the pull completed and the wallet was empty (definite).
-// "slow": the pull ran out of budget, which is how a claimed gift usually
-// presents but also what a bad connection looks like. "unknown": the wallet
-// did not even open in time.
-export type GiftPeek = "unclaimed" | "claimed" | "slow" | "unknown";
-
-// Shorter than the claim's GIFT_MAILBOX_BUDGET_MS, and the two are separate on
-// purpose. Running out of budget reads as "claimed" in both places now, so a
-// tighter one misreads more slow-but-untouched gifts as taken. Here that
-// costs nothing lasting — it only picks a label, which is never written to
-// the gift's record and is re-checked on the next open. On the claim it
-// would tell a real recipient on a slow phone that their gift is "probably
-// already claimed", on the one path where money actually moves and with no
-// measurements of how long a real mobile pull takes. So only this one moves.
-const GIFT_PEEK_BUDGET_MS = 10_000;
 const GIFT_PEEK_OPEN_TIMEOUT_MS = 30_000;
-
-// Whether an outgoing gift's ephemeral wallet still holds the gift — the
-// sender's only way to learn a recipient claimed it, since a claim happens
-// entirely on the recipient's device and nothing reports back.
-//
-// It never moves money. That is the whole reason it is its own function and
-// not a "dry run" of reclaimGiftToAddress: reclaiming an unclaimed gift sends
-// it straight back to the sender, so "checking" through that path would
-// snatch a live gift away from its recipient.
-//
-// Three different answers, kept apart so the list can be honest about which
-// it has: a pull that completes with nothing in the wallet is "claimed" (the
-// same proof the claim flow treats as terminal); a pull that runs out of
-// budget is "slow" (a claimed gift's pull never finishes, but a bad
-// connection looks identical, so the list says "nejspíš" and keeps the take
-// back button); a wallet that does not open in time is "unknown". Never
-// written to the gift's record.
-export function peekGiftStatus(giftMnemonic: string, giftId: string): Promise<GiftPeek> {
-  return withGiftLock(async () => {
-    const { dbName, onchainDbName } = giftDbNames(giftId);
-    // Same reasoning as claimGiftToAddress's safeToDeleteDb: pullGiftBalance()
-    // is the exact same mailbox-pulling call either way (a "peek" doesn't
-    // skip maintenance() — it only skips the send afterwards), so a budget
-    // timeout here can leave the same not-yet-forwarded VTXO sitting in this
-    // ephemeral wallet's local state. Deleting the DB in that case would
-    // strand it exactly as it would from the claim path.
-    let safeToDeleteDb = false;
-    try {
-      // Its own, much shorter deadline than the claim's 90 s: a look that
-      // cannot even open the wallet within this is "unknown", and the list
-      // behind it must not wait minutes for one row.
-      await giftRequest({ type: "giftOpen", mnemonic: giftMnemonic, dbName, onchainDbName }, GIFT_PEEK_OPEN_TIMEOUT_MS);
-      const sats = await raceBudget(pullGiftBalance(), GIFT_PEEK_BUDGET_MS);
-      // The pull completed one way or the other — nothing is left half-done.
-      safeToDeleteDb = true;
-      return sats > 0 ? "unclaimed" : "claimed";
-    } catch (e) {
-      return e instanceof Error && e.message === "__gift_budget__" ? "slow" : "unknown";
-    } finally {
-      terminateGiftWorker();
-      if (safeToDeleteDb) await deleteGiftDb(giftId);
-    }
-  });
-}
 
 // Beta status look (giftScan.ts has the rules): opens a FRESH local wallet DB from the gift's seed, because the
 // recovery scan runs only on the open that creates it, and reads its report. It pulls nothing and sends nothing,

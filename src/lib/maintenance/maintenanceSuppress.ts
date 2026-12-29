@@ -18,18 +18,10 @@
 // issue on its own: an unrefreshed VTXO doesn't lose funds, it only loses
 // the unilateral-exit guarantee until it's refreshed (confirmed with the
 // Ark server's developers).
-// Deliberately a manual, sticky toggle (not auto-detected) — flip it back
-// off once the underlying stall clears.
+// Not auto-detected, and no screen sets it: "1" under this key, by hand, removed
+// once the stall clears.
 const STORAGE_KEY = "btc-wallet-suppress-maintenance";
 
 export function isMaintenanceSuppressed(): boolean {
   return localStorage.getItem(STORAGE_KEY) === "1";
-}
-
-export function setMaintenanceSuppressed(suppressed: boolean): void {
-  if (suppressed) {
-    localStorage.setItem(STORAGE_KEY, "1");
-  } else {
-    localStorage.removeItem(STORAGE_KEY);
-  }
 }

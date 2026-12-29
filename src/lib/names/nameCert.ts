@@ -19,8 +19,6 @@ export interface NameCert {
 // before somebody else can have the name.
 export const NAME_CERT_LIFETIME_S = 30 * 24 * 60 * 60;
 const DAY_S = 24 * 60 * 60;
-// An address is about 130 characters, a name at most 20 or so.
-export const MAX_CERT_CHARS = 1000;
 
 const ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
 const SIGNATURE = { name: "ECDSA", hash: "SHA-256" } as const;

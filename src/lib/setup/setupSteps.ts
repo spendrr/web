@@ -18,8 +18,6 @@ export type SetupStep =
   | { id: "install"; state: SetupStepState; kind: InstallKind }
   | { id: Exclude<SetupStepId, "install">; state: SetupStepState };
 
-export const SETUP_ORDER: SetupStepId[] = ["ln", "seed", "install", "notify", "password"];
-
 export interface SetupInput {
   // The registry's answer: null = no name, "unknown" = not read yet or the read failed.
   name: { lnAddress: boolean } | null | "unknown";

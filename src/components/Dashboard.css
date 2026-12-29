@@ -913,112 +913,10 @@
   color: var(--text);
 }
 
-.field-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.field-label-row .link-btn {
-  font-size: 12.5px;
-}
-
-.field-label-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.unit-toggle {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--surface-2);
-  border: var(--border-w) solid var(--border-soft);
-  border-radius: 8px;
-}
-
-.unit-toggle button {
-  background: transparent;
-  color: var(--text);
-  font-weight: 700;
-  font-size: 11px;
-  border: none;
-  box-shadow: none;
-  border-radius: 6px;
-  padding: 4px 8px;
-}
-
-.unit-toggle button:hover:not(.active) {
-  transform: none;
-  box-shadow: none;
-}
-
-.unit-toggle button.active {
-  color: var(--accent-ink);
-  background: var(--accent);
-}
-
-.unit-toggle button.active:hover {
-  transform: none;
-  box-shadow: none;
-}
-
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.destination-row {
-  display: flex;
-  gap: 8px;
-}
-
-.destination-row input {
-  flex: 1;
-  min-width: 0;
-}
-
-/* A placeholder wider than the field ends in an ellipsis, not a cut-off letter. */
-.destination-row input::placeholder {
-  text-overflow: ellipsis;
-}
-
-.scan-btn {
-  flex: none;
-  /* .destination-row's default align-items:stretch was sizing this button's
-     height to match the input's (padding-driven, ~52px) while width stayed
-     fixed at 46px, making it visibly taller than wide. align-self:center
-     opts back out of that stretch so both dimensions are the same 46px. */
-  align-self: center;
-  width: 46px;
-  height: 46px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.scan-btn svg {
-  width: 20px;
-  height: 20px;
-}
-
-/* Flat: no offset shadow, so no lift on hover and no collapse on press (the
-   generic button rules in App.css move the shadow, which is not there here). */
-button.scan-btn,
-button.scan-btn:hover:not(:disabled),
-button.scan-btn:active:not(:disabled),
-button.scan-btn:disabled {
-  box-shadow: none;
-  transform: none;
-}
-
-button.scan-btn:active:not(:disabled) {
-  transform: scale(0.95);
 }
 
 .history-list {
@@ -2132,23 +2030,6 @@ button.qr-torch-a11y {
   box-shadow: none;
 }
 
-.kind-badge {
-  align-self: flex-start;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--accent-ink);
-  background: var(--accent);
-  border: var(--border-w) solid var(--border);
-  padding: 3px 10px;
-  border-radius: 999px;
-  animation: fade-slide-in 0.18s ease;
-}
-
-.kind-badge-invalid {
-  color: var(--danger-text);
-  background: var(--danger-bg);
-}
-
 .confirm-summary {
   background: var(--surface);
   border: var(--border-w) solid var(--line);
@@ -2187,65 +2068,6 @@ button.qr-torch-a11y {
   color: var(--text-h);
 }
 
-/* A @handle resolved in the send field, or shown as the recipient on the
-   confirm screen: the avatar drawn from its address next to the name. */
-.recipient-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* "pavel@spendrr.app": the name carries it, the domain is there to show what
-   the full address is, quieter. */
-.recipient-chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recipient-chip-domain {
-  color: var(--muted);
-  font-weight: 400;
-}
-
-.recipient-chip.is-checking {
-  opacity: 0.75;
-}
-
-/* Handles paid before, under the send field while one is being typed. */
-.name-suggestions {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 4px 0 6px;
-}
-
-.name-suggestions .name-suggestion {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  box-shadow: none;
-  cursor: pointer;
-}
-
-.name-suggestions .name-suggestion:hover,
-.name-suggestions .name-suggestion:active,
-.name-suggestions .name-suggestion:focus-visible {
-  background: var(--surface-2);
-  box-shadow: none;
-  transform: none;
-}
 
 
 /* Payment detail in the shared sheet (TxDetailSheet, v2). Built like the
@@ -2554,35 +2376,6 @@ button.qr-torch-a11y {
   white-space: nowrap;
 }
 
-/* Send button doubling as Paste (beta): both labels share one grid cell and
-   cross-fade, so the button keeps its size and the swap is a fade, not a jump. */
-/* Block-level grid, not inline-grid: an inline box adds a baseline strut under
-   the line and made the button 4px taller than the plain Odeslat one. */
-.send-submit .send-swap {
-  display: grid;
-  justify-items: center;
-  align-items: center;
-}
-
-.send-submit .send-swap > span {
-  grid-area: 1 / 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: opacity 0.18s ease;
-}
-
-.send-submit .send-swap[data-mode="paste"] .send-swap-send,
-.send-submit .send-swap[data-mode="send"] .send-swap-paste {
-  opacity: 0;
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .send-submit .send-swap > span {
-    transition: none;
-  }
-}
 
 
 /* Copy row in the payment detail: send confirm's row button, but keeping the

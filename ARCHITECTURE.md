@@ -11,7 +11,7 @@ UI copy and errors are **Czech**, keyword-style and short; no em dash character 
 
 **This handles real mainnet funds.** Treat `src/lib/vault/vaultCrypto.ts`, `crypto.ts`, `walletSession.ts`,
 `walletSpendPolicy.ts`, `walletWorkerImpl.ts`, `webauthn.ts`, seed handling and the send flow as
-security-sensitive. `tests/` covers pure logic only. `npm run e2e` (manual, local regtest, see `e2e/README.md`) drives the real UI for board and send; nothing else of the wallet flows has E2E.
+security-sensitive. `tests/` covers pure logic only. `npm run e2e` (manual, local regtest, see `e2e/README.md`) drives the real UI for board, send, exit, gifts, refresh, spend limits and restore; it is not part of CI.
 
 ## Commands
 
@@ -55,6 +55,7 @@ The build must stay reproducible (no timestamps or machine values).
   out-of-line primary key matches `pk`; never add a code path that makes unverified records readable to bark or lets the
   main thread disable verification, and re-check the store names and IndexedDB calls on an SDK bump
   (`node scripts/dev/record-seal-wasm-check.mjs`).
+- Everything stored in the browser is listed with its owner in `src/lib/vault/storedKeys.ts`; a wallet reset removes what is marked "wallet" (a test fails on an unlisted key).
 - Vault `iterations` is clamped; changing KDF/HKDF info strings or salts silently orphans data (vault, backup
   keys, write token). New derivation = new versioned info string plus migration.
 

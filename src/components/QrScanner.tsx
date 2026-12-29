@@ -59,7 +59,6 @@ const LOCK_TRACK_INTERVAL_MS = 80;
 // How long the brackets stay on a found code before the result is handed over, and the flight after that. Just long
 // enough to see that this code was read: the person is waiting for the payment.
 const LOCK_HOLD_MS = 240;
-const LOCK_FLIGHT_MS = 300; // motion.css, scan-lock
 // How far the brackets sit outside the code's own corners.
 const LOCK_PAD = 20;
 
@@ -298,12 +297,11 @@ export default function QrScannerModal({
       const finish = () => {
         resultTimerRef.current = null;
         if (cancelled) return;
-        // Freeze the brackets where they are for the flight into the field.
+        // Freeze the brackets where they are for the transition.
         if (lockRafRef.current !== null) cancelAnimationFrame(lockRafRef.current);
         lockRafRef.current = null;
         // Stopping the camera inside the transition's update keeps its last
         // frame in the outgoing snapshot instead of a black square.
-        const lock = lockRef.current;
         withViewTransition(
           () =>
             flushSync(() => {
@@ -311,27 +309,6 @@ export default function QrScannerModal({
               onResult(data);
             }),
           { "scan-lock": "1" },
-          {
-            name: "scan-lock",
-            // The brackets become a full outline that settles into the field's.
-            from: () =>
-              lock && !lock.hidden
-                ? {
-                    el: lock,
-                    override: {
-                      background: "rgba(0, 0, 0, 0)",
-                      borderColor: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
-                      borderWidth: "4px",
-                      radius: "14px",
-                    },
-                  }
-                : null,
-            to: () => {
-              const el = document.querySelector(".destination-row input.just-scanned");
-              return el ? { el } : null;
-            },
-            duration: LOCK_FLIGHT_MS,
-          },
         );
       };
       // Camera keeps running during the hold so the preview stays live

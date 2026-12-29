@@ -100,8 +100,8 @@ export function rememberValidArkAddress(address: string, storage: Storage = loca
   }
 }
 
-/** Test seam: forget the in-memory copy so the next call reloads from storage. */
-export function resetValidArkAddressesForTest(): void {
+/** Forget the in-memory copy, so the next call reads storage again and a reset wallet's addresses are not written back. */
+export function forgetValidArkAddresses(): void {
   memory.clear();
   loaded = false;
   serverId = undefined;

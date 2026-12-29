@@ -7,14 +7,14 @@ import {
   SPEND_LIMIT_EXCEEDED,
 } from "../lib/wallet/walletSession";
 import { getNoPasswordSats } from "../lib/wallet/spendLimitsClient";
-import { withTimeout, isWalletCallTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
+import { withTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
 import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
 import { hapticNotify, hapticSuccess, hapticTap } from "../lib/ui/haptics";
 import type { FiatCurrency } from "../lib/currency";
 import { localeFor, tf, useLang, useT, type Lang } from "../lib/i18n";
 import { describeSendError } from "../lib/appErrors";
 import type { Movement } from "@secondts/bark";
-import { pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
+import { isPaymentOutcomeUnknown, pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
 import { setBumpReceiving, setPaymentPriority } from "../lib/wallet/paymentPriority";
 import {
   AmountField,
@@ -497,7 +497,7 @@ export default function BumpOverlay({
         const result = await onSent();
         onSentBump?.(result ? headlineSats(result.balance) : undefined);
       } catch (e) {
-        if (isWalletCallTimeout(e)) {
+        if (isPaymentOutcomeUnknown(e)) {
           setSendResult("timeout");
           return;
         }

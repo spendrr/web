@@ -278,43 +278,6 @@ export async function hasAnyLocalWalletData(): Promise<boolean> {
   return results.some(Boolean);
 }
 
-// Read-only diagnostic for the "is this the onchain address-bloat incident
-// again?" question (see ARCHITECTURE.md / the 2026-09-06 incident note): reports
-// each store's record count without walking every record like dumpDatabase()
-// does. Safe to call while the wallet is open — a plain versionless open plus
-// count() never requests a version bump, so it can't collide with the SDK's
-// own live connection the way a restore's version-bumped open could (see
-// restoreDatabase()'s precondition comment above; that concern doesn't apply
-// here). Only called on demand from Settings, never on a hot path.
-export async function getDbStoreCounts(dbName: string): Promise<Record<string, number> | null> {
-  const existing = await indexedDB.databases();
-  if (!existing.some((d) => d.name === dbName)) return null;
-  const db = await openExisting(dbName);
-  if (!db) return null;
-  try {
-    const storeNames = Array.from(db.objectStoreNames);
-    if (storeNames.length === 0) return {};
-    const tx = db.transaction(storeNames, "readonly");
-    const counts = await Promise.all(
-      storeNames.map(
-        (name) =>
-          new Promise<number>((resolve, reject) => {
-            const req = tx.objectStore(name).count();
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error ?? new Error(`count failed on ${name}`));
-          }),
-      ),
-    );
-    const result: Record<string, number> = {};
-    storeNames.forEach((name, i) => {
-      result[name] = counts[i];
-    });
-    return result;
-  } finally {
-    db.close();
-  }
-}
-
 // --- Restore -------------------------------------------------------------
 
 // Creates dbName from scratch — at the dump's own recorded version, with

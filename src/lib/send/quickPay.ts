@@ -156,10 +156,6 @@ export function quickDecision(i: QuickInput): QuickDecision {
   return { ok: true };
 }
 
-export function quickAllows(i: QuickInput): boolean {
-  return quickDecision(i).ok;
-}
-
 // Whether a scan should go on to pay by itself. Needs quick pay on and an amount the QR carries (an invoice's own,
 // or a link's), otherwise the form is incomplete and the person still has something to type.
 export function scanAutoQuick(state: QuickPayState, qrAmountSats: number | undefined, invoiceAmountSats: number | null): boolean {

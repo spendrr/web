@@ -10,7 +10,7 @@
  * Several rules below dropped the [data-design-version="v2"] attribute when
  * they shipped, which cost a rung of specificity that the plain rules in
  * Dashboard.css, loaded after this file, would otherwise win with: see the
- * `.history-list` and `.unit-toggle.unit-toggle` notes further down. The
+ * `.history-list` note further down. The
  * Přijmout/Odeslat/scan row lives in Dashboard.css.
  */
 
@@ -123,99 +123,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mode-toggle::before {
-    transition: none;
-  }
-}
-
-/* ---- Shipped to V1 2026-09-11 (no longer gated on [data-design-version="v2"]):
-   the same sliding pill for the sats <-> měna switch (.unit-toggle) in the
-   Send/Receive amount fields and the converter modal. Had this animation
-   once, lost it when the segmented-toggle restyle only picked up
-   .mode-toggle. Every .unit-toggle in the app has exactly 2 direct-child
-   buttons (sats + the currency symbol), so unlike .mode-toggle this only
-   needs the 2-button width. Same @supports(:has()) guard — older browsers
-   keep the plain instant swap.
-   Selectors are doubled (.unit-toggle.unit-toggle, not plain .unit-toggle)
-   purely for specificity — same trick as the history-list section above:
-   dropping the [data-design-version="v2"] attribute selector cost a rung of
-   specificity, and Dashboard.css's plain .unit-toggle rules (loaded after
-   this file) would otherwise win the cascade and cancel the thumb. Doesn't
-   change what matches, only the specificity math. ---- */
-@supports selector(:has(a)) {
-  .unit-toggle.unit-toggle {
-    position: relative;
-  }
-  /* The two labels ("sats" vs "Kč"/"€"/"$") are different widths, and the
-     base rule (Dashboard.css) lets each button shrink-wrap its own text —
-     so the slots were unequal and the fixed half-width thumb couldn't line
-     up under either label. Force equal slots (flex:1 1 0 + a shared
-     min-width that fits "sats" at 11px/700) and dead-center the text, same
-     as .mode-toggle does. This also fixes the "sats" label looking
-     off-centre even with the thumb ignored. */
-  .unit-toggle.unit-toggle button {
-    position: relative;
-    z-index: 1;
-    /* Equal slots so the fixed half-width thumb lines up under either
-       label; sized off "sats" (the wider label) so it's no broader than
-       the old ragged toggle really needs. */
-    flex: 1 1 0;
-    min-width: 2.15rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-    padding: 4px 6px;
-    transition: color 0.24s ease;
-  }
-  .unit-toggle.unit-toggle::before {
-    content: "";
-    position: absolute;
-    top: 2px;
-    bottom: 2px;
-    left: 2px;
-    /* container padding (2px each side) + 1 gap (2px) between 2 buttons */
-    width: calc((100% - 6px) / 2);
-    background: var(--accent);
-    border-radius: 6px;
-    transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
-    z-index: 0;
-  }
-  .unit-toggle.unit-toggle:has(button:nth-child(1).active)::before {
-    transform: translateX(0);
-  }
-  .unit-toggle.unit-toggle:has(button:nth-child(2).active)::before {
-    /* one slot pitch = the thumb's own width (100%) plus the 2px gap it crosses */
-    transform: translateX(calc(100% + 2px));
-  }
-  /* Press feedback (like tapping the QR to copy): while a button is held
-     down the thumb squishes in place, then springs back + glides to the
-     newly-picked side on release — the .active class only moves on click,
-     so during :active the thumb is still on the old side. Needs the
-     translate duplicated per side because `transform` is one property. */
-  .unit-toggle.unit-toggle:has(button:nth-child(1).active):has(button:active)::before {
-    transform: translateX(0) scale(0.88);
-  }
-  .unit-toggle.unit-toggle:has(button:nth-child(2).active):has(button:active)::before {
-    transform: translateX(calc(100% + 2px)) scale(0.88);
-  }
-  /* Dashboard.css paints .active's own background — with the shared thumb
-     underneath that would just double up and hide the slide. */
-  .unit-toggle.unit-toggle button.active {
-    background: transparent;
-  }
-  /* App.css's generic button:active nudges the label a couple px — kill
-     that; the thumb squish above is the press feedback instead. The colour
-     flip gives the pressed (not-yet-active) label a beat of highlight
-     before the thumb reaches it. */
-  .unit-toggle.unit-toggle button:active:not(:disabled) {
-    transform: none;
-    box-shadow: none;
-    color: var(--accent-ink);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .unit-toggle.unit-toggle::before {
     transition: none;
   }
 }

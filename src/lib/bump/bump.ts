@@ -182,14 +182,6 @@ export function loadBumpThreshold(): number {
   }
 }
 
-export function saveBumpThreshold(value: number): void {
-  try {
-    localStorage.setItem(THRESHOLD_STORAGE_KEY, String(value));
-  } catch {
-    // Best-effort only.
-  }
-}
-
 // The Settings toggle's own on/off state — separate from the v2 beta
 // toggle, since v2 gates whether the *option* is even shown, while this is
 // the person's actual opt-in (and the point at which motion permission was
@@ -255,12 +247,6 @@ export function setBumpPayEnabled(enabled: boolean): void {
   } catch {
     // Best-effort only — worst case the toggle doesn't stick across reloads.
   }
-}
-
-export function needsMotionPermissionPrompt(): boolean {
-  const DME = (window as unknown as { DeviceMotionEvent?: { requestPermission?: () => Promise<string> } })
-    .DeviceMotionEvent;
-  return typeof DME?.requestPermission === "function";
 }
 
 // Must be called from inside a real click handler (Settings' toggle) — iOS

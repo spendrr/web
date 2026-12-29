@@ -3,7 +3,7 @@ import { parseCanonicalArkAddress } from "../src/lib/send/arkAddressShape";
 import {
   isKnownValidArkAddress,
   learnArkServerFrom,
-  resetValidArkAddressesForTest,
+  forgetValidArkAddresses,
 } from "../src/lib/send/validArkAddresses";
 
 // Real mainnet addresses (ark.second.tech). The server pubkey
@@ -42,7 +42,7 @@ describe("parseCanonicalArkAddress", () => {
 });
 
 describe("server learned from an address", () => {
-  beforeEach(() => resetValidArkAddressesForTest());
+  beforeEach(() => forgetValidArkAddresses());
 
   it("knows nothing before it has learned a server", () => {
     expect(isKnownValidArkAddress(B, fakeStorage())).toBe(false);
@@ -52,7 +52,7 @@ describe("server learned from an address", () => {
     const storage = fakeStorage();
     learnArkServerFrom(A, storage);
     expect(isKnownValidArkAddress(B, storage)).toBe(true);
-    resetValidArkAddressesForTest();
+    forgetValidArkAddresses();
     expect(isKnownValidArkAddress(B, storage)).toBe(true);
   });
 

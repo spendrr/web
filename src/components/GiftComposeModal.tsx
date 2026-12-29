@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { deriveGiftFundingAddress, generateMnemonic, type WalletClient } from "../lib/wallet/bark";
+import { deriveGiftFundingAddress, generateMnemonic, isPaymentOutcomeUnknown, type WalletClient } from "../lib/wallet/bark";
 import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
 import { buildGiftUrl, generateGiftId, type GiftLinkParams } from "../lib/gift/giftLink";
 import { deleteGift, encryptGiftMnemonic, putGift, type OutgoingGift } from "../lib/gift/giftStore";
@@ -11,7 +11,7 @@ import {
   hardLimitRemaining,
 } from "../lib/wallet/walletSession";
 import { getNoPasswordSats } from "../lib/wallet/spendLimitsClient";
-import { withTimeout, isWalletCallTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
+import { withTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
 import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import {
@@ -185,7 +185,7 @@ export default function GiftComposeModal({
       // this attempt already wrote stays in its "creating" state either
       // way; giftReclaim.ts's grace-period sweep reclaims it if the send
       // never lands.
-      if (isWalletCallTimeout(e)) {
+      if (isPaymentOutcomeUnknown(e)) {
         setErrorMsg(
           t(
             "Nevíme, jestli se dárek odeslal. Zkontroluj historii peněženky, než to zkusíš znovu, druhý pokus by mohl poslat bitcoiny podruhé.",

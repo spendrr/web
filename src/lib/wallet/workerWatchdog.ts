@@ -1,3 +1,5 @@
+import { SEND_WATCHDOG_MS } from "./walletCall";
+
 // The two-phase deadline behind bark.ts's worker watchdog.
 //
 // Every wallet.* call is timed, and a call that blows its deadline doesn't
@@ -20,6 +22,24 @@
 // The worker now posts a "started" ack when a request leaves its queue, and
 // the client picks the deadline from the phase the request is in.
 export const QUEUE_START_DEADLINE_MS = 20 * 60_000;
+
+// Payments get at least this long once running, whoever makes them and whatever else widens the deadline: a caller that
+// forgot to widen it had the worker killed, and the wallet locked, while the money was on its way. A minute more than
+// the screens wait (SEND_WATCHDOG_MS), so "we don't know if it went through" can be read before the wallet locks.
+const PAYMENT_DEADLINE_MS = SEND_WATCHDOG_MS + 60_000;
+const MIN_DEADLINE_MS: Readonly<Record<string, number>> = {
+  "wallet.sendArkoorPayment": PAYMENT_DEADLINE_MS,
+  "wallet.sendOnchain": PAYMENT_DEADLINE_MS,
+  "wallet.payLightningInvoice": PAYMENT_DEADLINE_MS,
+  "wallet.payLightningOffer": PAYMENT_DEADLINE_MS,
+};
+
+// `label` is "target.method". An explicit timeout always wins; otherwise the shared width (the active override, or the
+// default), never below the call's own minimum.
+export function callDeadlineMs(label: string, explicitMs: number | undefined, sharedMs: number): number {
+  if (explicitMs !== undefined) return explicitMs;
+  return Math.max(sharedMs, Object.hasOwn(MIN_DEADLINE_MS, label) ? MIN_DEADLINE_MS[label] : 0);
+}
 
 export interface WatchdogPhase {
   // False while the request is still queued in the worker, true once its

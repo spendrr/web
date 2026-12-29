@@ -19,8 +19,6 @@
   view-transition-name: dash-balance;
 }
 
-:root[data-nav-morph="send"] .big-action-btn--send,
-:root[data-nav-morph="send"] .subview .destination-row input,
 :root[data-nav-morph="receive"] .big-action-btn--receive,
 :root[data-nav-morph="receive"] .subview .qr-wrap {
   view-transition-name: nav-morph;
@@ -54,15 +52,12 @@
 :root[data-nav-dir]::view-transition-group(nav-morph) {
   animation-duration: 460ms;
 }
-:root[data-nav-dir]::view-transition-image-pair(nav-morph),
-:root[data-scan-lock]::view-transition-image-pair(scan-lock) {
+:root[data-nav-dir]::view-transition-image-pair(nav-morph) {
   overflow: clip;
   border-radius: inherit;
 }
 :root[data-nav-dir]::view-transition-old(nav-morph),
-:root[data-nav-dir]::view-transition-new(nav-morph),
-:root[data-scan-lock]::view-transition-old(scan-lock),
-:root[data-scan-lock]::view-transition-new(scan-lock) {
+:root[data-nav-dir]::view-transition-new(nav-morph) {
   width: 100%;
   height: 100%;
   object-fit: none;
@@ -73,12 +68,10 @@
 :root[data-nav-dir]::view-transition-new(nav-morph) {
   animation: 280ms ease 140ms both motion-fade-in;
 }
-:root[data-morph-skin]::view-transition-old(nav-morph),
-:root[data-morph-skin]::view-transition-old(scan-lock) {
+:root[data-morph-skin]::view-transition-old(nav-morph) {
   animation: 110ms ease both motion-fade-out;
 }
-:root[data-morph-skin]::view-transition-new(nav-morph),
-:root[data-morph-skin]::view-transition-new(scan-lock) {
+:root[data-morph-skin]::view-transition-new(nav-morph) {
   animation: 180ms ease 290ms both motion-fade-in;
 }
 
@@ -198,14 +191,14 @@
 
 /* ---- 3. Sending: a sheen runs across the button while the call is out ---- */
 
-:root[data-motion="on"] :is(.confirm-arm, .send-submit).sending {
+:root[data-motion="on"] .confirm-arm.sending {
   opacity: 1;
   cursor: progress;
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
-:root[data-motion="on"] :is(.confirm-arm, .send-submit).sending::after {
+:root[data-motion="on"] .confirm-arm.sending::after {
   content: "";
   position: absolute;
   top: 0;
@@ -255,15 +248,12 @@
   opacity: 0;
 }
 
-/* The lock frame flies into the destination field it just filled. The Send page has no such field, there it goes with
-   the scanner. */
-:root[data-scan-lock] .qr-lock:not([hidden]),
-:root[data-scan-lock] .destination-row input.just-scanned {
+/* The lock frame goes with the scanner. */
+:root[data-scan-lock] .qr-lock:not([hidden]) {
   view-transition-name: scan-lock;
 }
-:root[data-scan-lock]::view-transition-group(scan-lock) {
-  animation-duration: 300ms;
-  animation-timing-function: var(--ease-morph);
+:root[data-scan-lock]::view-transition-old(scan-lock) {
+  animation: 110ms ease both motion-fade-out;
 }
 /* The scanner goes before the payment comes: the two never show through each other. */
 :root[data-scan-lock]::view-transition {

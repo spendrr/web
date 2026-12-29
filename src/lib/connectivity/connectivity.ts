@@ -64,10 +64,6 @@ export function onConnectivityChange(listener: () => void): () => void {
   };
 }
 
-export function useOffline(): boolean {
-  return useSyncExternalStore(onConnectivityChange, isOffline, () => false);
-}
-
 export function useNetState(): NetState {
   return useSyncExternalStore(onConnectivityChange, netState, () => "online");
 }

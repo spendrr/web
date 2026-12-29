@@ -46,7 +46,6 @@ import { disableShake, enableShake, isShakeEnabled, isShakeSupported } from "../
 import { getThemePreference, setThemePreference, type ThemePreference } from "../lib/ui/theme";
 import { getColorTheme, setColorTheme, type ColorTheme } from "../lib/ui/colorTheme";
 import { getDesignVersion, setDesignVersion, useDesignVersion, type DesignVersion } from "../lib/ui/designVersion";
-import { QUICK_PAY_FOR_ALL, useQuickPay } from "../lib/send/quickPayGate";
 import { APP_NETWORK, ARK_CONFIG, NETWORK_LABEL } from "../lib/network";
 import { formatCallLogHeader } from "../lib/wallet/callLogHeader";
 import {
@@ -629,7 +628,6 @@ function backupSummary(t: (cs: string) => string, lang: Lang): { text: string; a
 function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
   const t = useT();
   const chatOn = useChatEnabled();
-  const limitsOn = useQuickPay();
   // A wallet without a password has nothing to change: the row sets one instead (the same sheet as everywhere else).
   const [passwordless, setPasswordless] = useState(() => loadVault() === null && hasDeviceVault());
   useEffect(() => {
@@ -669,15 +667,9 @@ function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
         {isShakeSupported() && <ShakeSetting icon={<ShakeIcon />} />}
       </SettingsGroup>
 
-      {limitsOn && (
-        <SettingsGroup title={t("Platby")}>
-          <NavRow
-            icon={<ShieldIcon />}
-            label={QUICK_PAY_FOR_ALL ? t("Limity výdajů") : t("Limity výdajů (beta)")}
-            onClick={() => onNavigate("limits")}
-          />
-        </SettingsGroup>
-      )}
+      <SettingsGroup title={t("Platby")}>
+        <NavRow icon={<ShieldIcon />} label={t("Limity výdajů")} onClick={() => onNavigate("limits")} />
+      </SettingsGroup>
 
       {/* Its own card, below everything else: the rest of this page locks
           things down, this one puts secrets on screen. */}

@@ -381,6 +381,10 @@ export function getPushHeightToken(): string | null {
 
 export function clearPushHeightToken(): void {
   forgetSentSubscribe();
+  // The next wallet in this tab must not report this one's exit.
+  lastExitWatch = null;
+  lastSentWatch = null;
+  lastWatchCheckAt = 0;
   try {
     localStorage.removeItem(HEIGHT_TOKEN_KEY);
   } catch {

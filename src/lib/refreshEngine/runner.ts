@@ -255,12 +255,6 @@ export async function releaseEngineStranded(wallet: WalletClient, id: string): P
   notify(deps.store.load());
 }
 
-export async function releaseEngineBatch(wallet: WalletClient, at: number): Promise<void> {
-  const deps = engineDeps(wallet);
-  await releaseBatch(deps, at);
-  notify(deps.store.load());
-}
-
 // A unilateral exit taking coins that are inputs of our refresh (the Ark
 // server is down, or the user chose to): mark every tracked batch that holds
 // one as released by the user, so the engine doesn't submit them again
@@ -275,21 +269,6 @@ export async function releaseEngineBatchesFor(wallet: WalletClient, ids: readonl
 
 export async function releaseEngineQuarantine(wallet: WalletClient, id: string): Promise<void> {
   await releaseQuarantine(engineDeps(wallet), id);
-}
-
-// Status without a tick, e.g. for Settings on open. Needs the VTXO list and
-// the tip for the "urgent" and push-height parts.
-export async function computeEngineStatus(wallet: WalletClient): Promise<EngineStatus> {
-  const deps = engineDeps(wallet);
-  const [vtxos, tip, limits] = await Promise.all([
-    deps.wallet.liveVtxos(),
-    deps.getTipHeight().catch(() => 0),
-    deps.wallet.arkLimits().catch(() => null),
-  ]);
-  const state = deps.store.load();
-  const status = engineStatus(state, vtxos, tip, Date.now(), { maxAmountSats: limits?.maxVtxoAmountSats });
-  notify(state, status);
-  return status;
 }
 
 // Everything Settings → Automatická obnova shows about the future and the

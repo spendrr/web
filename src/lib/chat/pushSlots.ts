@@ -122,13 +122,15 @@ export async function takePendingSchedule(): Promise<string | null> {
   }
 }
 
-async function closeNotifications(slot: string): Promise<void> {
+// null: those of every conversation.
+async function closeNotifications(slot: string | null): Promise<void> {
   try {
     const reg = await navigator.serviceWorker?.getRegistration("/sw.js");
     if (!reg) return;
     // By the slot, not the tag: a payment's tag carries its amount.
     for (const n of await reg.getNotifications()) {
-      if ((n.data as { chatSlot?: unknown } | null)?.chatSlot === slot) n.close();
+      const of = (n.data as { chatSlot?: unknown } | null)?.chatSlot;
+      if (slot === null ? typeof of === "string" : of === slot) n.close();
     }
   } catch {
     // Nothing to close, or no Service Worker.
@@ -159,9 +161,15 @@ export async function markSlotSeen(slot: string): Promise<void> {
   await updateBadge();
 }
 
-// Wallet reset: nothing of any identity's notifications stays behind.
+// Wallet reset: nothing of any identity's notifications stays behind, nor what is still in the tray and on the icon.
 export async function clearPushSlots(): Promise<void> {
   if (typeof indexedDB === "undefined") return;
+  await closeNotifications(null);
+  try {
+    if ("clearAppBadge" in navigator) await navigator.clearAppBadge();
+  } catch {
+    // Badges are optional.
+  }
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(DB_NAME);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();

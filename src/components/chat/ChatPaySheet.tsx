@@ -4,7 +4,7 @@
 // when the sheet opens, the worker's spend policy decides about the password,
 // and nothing is re-derived after the user saw it.
 import { useMemo, useState } from "react";
-import type { WalletClient } from "../../lib/wallet/bark";
+import { isPaymentOutcomeUnknown, type WalletClient } from "../../lib/wallet/bark";
 import type { Contact, Schedule } from "../../lib/chat/chatClient";
 import { addSchedule, markSchedulePaid, sendPayload } from "../../lib/chat/chatClient";
 import { MAX_NOTE_CHARS, clampText, describeIntervalT, type Interval } from "../../lib/chat/messages";
@@ -12,10 +12,11 @@ import { nextDue } from "../../lib/chat/recurrence";
 import { loadVaultOrPrompt, missingVaultText } from "../../lib/vault/vaultAccess";
 import type { FiatCurrency } from "../../lib/currency";
 import { describeSendError } from "../../lib/appErrors";
+import { isOffline } from "../../lib/connectivity/connectivity";
 import { hapticSuccess } from "../../lib/ui/haptics";
 import { localeFor, tf, useLang, useT } from "../../lib/i18n";
 import { checkNamePin, logNamedPayment, pinName } from "../../lib/names/namePins";
-import { isWalletCallTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, withTimeout } from "../../lib/wallet/walletCall";
+import { SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, withTimeout } from "../../lib/wallet/walletCall";
 import {
   SPEND_AUTH_FAILED,
   SPEND_AUTH_REQUIRED,
@@ -134,6 +135,11 @@ export default function ChatPaySheet({
       setError(t("Kontakt nemá adresu."));
       return;
     }
+    // Offline the SDK retries instead of failing: the payment would hang and end as "uncertain" with nothing sent.
+    if (isOffline()) {
+      setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
+      return;
+    }
     setPhase("sending");
     onCriticalOpChange?.(true);
     try {
@@ -146,7 +152,7 @@ export default function ChatPaySheet({
       await withTimeout(spender.sendArkoorPayment(address, sats), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
     } catch (e) {
       onCriticalOpChange?.(false);
-      if (isWalletCallTimeout(e)) {
+      if (isPaymentOutcomeUnknown(e)) {
         setPhase("uncertain");
         return;
       }

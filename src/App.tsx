@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./App.css";
 import { lazyReady } from "./lib/ui/lazyReady";
 import { encryptMnemonic, loadVault, saveVault } from "./lib/vault/crypto";
@@ -1198,8 +1199,10 @@ function App() {
     const liveWallet = screen.kind === "ready" ? screen.wallet : null;
     backupTriggerRef.current?.cancel();
     backupTriggerRef.current = null;
+    // The dashboard goes first, at once: its cleanup stops the chat and everything else that could still write this
+    // wallet's data back after it was cleared, and closes the chat database so it can be deleted.
+    flushSync(() => setScreen({ kind: "onboarding" }));
     void clearAllLocalWalletState();
-    setScreen({ kind: "onboarding" });
     void (async () => {
       if (liveWallet) await closeWallet(liveWallet);
       await deleteWalletDb();
