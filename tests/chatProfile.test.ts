@@ -61,7 +61,7 @@ describe("ownProfileContent", () => {
 });
 
 describe("ownProfileContent picture", () => {
-  const url = "https://data.spendrr.app/avatar/v4/0123456789abcdef0123456789abcdef.png";
+  const url = "https://data.spendrr.app/avatar/v5/0123456789abcdef0123456789abcdef.png";
   it("adds the picture last when given", () => {
     expect(Object.keys(JSON.parse(ownProfileContent("petr", true, url)))).toEqual(["name", "nip05", "lud16", "picture"]);
     expect(JSON.parse(ownProfileContent("petr", false, url)).picture).toBe(url);

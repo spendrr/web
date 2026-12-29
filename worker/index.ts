@@ -46,7 +46,7 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { escapeHtml, profileMeta, profileMetaTags } from "./profileMeta";
-import { avatarPng, isAvatarAddress } from "./avatarPng";
+import { avatarPng, isAvatarAddress, type AvatarEngine } from "./avatarPng";
 import { ensurePublicAvatar } from "./avatarPublic";
 import { PHOTO_MAX_BYTES, deletePhoto, newPhotoId, putPhoto, sanitizePhoto, type PhotoBucket } from "./profilePhoto";
 import {
@@ -2931,12 +2931,12 @@ async function handleAvatarPng(request: Request, url: URL, env: Env, ctx: Execut
   const address = match ? match[1] : "";
   if (!isAvatarAddress(address)) return new Response("Not found.", { status: 404 });
 
-  // ?v=5 is the character engine (avatarFriends.ts) the app shows, ?v=4 an older
-  // cached palette of it served the same way; the plain URL keeps the v3 picture
-  // it was cached with as immutable. The variant is part of the cache key.
+  // ?v=6 is the engine the app shows, v5 (avatarAnimals.ts): the number counts pictures, not engines, because
+  // ?v=4 and ?v=5 are both the v4 characters. They and the plain URL (v3) keep
+  // the picture they were cached with as immutable. The variant is part of the cache key.
   const v = url.searchParams.get("v");
-  const friends = v === "4" || v === "5";
-  const cacheKey = new Request(`${url.origin}/api/avatar/${address}.png${friends ? `?v=${v}` : ""}`);
+  const engine: AvatarEngine = v === "6" ? "v5" : v === "4" || v === "5" ? "v4" : "v3";
+  const cacheKey = new Request(`${url.origin}/api/avatar/${address}.png${engine === "v3" ? "" : `?v=${v}`}`);
   const cache = caches.default;
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
@@ -2945,7 +2945,7 @@ async function handleAvatarPng(request: Request, url: URL, env: Env, ctx: Execut
   const { success } = await env.NAME_LOOKUP_RATE_LIMITER.limit({ key: `avatar:${bumpRateLimitKey(ip)}` });
   if (!success) return new Response("Rate limit exceeded.", { status: 429 });
 
-  const png = await avatarPng(address, friends);
+  const png = await avatarPng(address, engine);
   const response = new Response(png, {
     headers: {
       "content-type": "image/png",

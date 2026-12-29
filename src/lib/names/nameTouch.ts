@@ -11,10 +11,13 @@
 // reset the stale flag costs one extra call that finds no name and clears it.
 import type { WalletClient } from "../wallet/bark";
 import { fetchMyName } from "./names";
+import { AVATAR_PUBLIC_ENGINE } from "./avatarKey";
 import { isPhotoId } from "./photo";
 
 const HAS_KEY = "btc-wallet-has-handle";
-const TOUCHED_KEY = "btc-wallet-handle-touched";
+// Per avatar engine: the touch is also what makes the Worker write the PNG our Nostr profile points at, and a new
+// engine is a new file (avatarKey.ts), so the first start with one does not wait out the week.
+const TOUCHED_KEY = `btc-wallet-handle-touched-${AVATAR_PUBLIC_ENGINE}`;
 export const MY_NAME_KEY = "btc-wallet-my-name";
 export const NAME_TOUCH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 

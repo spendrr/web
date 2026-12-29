@@ -39,28 +39,34 @@ function decode(png: Uint8Array): { width: number; height: number; rgb: Uint8Arr
 
 describe("avatarPng", () => {
   it("is a valid PNG that decodes to exactly the rendered pixels", async () => {
-    const png = await avatarPng(ADDRESS);
+    const png = await avatarPng(ADDRESS, "v3");
     expect(Array.from(png.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
     const { width, height, rgb } = decode(png);
     expect([width, height]).toEqual([256, 256]);
-    expect(Array.from(rgb)).toEqual(Array.from(renderAvatarRgb(ADDRESS, 256, Math.round(256 * 0.08), "#f2ede4")));
+    expect(Array.from(rgb)).toEqual(Array.from(renderAvatarRgb(ADDRESS, 256, Math.round(256 * 0.08), "#f2ede4", "v3")));
   });
 
   it("is deterministic and depends on the address", () => {
-    const a = renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4");
-    expect(renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4")).toEqual(a);
-    expect(renderAvatarRgb(ADDRESS.slice(0, -1) + "q", 64, 4, "#f2ede4")).not.toEqual(a);
+    const a = renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4", "v3");
+    expect(renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4", "v3")).toEqual(a);
+    expect(renderAvatarRgb(ADDRESS.slice(0, -1) + "q", 64, 4, "#f2ede4", "v3")).not.toEqual(a);
+  });
+
+  it("draws another picture per engine, each on the light background of its time", async () => {
+    const pictures = await Promise.all((["v3", "v4", "v5"] as const).map(async (engine) => decode(await avatarPng(ADDRESS, engine)).rgb));
+    expect(new Set(pictures.map((rgb) => rgb.join())).size).toBe(3);
+    expect(pictures.map((rgb) => Array.from(rgb.subarray(0, 3)))).toEqual([[0xf2, 0xed, 0xe4], [0xf2, 0xed, 0xe4], [0xf3, 0xf3, 0xf4]]);
   });
 
   it("keeps the corners outside the round crop in the outer colour", () => {
-    const rgb = renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4");
+    const rgb = renderAvatarRgb(ADDRESS, 64, 4, "#f2ede4", "v3");
     expect(Array.from(rgb.subarray(0, 3))).toEqual([0xf2, 0xed, 0xe4]);
   });
 
   it("paints the background gradient where no shape covers it", () => {
     // Every composition draws on the background; the pixel just inside the crop
     // at the top is background or a shape, never the outer colour.
-    const rgb = renderAvatarRgb(ADDRESS, 100, 0, "#000000");
+    const rgb = renderAvatarRgb(ADDRESS, 100, 0, "#000000", "v3");
     const k = (2 * 100 + 50) * 3;
     expect(rgb[k] + rgb[k + 1] + rgb[k + 2]).toBeGreaterThan(0);
     expect(avatarSpec(ADDRESS).background.from).toMatch(/^#[0-9a-f]{6}$/i);

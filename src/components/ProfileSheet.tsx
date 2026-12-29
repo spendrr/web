@@ -5,7 +5,7 @@ import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import { ShareLinkResult, useCopyLink } from "./sheet/ShareLink";
 import type { WalletClient } from "../lib/wallet/bark";
 import { NAME_DOMAIN, checkHandle, handleUrl, type HandleProblem } from "../lib/names/handle";
-import { FRIEND_BARE_ATTEMPTS, friendHandle } from "../lib/names/friendName";
+import { animalHandle, BARE_ATTEMPTS } from "../lib/names/animalName";
 import { useT } from "../lib/i18n";
 import { fetchMyName, lookupName, releaseMyName, saveName, setMyLnAddress, setMyPhoto, type NameError } from "../lib/names/names";
 import { forgetReleasedName, rememberReleasedName, wasReleasedBy } from "../lib/names/releasedNames";
@@ -30,8 +30,8 @@ import SheetClose from "./sheet/SheetClose";
 // its own state and is never treated as "no name", so a network blip can't
 // offer a second registration on top of a real one.
 //
-// Nothing is registered without a tap. The suggested name (anonymous-pea and
-// friends, derived from the address) is only a proposal until "Zaregistrovat".
+// Nothing is registered without a tap. The suggested name (azure-fox and the like,
+// read off the avatar) is only a proposal until "Zaregistrovat".
 
 type Mine =
   | { state: "loading" }
@@ -42,7 +42,7 @@ type Mine =
 type Phase = "profile" | "edit" | "release" | "photo";
 
 // How many suggestions to try before giving up on an auto-registration: the
-// bare "anonymous-pea" is common, so the first few can already be taken.
+// bare "azure-fox" is common, so the first few can already be taken.
 const SUGGESTION_ATTEMPTS = 6;
 
 function problemText(problem: HandleProblem, t: (cs: string) => string): string {
@@ -109,8 +109,6 @@ export default function ProfileSheet({
   onClose: () => void;
 }) {
   const t = useT();
-  // The suggested name reads off the character avatar (friendName.ts).
-  const suggest = friendHandle;
   // Which of the bare suggestions is on screen; registering starts from it, so the name shown is the one taken.
   const [suggestN, setSuggestN] = useState(0);
   const { closing, closeThen } = useSheetClose();
@@ -252,7 +250,7 @@ export default function ProfileSheet({
     setBusy(true);
     setMessage(null);
     for (let i = 0; i < SUGGESTION_ATTEMPTS; i++) {
-      const result = await saveName(wallet, suggest(address, suggestN + i), address);
+      const result = await saveName(wallet, animalHandle(address, suggestN + i), address);
       if (result.ok) {
         forgetReleasedName(result.name);
         setHasHandle(true);
@@ -638,7 +636,7 @@ export default function ProfileSheet({
     );
   } else if (mine.state === "none") {
     screenKey = "none";
-    const suggestion = suggest(address, suggestN);
+    const suggestion = animalHandle(address, suggestN);
     const customName = () => {
       setInput("");
       setTouched(false);
@@ -679,7 +677,7 @@ export default function ProfileSheet({
               className="prf-suggest-swap"
               disabled={busy}
               aria-label={t("Jiný")}
-              onClick={() => setSuggestN((n) => (n + 1) % FRIEND_BARE_ATTEMPTS)}
+              onClick={() => setSuggestN((n) => (n + 1) % BARE_ATTEMPTS)}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />

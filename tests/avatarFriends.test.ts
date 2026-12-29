@@ -47,9 +47,9 @@ describe("friendSpec", () => {
 
   it("looks the same for the same seed on the Worker's renderer, and differs between seeds", () => {
     const [a, b] = seeds(2);
-    const ra = renderAvatarRgb(a, 64, 4, "#f2ede4", true);
-    expect(renderAvatarRgb(a, 64, 4, "#f2ede4", true)).toEqual(ra);
-    expect(renderAvatarRgb(b, 64, 4, "#f2ede4", true)).not.toEqual(ra);
+    const ra = renderAvatarRgb(a, 64, 4, "#f2ede4", "v4");
+    expect(renderAvatarRgb(a, 64, 4, "#f2ede4", "v4")).toEqual(ra);
+    expect(renderAvatarRgb(b, 64, 4, "#f2ede4", "v4")).not.toEqual(ra);
   });
 
   it("pins the family and background of approved seeds", () => {
@@ -75,7 +75,7 @@ describe("friendSpec", () => {
   it("draws cheaply on the Worker (informational)", () => {
     const t0 = performance.now();
     const n = 30;
-    for (const s of seeds(n)) renderAvatarRgb(s, 256, 20, "#f2ede4", true);
+    for (const s of seeds(n)) renderAvatarRgb(s, 256, 20, "#f2ede4", "v4");
     const per = (performance.now() - t0) / n;
     console.log(`friends render 256px: ${per.toFixed(1)} ms each`);
     expect(per).toBeLessThan(40);

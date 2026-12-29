@@ -519,8 +519,8 @@ function MiniHome() {
     <div className="ias-mini">
       <img className="ias-mini-mark" src={headerMarkInk} alt="" />
       <span className="ias-mini-me">
-        {/* A seed that draws the astronaut. */}
-        <Avatar seed="spendrr28" size={40} />
+        {/* A seed that draws an orange fox. */}
+        <Avatar seed="spendrr1503" size={40} dark={false} />
       </span>
       <div className="ias-mini-balance">
         <b>{btcSymbolOn() ? withUnit(n(21000), true) : n(21000)}</b>

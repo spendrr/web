@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { crossfadeScreen } from "./crossfade";
 
 export type ThemePreference = "system" | "light" | "dark";
@@ -48,6 +49,25 @@ function syncManifestCookie(theme: "light" | "dark"): void {
   document.cookie = `${MANIFEST_SCHEME_COOKIE}=${theme}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
 }
 
+// For what is drawn in colours of its own and cannot take them from CSS (the avatars).
+const themeListeners = new Set<() => void>();
+
+function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  darkMediaQuery.addEventListener("change", listener);
+  return () => {
+    themeListeners.delete(listener);
+    darkMediaQuery.removeEventListener("change", listener);
+  };
+}
+
+function isDarkOnScreen(): boolean {
+  const set = document.documentElement.getAttribute("data-theme");
+  return set ? set === "dark" : darkMediaQuery.matches;
+}
+
+export const useDarkTheme = (): boolean => useSyncExternalStore(subscribeTheme, isDarkOnScreen);
+
 export function applyTheme(pref: ThemePreference): void {
   const root = document.documentElement;
   if (pref === "system") {
@@ -56,6 +76,7 @@ export function applyTheme(pref: ThemePreference): void {
     root.setAttribute("data-theme", pref);
   }
   syncThemeColorMeta(pref);
+  themeListeners.forEach((listener) => listener());
 }
 
 // Only a user's own switch in Settings fades; the first paint and an OS flip

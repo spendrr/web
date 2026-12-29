@@ -7,7 +7,7 @@
 // address can compute it. The engine version is part of the key, so a changed
 // engine is a new URL (and a new profile) rather than an edited immutable file.
 export const AVATAR_PUBLIC_ORIGIN = "https://data.spendrr.app";
-export const AVATAR_PUBLIC_ENGINE = "v4";
+export const AVATAR_PUBLIC_ENGINE = "v5";
 const AVATAR_HASH_HEX_CHARS = 32;
 
 export async function avatarAddressHash(address: string): Promise<string> {

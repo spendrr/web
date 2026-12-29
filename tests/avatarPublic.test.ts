@@ -29,8 +29,8 @@ describe("avatar key", () => {
   });
   it("carries the engine version and never the address", async () => {
     const hash = await avatarAddressHash(ADDRESS);
-    expect(avatarObjectKey(hash)).toBe(`avatar/v4/${hash}.png`);
-    expect(avatarPictureUrl(hash)).toBe(`https://data.spendrr.app/avatar/v4/${hash}.png`);
+    expect(avatarObjectKey(hash)).toBe(`avatar/v5/${hash}.png`);
+    expect(avatarPictureUrl(hash)).toBe(`https://data.spendrr.app/avatar/v5/${hash}.png`);
     expect(avatarPictureUrl(hash)).not.toContain(ADDRESS.slice(0, 20));
   });
 });

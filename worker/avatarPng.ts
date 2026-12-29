@@ -2,7 +2,7 @@
 //
 // Chat apps and social networks that unfurl a link do not render SVG, which is
 // what the in-app avatar is (src/components/Avatar.tsx). So the Worker draws
-// the very same spec (src/lib/names/avatar.ts's avatarSpec) itself: a small software
+// the very same spec (src/lib/names/avatarAnimals.ts) itself, in the light theme's colours: a small software
 // rasteriser for the handful of primitives the spec uses, and a PNG encoder on
 // top of the platform's own deflate. No dependency, no WASM.
 //
@@ -17,7 +17,25 @@
 // handleAvatarPng in index.ts).
 
 import { AVATAR_VIEWBOX, avatarSpec, type AvatarShape } from "../src/lib/names/avatar";
+import { animalSpec } from "../src/lib/names/avatarAnimals";
 import { friendSpec } from "../src/lib/names/avatarFriends";
+
+// Every engine that ever had a PNG stays: its URLs are cached as immutable.
+export type AvatarEngine = "v3" | "v4" | "v5";
+
+interface Drawing {
+  background: { from: string; to: string; angle: number };
+  shapes: readonly AvatarShape[];
+}
+
+const ENGINES: Record<AvatarEngine, (seed: string) => Drawing> = {
+  v3: avatarSpec,
+  v4: friendSpec,
+  v5: (seed) => {
+    const { background, shapes } = animalSpec(seed);
+    return { background: { from: background, to: background, angle: 0 }, shapes };
+  },
+};
 
 type Rgb = [number, number, number];
 
@@ -360,8 +378,8 @@ function paintShape(c: Canvas, shape: AvatarShape): void {
  * The avatar for `seed`, drawn as the app shows it (a round crop), centred on a
  * square of `outer` with `pad` pixels of margin. Returns packed RGB.
  */
-export function renderAvatarRgb(seed: string, size: number, pad: number, outer: string, friends = false): Uint8Array {
-  const spec = friends ? friendSpec(seed) : avatarSpec(seed);
+export function renderAvatarRgb(seed: string, size: number, pad: number, outer: string, engine: AvatarEngine): Uint8Array {
+  const spec = ENGINES[engine](seed);
   const inner = size - 2 * pad;
   const c: Canvas = { size, px: new Float32Array(size * size * 3), scale: inner / AVATAR_VIEWBOX, offset: pad };
 
@@ -471,13 +489,13 @@ export async function encodePng(rgbData: Uint8Array, width: number, height: numb
 }
 
 export const AVATAR_PNG_SIZE = 256;
-// The app's light background (src/index.css --bg), so the preview reads as
+// The app's light background (src/index.css --bg) when the engine came out, so the preview reads as
 // the same round picture the app shows rather than a square of shapes.
-const AVATAR_PNG_OUTER = "#f2ede4";
+const AVATAR_PNG_OUTER: Record<AvatarEngine, string> = { v3: "#f2ede4", v4: "#f2ede4", v5: "#f3f3f4" };
 
-export async function avatarPng(address: string, friends = false): Promise<Uint8Array> {
+export async function avatarPng(address: string, engine: AvatarEngine): Promise<Uint8Array> {
   const size = AVATAR_PNG_SIZE;
-  return encodePng(renderAvatarRgb(address, size, Math.round(size * 0.08), AVATAR_PNG_OUTER, friends), size, size);
+  return encodePng(renderAvatarRgb(address, size, Math.round(size * 0.08), AVATAR_PNG_OUTER[engine], engine), size, size);
 }
 
 // An Ark address as the registry stores it: bech32 charset, "ark1" prefix.

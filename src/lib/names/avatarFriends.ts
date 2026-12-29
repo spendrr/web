@@ -1,4 +1,5 @@
-// Avatar engine v4 ("friends"): a small character drawn from a seed, flat and
+// Avatar engine v4 ("friends"), kept for the PNG URLs that already serve it (worker/avatarPng.ts); the app draws v5
+// (avatarAnimals.ts). A small character drawn from a seed, flat and
 // opaque. Six families (astronaut, octopus, angler fish, planet, cactus, robot); the
 // seed picks the family and then every part of it (colours, eyes, mouth,
 // accessories), so two addresses nearly always look different at a glance and
@@ -27,7 +28,7 @@ export const AVATAR_FAMILIES: readonly AvatarFamily[] = ["astronaut", "octopus",
 
 export interface FriendSpec {
   family: AvatarFamily;
-  // The colour the picture is mostly made of; names are tied to it (friendName.ts).
+  // The colour the picture is mostly made of.
   main: string;
   background: { from: string; to: string; angle: number };
   shapes: AvatarShape[];

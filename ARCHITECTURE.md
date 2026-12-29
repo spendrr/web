@@ -130,8 +130,10 @@ The build must stay reproducible (no timestamps or machine values).
   with `readBodyCapped`; spend the limiter before reading a large body. Every uncaught exception is a 503.
 - Mailbox authorizations are proven by `probeMailboxAuthorization` (status header, not the body). Name writes
   use `proveNameMailbox` (fresh, one-time); `mine` does not count against the KV-backed daily write cap.
-- @handles: owner = mailbox key. Avatar `SEED_PREFIX` must not change for a given address. Reserved names are
-  decided by the registry, not the HTTP handler. `worker/avatarPng.ts` is a second renderer of the avatar.
+- @handles: owner = mailbox key. Reserved names are decided by the registry, not the HTTP handler.
+- Avatar (`src/lib/names/avatarAnimals.ts`, v5): the picture of an address must not change. Any other drawing, colour or
+  list of animals needs a new `SEED_PREFIX`, `AVATAR_PUBLIC_ENGINE` and `?v=` of the PNG URL. `worker/avatarPng.ts` is a
+  second renderer and keeps v3 and v4: their URLs are cached as immutable. The suggested name reads off the same seed.
 - Profile photos (`worker/profilePhoto.ts`, beta): belong to a @handle's owner, never to an address (anyone can
   point a name at any address). Dropped on release, takeover and admin removal. Viewing goes past the Worker:
   `photos.spendrr.app` serves them, the only third-host `img-src`. A photo replaces the drawn avatar,
