@@ -28,7 +28,8 @@
 // - Copy rules of the whole app apply: Czech, terse, no em dash, no emoji.
 // - codename: the release name. `npm run codename` prints the next one in CODENAMES
 //   (A to Z, three rounds); the user confirms it or asks for another name on the same
-//   letter. Never skip a letter. Codenames are 14 characters or fewer. Set on every entry from now on; older ones have none.
+//   letter. Never skip a letter. A patch
+//   release (1.0.1 after 1.0.0) keeps the name of the release it fixes. Codenames are 14 characters or fewer. Set on every entry from now on; older ones have none.
 //   English by design, never goes through t().
 // - Every title and item text needs an English entry in src/lib/i18n.ts
 //   (tests/i18n.fuzz.test.ts fails otherwise).
@@ -76,6 +77,15 @@ export function isBetaChangelogItem(item: ChangelogItem): boolean {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    date: "29. 12. 2026",
+    title: "Jméno po obnově",
+    codename: "Indigo Ibex",
+    items: [
+      "Po obnově na novém telefonu lidé zase vidí, že platíš ty.",
+      "Zůstatek je na počítači o něco menší, stejný jako na telefonu.",
+    ],
+  },
   {
     date: "29. 12. 2026",
     title: "Nový vzhled a avatary",

@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. "(beta)" marks what is behind the beta switch in Settings.
 
+## 2026-12-29: Your name after a restore
+
+Codename: Indigo Ibex
+
+- After a restore on a new phone, people see again that you are the one paying.
+- On a computer the balance is a little smaller, the same as on a phone.
+
 ## 2026-12-29: New look and avatars
 
 Codename: Indigo Ibex

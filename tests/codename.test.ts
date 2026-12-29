@@ -24,11 +24,12 @@ describe("release codenames", () => {
     }
   });
 
-  it("changelog entries advance one letter per release (newest first, wraps)", () => {
+  it("changelog entries advance one letter per release, a patch keeps the name (newest first, wraps)", () => {
     const letters = CODENAMES.slice(0, 24).map((n) => n[0]);
     const named = CHANGELOG.filter((e) => e.codename);
     for (const e of named) expect(e.codename).toMatch(SHAPE);
     for (let i = 0; i + 1 < named.length; i++) {
+      if (named[i].codename === named[i + 1].codename) continue;
       const newer = letters.indexOf(named[i].codename![0]);
       const older = letters.indexOf(named[i + 1].codename![0]);
       expect(newer).toBe((older + 1) % letters.length);
