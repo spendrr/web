@@ -1,23 +1,14 @@
-/* Point of Sale (PosPanel.tsx). The register is one screen tall: the page
-   gets a definite height, the panel takes what the header and tabs leave,
-   and only the middle (.pos-body) scrolls, so "Účtovat" is always on screen
-   however long the price list gets. min-height keeps a very short viewport
-   (landscape phone) usable: there the overlay scrolls instead. Doubled
-   class: UtilityHub.css loads after this file and its own .utility-hub-page
-   padding would otherwise win. */
+/* Point of Sale (PosPanel.tsx) on its page (src/pos/). Made of the app's parts: PageHeader, the groups and rows of
+   Settings, the pill switch, the global buttons and fields. Here is only what the till has on top of them.
+   The register is one screen tall: only the middle (.pos-body) scrolls, so "Účtovat" is always on screen however long
+   the price list gets. min-height keeps a very short viewport usable. Doubled classes beat UtilityHub.css. */
 .utility-hub-page.utility-hub-page--pos {
+  --pos-top: calc(24px + env(safe-area-inset-top, 0px));
+  --pos-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   height: 100dvh;
   min-height: 520px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  gap: 14px;
-}
-
-/* The tighter gap above must not reach the header-to-tabs spacing: every
-   other tab keeps UtilityHub.css's 20px there, so the tabs jumped 6px (10px
-   on a short screen) when switching to Pokladna. Topping it back up here
-   keeps the tabs still and saves the space only below them. */
-.utility-hub-page--pos > .mode-toggle {
-  margin-top: 6px;
+  padding-top: var(--pos-top);
+  padding-bottom: var(--pos-bottom);
 }
 
 .pos {
@@ -25,82 +16,224 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
-/* ---- Total: the one number the invoice will be for ---- */
+.pos .page-header,
+.pos-manage .page-header {
+  margin-bottom: 0;
+}
 
-/* The one number that matters on this screen, so it gets air: the price
-   list / keypad below scroll or shrink to pay for it. */
-.pos-total {
+.pos .page-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pos-settings svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---- Small parts ---- */
+
+/* A round control in a row (+, -, ×): 34px to look at, 44px to hit. */
+button.pos-round {
+  position: relative;
+  flex: none;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 24px 0 14px;
-  text-align: center;
-}
-
-.pos-total-amount {
-  font-size: 56px;
-  font-weight: 800;
-  line-height: 1.1;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.pos-total-sats {
-  font-size: 13px;
-  color: var(--pos-dim);
-}
-
-/* The till's secondary grey: a step darker than the app's --text-dim, which
-   is too faint for figures the customer reads (sats, tip amounts) and made
-   the live C key look disabled. Disabled controls keep --text-dim. */
-:root {
-  --pos-dim: color-mix(in srgb, var(--text-dim) 80%, var(--text-h));
-}
-
-/* View switch: separate light chips, not a second pill switch under the
-   page tabs. Every chip keeps its width whether picked or not (same border,
-   same weight), and Účtenka is last, so its count never moves another chip. */
-.pos-chips {
-  display: flex;
-  gap: 8px;
-  align-self: flex-start;
-  max-width: 100%;
-}
-
-.pos-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
-  padding: 0 14px 0 12px;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1.5px solid var(--border-ring);
+  border-radius: 50%;
   background: transparent;
-  color: var(--text);
-  border: var(--border-w) solid color-mix(in srgb, var(--border) 35%, transparent);
-  border-radius: 999px;
   box-shadow: none;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  color: var(--text-h);
 }
 
-.pos-chip svg {
-  width: 17px;
-  height: 17px;
+button.pos-round::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.pos-round svg {
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 
-.pos-chip:hover:not(:disabled),
-.pos-chip:active:not(:disabled) {
-  transform: none;
+/* A small action beside something else, as "+ Částka" on the Receive screen (.rcv-chip). */
+button.pos-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: var(--border-w) solid var(--border-ring);
+  border-radius: 999px;
+  background: none;
   box-shadow: none;
+  color: var(--text-h);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.pos-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+button.pos-pill--confirm {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* A quiet action (clear the receipt, cancel the payment). Two taps, the second one red. */
+button.pos-link {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+button.pos-link--confirm {
+  color: var(--danger);
+}
+
+.pos-count {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.pos-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+/* The figures a customer reads, as the headline balance (.balance-value): the tabular "1" has a foot. */
+.pos-hero-amount,
+.pos-total-amount,
+.pos-checkout-amount,
+.pos-tip-pct {
+  font-weight: 700;
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text-h);
+}
+
+.pos-hero-amount,
+.pos-total-amount,
+.pos-checkout-amount {
+  overflow-wrap: anywhere;
+}
+
+/* The one primary button of a screen. */
+.pos-charge {
+  flex: none;
+  width: 100%;
+  min-height: 54px;
+  border-radius: 14px;
+  font-size: 16px;
+}
+
+/* Nothing to charge yet: the app's flat, faded button. */
+.pos-charge:disabled {
+  opacity: 0.4;
+}
+
+/* Busy is not disabled: the primary fill with the sheen running, as the send sheet's button while it works. */
+.pos-charge.sending:disabled {
+  opacity: 1;
+}
+
+/* ---- The view switch: the app's pill switch (.pill-toggle), as wide as the phone ---- */
+
+.pos-chips {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--btn-line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+button.pos-chip {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 14px;
+  transition: color 0.28s ease;
+}
+
+button.pos-chip--on {
+  color: var(--accent-ink);
+}
+
+.pos-chips::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px - 2px) / 2);
+  border-radius: 999px;
+  background: var(--accent);
+  transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pos-chips:has(.pos-chip:nth-child(3))::before {
+  width: calc((100% - 6px - 4px) / 3);
+}
+
+.pos-chips:has(.pos-chip--on:nth-child(2))::before {
+  transform: translateX(calc(100% + 2px));
+}
+
+.pos-chips:has(.pos-chip--on:nth-child(3))::before {
+  transform: translateX(calc(200% + 4px));
+}
+
+.pos-chip svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
 }
 
 .pos-chip-label {
@@ -110,59 +243,36 @@
   white-space: nowrap;
 }
 
-:root .pos-chip.pos-chip--on {
-  background: var(--text-h);
-  border-color: var(--text-h);
-  color: var(--bg);
+.pos-chip--on .pos-count {
+  background: var(--accent-ink);
+  color: var(--accent);
 }
 
-/* Where icons, labels and the count do not all fit (a narrower phone, a
-   longer language, a two-digit count), the icons go and the labels stay
-   whole. PosPanel measures it: CSS cannot tell when a label is cut. */
-.pos-chips--compact {
-  gap: 6px;
-}
+/* The longest label and a two-digit count in a third of a small phone. */
+@media (max-width: 359px) {
+  button.pos-chip {
+    gap: 4px;
+    padding: 0 2px;
+    font-size: 12.5px;
+  }
 
-.pos-chips--compact .pos-chip {
-  padding: 0 11px;
-}
-
-.pos-chips--compact .pos-chip svg {
-  display: none;
-}
-
-.pos-chip-count {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--text-h);
-  color: var(--bg);
-  font-size: 12px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pos-chip--on .pos-chip-count {
-  background: var(--bg);
-  color: var(--text-h);
+  .pos-chip .pos-count {
+    padding: 0 5px;
+    font-size: 11px;
+  }
 }
 
 /* ---- Middle: price list / keypad / receipt, one at a time ---- */
 
+/* The scroll box would clip focus rings on the first row and the left edge: padding inside, the same negative margin
+   outside, so nothing moves. */
 .pos-body {
+  padding: 6px;
+  margin: -6px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.pos-body--catalog,
-.pos-body--receipt,
-.pos-body--keypad {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -172,63 +282,48 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  text-align: center;
-  padding: 0 12px;
 }
 
-.pos-empty p {
-  margin: 0;
+.pos-empty .ui-empty {
+  padding-bottom: 18px;
 }
 
 .pos-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  padding: 2px 0 4px;
 }
 
-/* Deliberately no :hover/:active lift: a till tile is tapped dozens of
-   times a shift and the lift sticks on touch screens. Press feedback is a
-   small scale instead. */
-.pos-tile {
+/* No lift: a till tile is tapped dozens of times a shift. It gives a little instead. */
+button.pos-tile {
   position: relative;
   min-height: 88px;
-  padding: 16px 16px 14px;
-  background: var(--surface);
-  color: var(--text-h);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-card);
-  box-shadow: none;
+  padding: 15px 16px 14px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: space-between;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   text-align: left;
-  transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
-}
-
-.pos-tile:hover:not(:disabled) {
-  transform: none;
+  background: var(--surface);
+  color: var(--text-h);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
   box-shadow: none;
+  transition: transform 0.08s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.pos-tile:active:not(:disabled) {
-  transform: scale(0.97);
-  box-shadow: none;
-}
-
-.pos-tile--active {
-  background: var(--accent-bg);
-  border-color: var(--accent);
+/* On the receipt: the ring of a picked thing in the app (.theme-tile.active). */
+button.pos-tile--active,
+button.pos-tile--active:is(:hover, :active):not(:disabled) {
+  border-color: var(--text-h);
+  box-shadow: 0 0 0 0.5px var(--text-h);
 }
 
 .pos-tile-name {
   font-size: 15px;
   font-weight: 700;
-  line-height: 1.2;
-  color: var(--text-h);
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
@@ -236,974 +331,29 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
-  font-variant-numeric: tabular-nums;
 }
 
-.pos-tile--active .pos-tile-price {
-  color: var(--text-h);
-}
-
-/* Display only: taking a piece off happens on the receipt. Inside the tile,
-   so nothing sticks out and gets clipped by the scroll box. */
+/* Display only: taking a piece off happens on the receipt. Inside the tile, or the scroll box would clip it. */
 .pos-tile-qty {
   position: absolute;
-  bottom: 10px;
-  right: 10px;
+  right: 12px;
+  bottom: 12px;
+}
+
+.pos-tile .pos-tile-qty {
   min-width: 24px;
   height: 24px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--text-h);
-  color: var(--bg);
+  background: var(--accent);
+  color: var(--accent-ink);
   font-size: 13px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pos-keypad {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  /* Rows share the room left over, but never below a usable thumb target
-     nor into slabs on a tall phone. */
-  grid-template-rows: repeat(4, minmax(40px, 68px));
-  align-content: end;
-  gap: 8px;
-  /* The last row must not read as one more row of the Účtovat button. */
-  margin-bottom: 12px;
-}
-
-.pos-key {
-  padding: 0;
-  font-size: 34px;
-  font-weight: 600;
-  background: transparent;
-  color: var(--text-h);
-  border: var(--border-w) solid transparent;
-  border-radius: 14px;
-  box-shadow: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.08s ease, background 0.1s ease, border-color 0.1s ease;
-}
-
-/* The generic button:hover lift sticks on touch screens after a tap, which
-   left the last pressed key looking raised. */
-.pos-key:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.pos-key:active:not(:disabled) {
-  background: var(--surface-2);
-  transform: scale(0.96);
-  box-shadow: none;
-}
-
-.pos-key:disabled {
-  box-shadow: none;
-}
-
-.pos-key-fn {
-  background: transparent;
-  border-color: transparent;
-  color: var(--pos-dim);
-}
-
-.pos-key svg {
-  width: 27px;
-  height: 27px;
-}
-
-/* Clear (text) and delete (icon) share one size and one disabled look. */
-.pos-key-fn {
-  font-size: 28px;
   font-weight: 700;
-}
-
-:root .pos-key.pos-key-fn:disabled {
-  opacity: 0.35;
-}
-
-.pos-receipt {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.pos-receipt-empty {
-  margin: 0;
-  padding: 48px 12px;
-  text-align: center;
-  color: var(--pos-dim);
-}
-
-.pos-receipt-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pos-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 10px 10px 16px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-card);
-}
-
-.pos-line-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.pos-line-name {
-  font-weight: 700;
-  color: var(--text-h);
-  overflow-wrap: anywhere;
-}
-
-.pos-line-amount {
-  font-size: 13px;
-  color: var(--pos-dim);
-}
-
-.pos-stepper {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.pos-stepper button svg {
-  width: 18px;
-  height: 18px;
-}
-
-.pos-stepper span {
-  min-width: 26px;
-  text-align: center;
-  font-weight: 800;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-}
-
-.pos-stepper button,
-.pos-line-remove {
-  width: 44px;
-  height: 44px;
-  min-height: 0;
-  padding: 0;
-  flex: none;
-  border-radius: 999px;
-  background: transparent;
-  border: var(--border-w) solid var(--border);
-  color: var(--text-h);
-  font-size: 20px;
-  line-height: 1;
-  box-shadow: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pos-stepper button:hover:not(:disabled),
-.pos-line-remove:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.pos-clear {
-  align-self: center;
-}
-
-.pos-charge {
-  width: 100%;
-  flex: none;
-  border-radius: 14px;
-  padding: 13px 20px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-/* Small phones (iPhone SE class, 667px): the keypad needs every pixel the
-   total can give up. */
-@media (max-height: 720px) {
-  .utility-hub-page.utility-hub-page--pos {
-    gap: 10px;
-  }
-  .utility-hub-page--pos > .mode-toggle {
-    margin-top: 10px;
-  }
-  .pos {
-    gap: 8px;
-  }
-  .pos-total {
-    padding: 10px 0 8px;
-  }
-  .pos-total-amount {
-    font-size: 38px;
-  }
-  .pos-keypad {
-    gap: 6px;
-  }
-  .pos-charge {
-    padding: 13px 20px;
-  }
-}
-
-/* ---- Checkout: what the customer sees ---- */
-
-.pos-checkout {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
+  line-height: 24px;
   text-align: center;
 }
 
-.pos-checkout-amount {
-  font-size: 56px;
-  font-weight: 800;
-  line-height: 1.1;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-}
-
-.pos-checkout-sats {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--pos-dim);
-}
-
-.pos-checkout-summary {
-  max-width: 100%;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.pos-qr-btn {
-  margin: 12px 0 4px;
-  padding: 6px;
-  width: min(320px, 84vw);
-  /* The Receive screen's QR card (.qr-wrap in Dashboard.css). */
-  border: var(--border-w) solid var(--line);
-  border-radius: 16px;
-  background: white;
-  box-shadow: none;
-  line-height: 0;
-}
-
-.pos-qr-btn:hover:not(:disabled) {
-  transform: none;
-}
-
-.pos-qr-btn svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-/* Tip step (TipStep): the checkout's column, with the choices as big tiles
-   the customer can hit without aiming. */
-.pos-tip-choices {
-  width: min(420px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-/* Wide: read from across the counter, like the wide checkout. */
-.pos-tip--wide .pos-tip-choices {
-  width: min(600px, 100%);
-  gap: 14px;
-}
-
-.pos-tip--wide .pos-checkout-lead {
-  font-size: clamp(22px, 2.4vw, 30px);
-}
-
-.pos-tip--wide .pos-checkout-amount {
-  font-size: clamp(64px, 7vw, 96px);
-}
-
-.pos-tip--wide .pos-tip-option {
-  min-height: 120px;
-}
-
-.pos-tip--wide .pos-tip-option.pos-tip-none {
-  min-height: 64px;
-}
-
-.pos-tip--wide .pos-tip-option--other {
-  font-size: 20px;
-}
-
-.pos-tip--wide .pos-tip-pct {
-  font-size: 32px;
-}
-
-.pos-tip--wide .pos-tip-add {
-  font-size: 17px;
-}
-
-/* Four tiles of one kind: the three percentages and "Jiná částka". Two by
-   two on a phone, one row where there is room. "Bez dýška" is the same flat
-   tile, full width under them: an equal choice, not a link to hunt for. */
-.pos-tip-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.pos-tip--wide .pos-tip-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.pos-tip-option {
-  min-height: 88px;
-  padding: 14px 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--surface);
-  color: var(--text-h);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-card);
-  box-shadow: none;
-  transition: transform 0.08s ease, background 0.15s ease;
-}
-
-:root .pos-tip-option:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-:root .pos-tip-option:active:not(:disabled) {
-  transform: scale(0.97);
-  box-shadow: none;
-}
-
-.pos-tip-option.sending {
-  background: var(--accent-bg);
-  border-color: var(--accent);
-}
-
-.pos-tip-pct {
-  font-size: 22px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.pos-tip-add {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--pos-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.pos-tip-option--other {
-  font-size: 17px;
-  font-weight: 800;
-}
-
-.pos-tip-option.pos-tip-none {
-  min-height: 56px;
-  width: 100%;
-  font-size: 16px;
-  font-weight: 800;
-}
-
-.pos-tip-custom {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pos-tip-custom .utility-hub-input {
-  text-align: center;
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.pos-tip-custom .pos-charge {
-  margin-top: 0;
-}
-
-.pos-checkout-tip {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Editor: the item form, and under it the tip switch (one line and a hint). */
-.pos-manage-side {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.utility-hub-card.pos-manage-tips {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.pos-manage-tips-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
-}
-
-.pos-manage-tips-hint {
-  font-size: 13px;
-  color: var(--pos-dim);
-}
-
-.pos-checkout > button.small {
-  margin-top: 6px;
-}
-
-.pos-checkout--paid .pos-charge {
-  margin-top: 24px;
-}
-
-.pos-paid-mark {
-  width: 104px;
-  height: 104px;
-  border-radius: 999px;
-  background: var(--success);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: pos-paid-pop 0.42s cubic-bezier(0.16, 1.4, 0.3, 1);
-}
-
-.pos-paid-mark svg {
-  width: 58px;
-  height: 58px;
-}
-
-.pos-paid-title {
-  margin-top: 8px;
-  font-size: 22px;
-  font-weight: 800;
-  color: var(--success);
-}
-
-@keyframes pos-paid-pop {
-  from {
-    transform: scale(0.4);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pos-paid-mark {
-    animation: none;
-  }
-}
-
-/* ---- Price list editor ---- */
-
-.pos-manage {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  /* Room for the buttons' offset shadows, which the scroll box would clip. */
-  padding: 0;
-  scrollbar-width: none;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  text-align: left;
-}
-
-.pos-manage-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.pos-manage-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--text-h);
-}
-
-.pos-manage-empty {
-  margin: 0;
-  padding: 16px;
-  border: var(--border-w) solid var(--border-soft);
-  border-radius: var(--r-card);
-  color: var(--pos-dim);
-  font-size: 14px;
-}
-
-.pos-manage-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.pos-manage-actions > button {
-  flex: 1;
-}
-
-.pos-manage-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pos-manage-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 6px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-card);
-}
-
-.pos-manage-row--editing {
-  border-color: var(--accent);
-}
-
-.pos-manage-row-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  text-align: left;
-  color: inherit;
-}
-
-.pos-manage-row-text:hover:not(:disabled),
-.pos-manage-row-text:active:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.pos-manage-name {
-  font-weight: 700;
-  font-size: 15px;
-  color: var(--text-h);
-  overflow-wrap: anywhere;
-}
-
-.pos-manage-price {
-  color: var(--pos-dim);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.pos-manage-delete {
-  position: relative;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: 999px;
-  background: transparent;
-  border: var(--border-w) solid var(--border);
-  color: var(--text-h);
-  font-size: 20px;
-  line-height: 1;
-  box-shadow: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pos-manage-delete:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-/* Second tap confirms: same height as the cross, a flat red outline pill
-   (no fill, no offset shadow), so the row does not change look or height. */
-:root .pos-manage-delete.pos-manage-delete--confirm {
-  width: auto;
-  padding: 0 14px;
-  border-color: var(--danger);
-  background: transparent;
-  color: var(--danger);
-  font-size: 14px;
-  font-weight: 700;
-  box-shadow: none;
-}
-
-/* ---- Wide: landscape tablet, desktop (usePosWideLayout) ----
-   Two columns like a shop's till: what you ring up on the left, the
-   receipt, total and charge button always in view on the right. Classes,
-   not a media query, so the CSS can't disagree with the JS about which
-   layout is showing. Doubled classes where UtilityHub.css (loaded later)
-   or Dashboard.css set the same property. */
-
-.utility-hub-page.utility-hub-page--pos-wide {
-  max-width: 1440px;
-  min-height: 560px;
-  padding-left: 32px;
-  padding-right: 32px;
-}
-
-.pos.pos--wide {
-  flex-direction: row;
-  gap: 28px;
-}
-
-.pos-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-/* Price list / keypad switch on the left, the keyboard hint on the right,
-   one row above the content they are about. */
-.pos-main-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.pos--wide .pos-chips {
-  align-self: auto;
-  flex: none;
-}
-
-.pos--wide .pos-main-head {
-  justify-content: flex-start;
-  gap: 20px;
-}
-
-.pos--wide .pos-grid {
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  align-content: start;
-  gap: 12px;
-}
-
-.pos--wide .pos-tile {
-  min-height: 100px;
-  padding: 16px;
-  justify-content: space-between;
-}
-
-.pos--wide .pos-tile-name {
-  font-size: 16px;
-}
-
-.pos--wide .pos-tile-price {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text-h);
-  opacity: 0.75;
-}
-
-/* Amount and keys together in the middle, not the phone's keys-at-the-
-   bottom-for-the-thumb. */
-.pos--wide .pos-body--keypad {
-  width: 100%;
-  max-width: 460px;
-  align-self: center;
-  justify-content: center;
-}
-
-.pos--wide .pos-keypad {
-  flex: none;
-}
-
-.pos--wide .pos-keypad {
-  grid-template-rows: repeat(4, minmax(48px, 80px));
-  gap: 10px;
-}
-
-.pos--wide .pos-key {
-  font-size: 26px;
-}
-
-.pos-side {
-  flex: none;
-  width: clamp(340px, 36%, 420px);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px 20px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-big);
-}
-
-.pos-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 36px;
-}
-
-.pos-side-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--text-h);
-}
-
-.pos-side-count {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--text-h);
-  color: var(--bg);
-  font-size: 13px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.pos-side-lines {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.pos-side-empty {
-  margin: auto 0;
-  padding: 0 12px;
-  text-align: center;
-  color: var(--pos-dim);
-}
-
-/* Receipt lines, not cards: dashed rules between them on the panel's own
-   surface. */
-.pos-side .pos-receipt-list {
-  gap: 0;
-  --pos-line-gap: 0px;
-}
-
-.pos-side .pos-line {
-  padding: 10px 0;
-  background: transparent;
-  border: none;
-  border-bottom: 1.5px dashed color-mix(in srgb, var(--border) 30%, transparent);
-  border-radius: 0;
-}
-
-.pos-side .pos-line {
-  gap: 10px;
-}
-
-/* One line per item name: the phone receipt's break-anywhere would split
-   "Cappuccino" in two in a 340px panel. */
-.pos-side .pos-line-name {
-  overflow-wrap: normal;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pos-side .pos-stepper button,
-.pos-side .pos-line-remove {
-  width: 34px;
-  height: 34px;
-  min-height: 0;
-}
-
-.pos-side .pos-stepper span {
-  min-width: 22px;
-}
-
-.pos-line-total {
-  flex: none;
-  min-width: 64px;
-  text-align: right;
-  font-weight: 800;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The amount still being typed: counted in the total, not on the receipt yet. */
-.pos-side .pos-line--entry {
-  opacity: 0.6;
-  min-height: 56px;
-}
-
-.pos-side .pos-line--entry .pos-line-name {
-  font-style: italic;
-}
-
-.pos-total.pos-total--side {
-  padding: 12px 0 2px;
-  align-items: flex-end;
-  text-align: right;
-  border-top: var(--border-w) solid var(--border);
-}
-
-.pos-total-row {
-  align-self: stretch;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.pos-total-label {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--pos-dim);
-}
-
-.pos-total--side .pos-total-amount {
-  font-size: 40px;
-}
-
-/* Customer-facing: the amount on the left, the QR as big as the screen
-   allows on the right. */
-.pos-checkout.pos-checkout--wide {
-  flex-direction: row;
-  gap: clamp(32px, 6vw, 96px);
-}
-
-.pos-checkout-info {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-}
-
-.pos-checkout--wide .pos-checkout-sats {
-  font-size: 20px;
-}
-
-.pos-checkout--wide .pos-checkout-summary {
-  font-size: 15px;
-}
-
-.pos-checkout--wide .pos-qr-btn {
-  flex: none;
-  width: min(460px, 64vh);
-  margin: 0;
-  padding: 12px;
-}
-
-.pos-checkout--paid.pos-checkout--wide {
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pos-checkout--paid.pos-checkout--wide .pos-paid-mark {
-  width: 140px;
-  height: 140px;
-}
-
-.pos-checkout--paid.pos-checkout--wide .pos-paid-mark svg {
-  width: 78px;
-  height: 78px;
-}
-
-.pos-checkout--paid.pos-checkout--wide .pos-paid-title {
-  font-size: 28px;
-}
-
-.pos-checkout--paid.pos-checkout--wide .pos-charge {
-  max-width: 380px;
-}
-
-/* Price list editor: the form stays put on the left, the items fill the
-   rest. */
-.pos-manage.pos-manage--wide {
-  display: grid;
-  grid-template-columns: minmax(300px, 380px) 1fr;
-  grid-template-rows: auto 1fr;
-  align-items: start;
-  column-gap: 28px;
-  row-gap: 16px;
-  /* One column for header and cards, so on a wide screen "Ceník" and "Hotovo" line up with the content. */
-  width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
-}
-
-.pos-manage--wide .pos-manage-header {
-  grid-column: 1 / -1;
-}
-
-.pos-manage--wide > .pos-manage-side {
-  grid-column: 1;
-  grid-row: 2;
-  position: sticky;
-  top: 0;
-}
-
-.pos-manage--wide > .pos-manage-list,
-.pos-manage--wide > .pos-manage-empty {
-  grid-column: 2;
-  grid-row: 2;
-  margin: 0;
-}
-
-.pos-manage--wide .pos-manage-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-}
-
-.pos-tile--active .pos-tile-name {
-  padding-right: 26px;
-}
-
-/* ---- Keypad hero: the typed amount is the one number on screen ---- */
+/* ---- Keypad: the typed amount is the one number on screen ---- */
 
 .pos-hero {
   flex: 1;
@@ -1218,45 +368,471 @@
 }
 
 .pos-hero-amount {
-  font-size: 56px;
-  font-weight: 800;
-  line-height: 1.1;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  font-size: 60px;
 }
 
+/* The unit after the number, half its size (.sht-amount-unitlabel). */
 .pos-hero-currency {
-  font-size: 32px;
-  color: var(--pos-dim);
+  margin-left: -0.2em;
+  font-size: 0.5em;
+  letter-spacing: 0;
+  color: var(--text-dim);
 }
 
 .pos-hero-sub {
-  min-height: 20px;
-  line-height: 20px;
-  font-size: 14px;
-  color: var(--pos-dim);
+  min-height: 22px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text);
 }
 
 .pos-hero-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 7px 16px;
-  font-size: 13px;
-  font-weight: 700;
-  background: var(--surface);
-  color: var(--text-h);
-  border: var(--border-w) solid var(--border);
-  border-radius: 12px;
-  box-shadow: none;
+  margin-top: 8px;
+  transition: opacity 0.15s ease;
 }
 
-.pos-hero-add svg {
-  width: 14px;
-  height: 14px;
+.pos-hero-add.pos-hero-add--idle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pos-keypad {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  /* Rows share the room left over, but never below a usable thumb target nor into slabs on a tall phone. */
+  grid-template-rows: repeat(4, minmax(40px, 68px));
+  align-content: end;
+  gap: 8px;
+}
+
+button.pos-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  color: var(--text-h);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: none;
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: proportional-nums;
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+
+button.pos-key-fn {
+  color: var(--text);
+  font-size: 26px;
+}
+
+.pos-key svg {
+  width: 26px;
+  height: 26px;
+}
+
+button.pos-key:disabled {
+  box-shadow: none;
+  opacity: 0.35;
+}
+
+/* ---- Receipt: one card with rows, as every list in the app ---- */
+
+.pos-receipt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.pos-receipt-list {
+  align-self: stretch;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pos-receipt .pos-receipt-list {
+  overflow: hidden;
+  background: var(--surface);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+}
+
+.pos-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 10px 14px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pos-line:last-child {
+  border-bottom: 0;
+}
+
+.pos-line-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pos-line-name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.pos-line-amount {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pos-stepper {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pos-stepper span {
+  min-width: 26px;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-h);
+}
+
+/* ---- Checkout: what the customer sees ---- */
+
+.pos-checkout {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.pos-checkout-lead {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pos-figures {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.pos-checkout-amount {
+  font-size: 60px;
+}
+
+.pos-checkout-sats {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pos-checkout-tip,
+.pos-checkout-summary {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pos-checkout-summary {
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* The Receive screen's QR card (.qr-wrap in Dashboard.css). */
+button.pos-qr-btn {
+  margin: 12px 0 4px;
+  padding: 6px;
+  width: min(320px, 84vw);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+  background: white;
+  box-shadow: none;
+  line-height: 0;
+}
+
+.pos-qr-btn svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pos-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ---- Tip: the checkout's column, with the choices as tiles the customer can hit without aiming ---- */
+
+.pos-tip-choices {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pos-tip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* "Bez dýška" is the same flat tile, full width under them: an equal choice, not a link to hunt for. */
+button.pos-tip-option {
+  min-height: 88px;
+  padding: 14px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: var(--surface);
+  color: var(--text-h);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
+  box-shadow: none;
+  font-size: 16px;
+  transition: transform 0.08s ease;
+}
+
+button.pos-tip-option.sending {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.pos-tip-pct {
+  font-size: 24px;
+}
+
+.pos-tip-add {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+button.pos-tip-none {
+  min-height: 56px;
+  width: 100%;
+}
+
+.pos-tip-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pos-tip-custom input {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* ---- Paid: the button sits where "Účtovat" was, under the thumb ---- */
+
+/* StatusMark takes its curves from the sheet around it (PaySheet.css). Without them its animations are invalid: the
+   ring never closes and the check is never drawn. */
+.pos-checkout--paid {
+  --sht-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --sht-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pos-paid-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.pos-checkout--paid .sht-mark {
+  width: 112px;
+  height: 112px;
+  margin-bottom: 8px;
+}
+
+.pos-paid-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-h);
+}
+
+/* ---- Settings: the price list and the till ---- */
+
+/* Scrolls under the edges of the screen, not under a strip of the page's own padding. */
+.pos-manage {
+  flex: 1;
+  min-height: 0;
+  margin: calc(var(--pos-top) * -1) -6px calc(var(--pos-bottom) * -1);
+  padding: var(--pos-top) 6px calc(var(--pos-bottom) + 12px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  text-align: left;
+}
+
+/* The scroll box is a flex column: a card must not be pressed flat by the ones around it. */
+.pos-manage > *,
+.pos-manage .settings-group {
+  flex: none;
+}
+
+.pos-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  overflow: visible;
+}
+
+.pos-form-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: 10px;
+}
+
+.pos-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.pos-form-actions > button {
+  flex: 1;
+}
+
+.pos-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pos-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pos-item:last-child {
+  border-bottom: 0;
+}
+
+.pos-item--editing {
+  background: var(--accent-bg);
+}
+
+button.pos-item-text {
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  padding: 11px 0 11px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-h);
+}
+
+.pos-item-name {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Wide: landscape or portrait tablet, desktop (usePosWideLayout) ----
+   Two columns like a shop's till: what you ring up on the left, the receipt, total and charge button always in view on
+   the right. Classes, not a media query, so the CSS can't disagree with the JS about which layout is showing. */
+
+.utility-hub-page.utility-hub-page--pos-wide {
+  max-width: 1440px;
+  min-height: 560px;
+  padding-left: 32px;
+  padding-right: 32px;
+}
+
+.pos.pos--wide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 36%, 420px);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 20px 28px;
+}
+
+.pos--wide > .page-header {
+  grid-column: 1 / -1;
+  gap: 20px;
+}
+
+.pos--wide .page-title {
+  flex: 0 1 auto;
+}
+
+.pos--wide .pos-chips {
+  grid-auto-columns: 136px;
+}
+
+.pos--wide .pos-settings {
+  margin-left: auto;
+}
+
+.pos-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pos--wide .pos-grid {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  align-content: start;
+  gap: 12px;
+}
+
+.pos--wide .pos-tile {
+  min-height: 104px;
+}
+
+.pos--wide .pos-tile-name {
+  font-size: 16px;
+}
+
+/* Amount and keys together in the middle, not the phone's keys at the bottom for the thumb. The keys are surfaces: bare
+   digits scattered over a big screen gave no target to aim at. */
+.pos--wide .pos-body--keypad {
+  width: 100%;
+  max-width: 560px;
+  align-self: center;
+  justify-content: center;
 }
 
 .pos--wide .pos-hero {
@@ -1264,21 +840,455 @@
   padding: 0 0 20px;
 }
 
-/* ---- Small buttons: the app's own look, only a little shorter ---- */
-
-:root .pos .secondary.small,
-:root .pos-checkout button.secondary.small,
-:root .pos-checkout button.danger.small,
-:root .pos-manage-header .secondary.small {
-  height: 40px;
-  padding: 0 16px;
-  font-size: 13px;
-  border-radius: 14px;
+.pos--wide .pos-keypad {
+  flex: none;
+  grid-template-rows: repeat(4, minmax(56px, 92px));
+  gap: 12px;
 }
 
-:root .pos-checkout button.danger.small {
-  color: var(--danger);
-  border-color: var(--danger);
+.pos--wide .pos-key:not(.pos-key-fn) {
+  background: var(--surface);
+}
+
+.pos--wide .pos-key {
+  font-size: 30px;
+}
+
+.pos-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+  background: var(--surface);
+  border: var(--border-w) solid var(--line);
+  border-radius: 20px;
+}
+
+.pos-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.pos-side-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-h);
+}
+
+/* The link's own padding would push its text in from the card's edge. */
+.pos-side-head .pos-link {
+  margin-right: -12px;
+}
+
+.pos-side-lines {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pos-side-lines .ui-empty {
+  margin: auto 0;
+}
+
+.pos-side .pos-line {
+  gap: 10px;
+  min-height: 58px;
+  padding: 10px 0;
+}
+
+/* One line per item name: breaking anywhere would split "Cappuccino" in two in a 340px panel. */
+.pos-side .pos-line-name {
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pos-side .pos-stepper span {
+  min-width: 22px;
+}
+
+.pos-line-total {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The amount still being typed: counted in the total, not on the receipt yet. */
+.pos-line--entry {
+  opacity: 0.6;
+}
+
+.pos-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 14px 0 2px;
+  border-top: 1px solid var(--line);
+}
+
+.pos-total-row {
+  align-self: stretch;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pos-total-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pos-total-amount {
+  font-size: 40px;
+}
+
+.pos-total-sats {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Customer-facing, read from across the counter: the amount on the left, the QR as big as the screen allows on the
+   right. One grid, so the text column is exactly as tall as the QR card. */
+.pos-checkout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: clamp(40px, 7vw, 112px);
+  width: min(1120px, 100%);
+}
+
+.pos-checkout-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 32px;
+  text-align: left;
+}
+
+:is(.pos-checkout--wide, .pos-tip--wide) .pos-checkout-lead {
+  font-size: clamp(22px, 2.4vw, 30px);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+:is(.pos-checkout--wide, .pos-tip--wide) .pos-checkout-amount {
+  font-size: clamp(64px, 7vw, 96px);
+}
+
+.pos-checkout--wide .pos-checkout-sats {
+  font-size: 20px;
+}
+
+.pos-checkout-info .pos-figures {
+  align-items: flex-start;
+}
+
+.pos-checkout-info .pos-link {
+  margin-left: -12px;
+}
+
+.pos-checkout--wide .pos-qr-btn {
+  width: min(460px, 64vh);
+  margin: 0;
+  padding: 12px;
+}
+
+.pos-tip--wide .pos-tip-choices {
+  width: min(600px, 100%);
+  gap: 14px;
+}
+
+.pos-tip--wide .pos-tip-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pos-tip--wide .pos-tip-option {
+  min-height: 120px;
+  font-size: 20px;
+}
+
+.pos-tip--wide .pos-tip-none {
+  min-height: 64px;
+}
+
+.pos-tip--wide .pos-tip-pct {
+  font-size: 32px;
+}
+
+.pos-tip--wide .pos-tip-add {
+  font-size: 17px;
+}
+
+.pos-checkout--paid.pos-checkout--wide .pos-paid-body {
+  flex: none;
+}
+
+.pos-checkout--paid.pos-checkout--wide .sht-mark {
+  width: 148px;
+  height: 148px;
+}
+
+.pos-checkout--paid.pos-checkout--wide .pos-paid-title {
+  font-size: 28px;
+}
+
+.pos-checkout--paid.pos-checkout--wide .pos-charge {
+  max-width: 380px;
+  margin-top: 24px;
+}
+
+.pos-manage.pos-manage--wide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: start;
+  align-content: start;
+  gap: 20px 28px;
+  /* One column for the header and the cards. */
+  width: 100%;
+  max-width: 972px;
+  margin-inline: auto;
+}
+
+.pos-manage--wide > .page-header {
+  grid-column: 1 / -1;
+}
+
+/* ---- Small phones (iPhone SE class, 667px): the keypad needs every pixel ---- */
+@media (max-height: 720px) {
+  .pos {
+    gap: 10px;
+  }
+
+  .pos-hero-amount {
+    font-size: 46px;
+  }
+
+  .pos-keypad {
+    gap: 6px;
+  }
+}
+
+/* ---- Landscape phone (about 390px tall) ----
+   Too short for the stacked layout and for the wide one, so: the work area on the left, scrolling on its own, the
+   header, the switch, the typed amount and "Účtovat" in a column on the right. The keypad view dissolves its wrapper so
+   the amount can sit in that column. */
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 1100px) {
+  .utility-hub-page.utility-hub-page--pos {
+    --pos-top: calc(10px + env(safe-area-inset-top, 0px));
+    --pos-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    min-height: 0;
+    max-width: 920px;
+    padding-left: max(20px, env(safe-area-inset-left, 0px));
+    padding-right: max(20px, env(safe-area-inset-right, 0px));
+  }
+
+  .pos {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 8px 16px;
+  }
+
+  .pos > :is(.page-header, .pos-chips, .pos-charge) {
+    grid-column: 2;
+  }
+
+  .pos > .pos-charge {
+    grid-row: 4;
+  }
+
+  .pos > .pos-body {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+
+  .pos-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  button.pos-tile {
+    min-height: 76px;
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  .pos > .pos-body--keypad {
+    display: contents;
+  }
+
+  /* A box-less wrapper has nothing to animate: the keypad and the amount rise in instead. */
+  :root[data-motion="on"] :where(.pos > .pos-body--keypad) > :is(.pos-keypad, .pos-hero) {
+    animation: pos-view-in 240ms var(--ease-out) backwards;
+  }
+
+  .pos-body--keypad > .pos-hero {
+    grid-column: 2;
+    grid-row: 3;
+    gap: 2px;
+    padding: 0;
+  }
+
+  .pos-body--keypad > .pos-keypad {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    grid-template-rows: repeat(4, minmax(40px, 1fr));
+    align-content: stretch;
+    gap: 4px;
+  }
+
+  .pos-hero-amount,
+  .pos-checkout-amount {
+    font-size: 44px;
+  }
+
+  .pos-hero-add {
+    margin-top: 4px;
+  }
+
+  .pos-checkout--paid {
+    gap: 14px;
+  }
+
+  .pos-checkout--paid .pos-paid-body {
+    flex: none;
+  }
+
+  .pos-checkout--paid .sht-mark {
+    width: 72px;
+    height: 72px;
+    margin-bottom: 0;
+  }
+
+  .pos-checkout--paid > .pos-charge {
+    max-width: 300px;
+  }
+
+  .pos-manage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    align-content: start;
+    gap: 14px 16px;
+  }
+
+  .pos-manage > .page-header {
+    grid-column: 1 / -1;
+  }
+
+  /* Checkout: amount and links left, the QR as tall as the screen allows. */
+  .pos-checkout:not(.pos-checkout--paid) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 1fr auto 1fr;
+    align-items: center;
+    justify-items: center;
+    column-gap: 24px;
+    min-height: 0;
+  }
+
+  .pos-checkout:not(.pos-checkout--paid) > .pos-checkout-lead {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: end;
+  }
+
+  .pos-checkout:not(.pos-checkout--paid) > .pos-figures {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .pos-checkout > .pos-qr-btn {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    margin: 0;
+    width: min(320px, calc(100dvh - 40px));
+  }
+
+  .pos-checkout:not(.pos-checkout--paid) > .pos-status {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
+  }
+
+  /* Tip: the choices take the QR's place on the right. */
+  .pos-tip > .pos-tip-choices {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: min(440px, 56vw);
+    margin: 0;
+    gap: 8px;
+  }
+
+  .pos-tip-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  button.pos-tip-option {
+    min-height: 68px;
+    font-size: 14px;
+  }
+
+  button.pos-tip-none {
+    min-height: 48px;
+  }
+
+  .pos-tip-pct {
+    font-size: 20px;
+  }
+}
+
+/* ---- Press and focus ---- */
+
+/* Only the primary button lifts and lands. The app-wide button:hover sticks on a touch screen after a tap. */
+button:is(.pos-round, .pos-pill, .pos-link, .pos-chip, .pos-key, .pos-tile, .pos-qr-btn, .pos-tip-option, .pos-item-text):is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+button:is(.pos-tile, .pos-tip-option, .pos-key):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button.pos-key:active:not(:disabled) {
+  background: var(--surface-2);
+}
+
+button:is(.pos-round, .pos-pill, .pos-link, .pos-key, .pos-tile, .pos-qr-btn, .pos-tip-option, .pos-charge):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+/* Inside a box that clips, the ring sits just inside. */
+button:is(.pos-chip, .pos-item-text):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+
+button.pos-chip--on:focus-visible {
+  outline-color: var(--accent-ink);
 }
 
 /* ---- Transitions: only under the app's motion switch ---- */
@@ -1305,6 +1315,17 @@
   }
 }
 
+@keyframes pos-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Panel swaps (checkout in/out, price list) run as a View
    Transition (posSwap.ts): the stage element is named only while it runs,
    the old one fades up and out and is gone before the new one rises in
@@ -1315,40 +1336,12 @@
 
 /* Groups stay at the old stage's box until it has faded (100ms), then jump
    to the new one's, so the old UI is never moved or stretched on its way out.
-   Snapshots keep their own proportions: a group that changes size (the
-   header folding away, the till becoming the checkout) must not stretch them. */
+   Snapshots keep their own proportions: a group that changes size (the till
+   becoming the checkout) must not stretch them. */
 :root[data-pos-vt]::view-transition-old(pos-stage),
-:root[data-pos-vt]::view-transition-new(pos-stage),
-:root[data-pos-vt]::view-transition-old(pos-header),
-:root[data-pos-vt]::view-transition-new(pos-header) {
+:root[data-pos-vt]::view-transition-new(pos-stage) {
   width: 100%;
   height: auto;
-}
-
-:root[data-pos-vt]::view-transition-group(pos-header) {
-  animation-duration: 1ms;
-  animation-delay: 100ms;
-  animation-fill-mode: both;
-}
-
-:root[data-pos-vt]::view-transition-old(pos-header) {
-  animation: 100ms ease-out both pos-fade-out;
-}
-
-:root[data-pos-vt]::view-transition-new(pos-header) {
-  animation: 200ms ease-out 100ms both pos-fade-in;
-}
-
-@keyframes pos-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes pos-fade-in {
-  from {
-    opacity: 0;
-  }
 }
 
 :root[data-pos-vt]::view-transition-group(pos-stage) {
@@ -1384,210 +1377,21 @@
   }
 }
 
-@keyframes pos-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Opening the Pokladna tab (or any other fresh mount outside a stage swap,
-   such as a browser without View Transitions) rises the whole panel in at
-   once, like the converter's rows: the chips alone rising over a price list
-   that just appeared read as a glitch. */
-:root[data-motion="on"] :is(.pos, .pos-checkout, .pos-manage) {
-  animation: pos-view-in 240ms var(--ease-out) backwards;
-}
-
-/* A view chip rises the new body in (keyed, so it remounts) as a plain
-   animation: the chips stay tappable while it runs. */
+/* A fresh mount outside a stage swap (the page opening, a browser without View Transitions) rises the whole panel in at
+   once. A view switch rises the new body in (keyed, so it remounts) as a plain animation: the switch stays tappable
+   while it runs. */
+:root[data-motion="on"] :is(.pos, .pos-checkout, .pos-manage),
 :root[data-motion="on"] .pos-body {
   animation: pos-view-in 240ms var(--ease-out) backwards;
 }
 
-/* Things that appear inside a stage: backwards fill, so nothing keeps an
-   animated transform once it has finished. */
+/* Things that appear inside a stage: backwards fill, so nothing keeps an animated transform once it has finished. */
 :root[data-motion="on"] .pos-line {
   animation: pos-line-in 200ms var(--ease-out) backwards;
 }
 
-:root[data-motion="on"] .pos-tile-qty,
-:root[data-motion="on"] .pos-chip-count {
+:root[data-motion="on"] :is(.pos-tile-qty, .pos-count) {
   animation: pos-pop 220ms var(--ease-spring) backwards;
-}
-
-.pos-hero-add {
-  transition: opacity 0.15s ease;
-}
-
-:root .pos-hero-add:disabled,
-:root .pos-hero-add.pos-hero-add--idle {
-  box-shadow: none;
-  transform: none;
-}
-
-:root .pos-hero-add.pos-hero-add--idle {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* ---- Charge button states: enabled is the primary fill, disabled an empty outline ---- */
-
-:root .pos-charge:disabled {
-  background: transparent;
-  color: var(--text-dim);
-  border-color: var(--border-soft);
-  box-shadow: none;
-  opacity: 1;
-}
-
-/* ---- Keyboard focus: the app's ring on every control in the till ---- */
-
-:root :is(
-    .pos-tile,
-    .pos-key,
-    .pos-charge,
-    .pos-qr-btn,
-    .pos-stepper button,
-    .pos-line-remove,
-    .pos-hero-add,
-    .pos-manage-row-text,
-    .pos-manage-delete,
-    .pos .secondary.small,
-    .pos-checkout button.small
-  ):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-/* Inside a pill the ring sits just inside it, or the pill would clip it. */
-:root .pos-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -3px;
-}
-
-/* No offset shadow or lift on hover/press for anything in the till except
-   the primary action: the app-wide button:hover rule would put it back. */
-:root :is(
-    .pos-hero-add,
-    .pos-chip,
-    .pos-key,
-    .pos-tile,
-    .pos-qr-btn,
-    .pos-stepper button,
-    .pos-line-remove,
-    .pos-manage-row-text,
-    .pos-manage-delete
-  ):is(:hover, :active):not(:disabled) {
-  box-shadow: none;
-}
-
-:root :is(
-    .pos-hero-add,
-    .pos-chip,
-    .pos-key,
-    .pos-qr-btn,
-    .pos-stepper button,
-    .pos-line-remove,
-    .pos-manage-row-text,
-    .pos-manage-delete
-  ):hover:not(:disabled) {
-  transform: none;
-}
-
-.pos-line-remove svg,
-.pos-manage-delete svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-
-/* Status block: the cancel link. Centred on a phone, at the foot of the text
-   column on a wide checkout. */
-.pos-status {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-
-.pos-figures {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-/* Wide: a two-column grid whose text column is as tall as the QR card. */
-.pos-checkout--wide .pos-checkout-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: clamp(40px, 7vw, 112px);
-  width: min(1120px, 100%);
-}
-
-.pos-checkout--wide .pos-checkout-info {
-  max-width: none;
-  justify-content: space-between;
-  gap: 32px;
-}
-
-/* The amount is what the customer checks first, so the instruction stays a
-   step below it. */
-.pos-checkout--wide .pos-checkout-lead {
-  margin: 0;
-  font-size: clamp(22px, 2.4vw, 30px);
-  line-height: 1.15;
-  text-wrap: balance;
-}
-
-.pos-checkout--wide .pos-figures {
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.pos-checkout--wide .pos-checkout-amount {
-  font-size: clamp(64px, 7vw, 96px);
-}
-
-/* The quiet link's own padding would indent its text past the column's edge. */
-:root .pos-checkout--wide .pos-status button.small {
-  margin-left: -12px;
-}
-
-.pos-checkout--wide .pos-status {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 20px;
-}
-
-/* Cancel payment: a quiet text link, not a button. It is the merchant's
-   action on the customer's screen, so it must not compete with the amount
-   and the QR. Two taps still, the second one red. */
-:root .pos-checkout .pos-status button.small {
-  height: auto;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-:root .pos-checkout .pos-status button.danger.small {
-  color: var(--danger);
-  border: none;
 }
 
 /* Removed line: fades and slides out, then folds its height away so the
@@ -1616,7 +1420,6 @@
     transform: translateX(10px);
     min-height: 0;
     max-height: 0;
-    margin-bottom: calc(var(--pos-line-gap, 8px) * -1);
     padding-block: 0;
     border-width: 0;
   }
@@ -1628,602 +1431,23 @@
   pointer-events: none;
 }
 
-/* Paid: the disc pops, then the check draws itself, then the figures rise. */
-:root[data-motion="on"] .pos-paid-check {
-  stroke-dasharray: 1;
-  animation: pos-paid-draw 280ms var(--ease-out) 220ms backwards;
-}
-
-@keyframes pos-paid-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
+/* Paid: the mark closes its ring and draws the check (StatusMark), then the figures rise. */
 :root[data-motion="on"] .pos-checkout--paid :is(.pos-paid-title, .pos-checkout-amount, .pos-checkout-sats, .pos-charge) {
   animation: pos-view-in 260ms var(--ease-out) 260ms backwards;
 }
 
-/* ---- Consistency pass ---- */
-
-/* Unclassed buttons get design-v2's global 48px height and 14px radius at a
-   higher specificity than the plain class rules above, so the round steppers
-   restate their size at :root specificity. */
-:root .pos-stepper button,
-:root .pos-line-remove {
-  min-height: 0;
-  height: 44px;
-  border-radius: 999px;
-}
-
-:root .pos-side .pos-stepper button,
-:root .pos-side .pos-line-remove {
-  height: 34px;
-}
-
-/* "Vymazat účtenku" is a quiet action like "Zrušit platbu", not a third
-   outlined pill competing with the view switch. */
-:root .pos .secondary.small.pos-clear {
-  min-height: 44px;
-  height: auto;
-  padding: 10px 12px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* The scroll boxes clip focus rings (2px outline at 3px offset) on the first
-   row and the left edge. Padding inside, the same amount of negative margin
-   outside, so nothing moves. */
-.pos-body--catalog,
-.pos-body--receipt,
-.pos-body--keypad,
-.pos-manage {
-  padding: 6px;
-  margin: -6px;
-}
-
-/* ---- Paid: the button where "Účtovat" was ---- */
-
-.pos-paid-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.pos-checkout--paid:not(.pos-checkout--wide) {
-  justify-content: flex-end;
-}
-
-.pos-checkout--paid:not(.pos-checkout--wide) > .pos-paid-body {
-  flex: 1;
-  justify-content: center;
-}
-
-.pos-checkout--paid:not(.pos-checkout--wide) > .pos-charge {
-  margin-top: 0;
-}
-
-/* ---- Landscape phone (about 390px tall) ----
-   Too short for the stacked layout (the keypad and "Účtovat" ended up below
-   the fold) and too short for the wide one, so: the work area on the left
-   (price list, keypad or receipt, scrolling on its own), the view switch,
-   the typed amount and "Účtovat" in a column on the right. The keypad view
-   dissolves its wrapper so the amount can sit in that column. */
-@media (orientation: landscape) and (max-height: 480px) and (max-width: 1100px) {
-  .utility-hub-page.utility-hub-page--pos {
-    height: 100dvh;
-    min-height: 0;
-    max-width: 920px;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px))
-      calc(10px + env(safe-area-inset-bottom, 0px))
-      max(20px, env(safe-area-inset-left, 0px));
-    gap: 8px;
-  }
-
-  .pos {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    column-gap: 16px;
-    row-gap: 8px;
-  }
-
-  /* Tighter chips without icons: three labels and a count must fit in the
-     280px column without an ellipsis. */
-  .pos > .pos-chips {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: start;
-  }
-
-  .pos-chip {
-    padding: 0 10px;
-    gap: 5px;
-  }
-
-  .pos-chip svg {
-    display: none;
-  }
-
-  .pos > .pos-body {
-    grid-column: 1;
-    grid-row: 1 / -1;
-  }
-
-  .pos > .pos-charge {
-    grid-column: 2;
-    grid-row: 3;
-  }
-
-    .pos-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  }
-
-  .pos-tile {
-    min-height: 76px;
-    padding: 12px 14px;
-    gap: 8px;
-  }
-
-  .pos > .pos-body--keypad {
-    display: contents;
-  }
-
-  /* A box-less wrapper has nothing to animate: the keypad and the amount
-     rise in instead. */
-  :root[data-motion="on"] :where(.pos > .pos-body--keypad) > :is(.pos-keypad, .pos-hero) {
-    animation: pos-view-in 240ms var(--ease-out) backwards;
-  }
-
-  .pos > .pos-body--keypad > .pos-hero {
-    grid-column: 2;
-    grid-row: 2;
-    padding: 0;
-  }
-
-  .pos > .pos-body--keypad > .pos-keypad {
-    grid-column: 1;
-    grid-row: 1 / -1;
-    margin-bottom: 0;
-    grid-template-rows: repeat(4, minmax(40px, 1fr));
-    align-content: stretch;
-    gap: 4px;
-  }
-
-  .pos-hero-amount {
-    font-size: 44px;
-  }
-
-  .pos-hero-currency {
-    font-size: 26px;
-  }
-
-  .pos-checkout--paid:not(.pos-checkout--wide) .pos-paid-mark {
-    width: 72px;
-    height: 72px;
-  }
-
-  /* Too short to pin the button to the bottom: centred, as wide as the
-     "Účtovat" column. */
-  .pos-checkout--paid:not(.pos-checkout--wide) {
-    justify-content: center;
-  }
-
-  .pos-checkout--paid:not(.pos-checkout--wide) > .pos-paid-body {
-    flex: none;
-  }
-
-  .pos-checkout--paid:not(.pos-checkout--wide) > .pos-charge {
-    max-width: 280px;
-    margin-top: 6px;
-  }
-
-  /* Price list editor: the form stays put on the left, the list scrolls. */
-  .pos-manage:not(.pos-manage--wide) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    align-items: start;
-    column-gap: 16px;
-    row-gap: 8px;
-  }
-
-  .pos-manage:not(.pos-manage--wide) > .pos-manage-header {
-    grid-column: 1 / -1;
-  }
-
-  /* Not sticky: the form and the tip switch together are taller than a
-     landscape phone, and a pinned column would never show the switch. */
-  .pos-manage:not(.pos-manage--wide) > .pos-manage-side {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .pos-manage:not(.pos-manage--wide) > .pos-manage-list {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  /* Checkout: amount and links left, the QR as tall as the screen allows. */
-  .pos-checkout:not(.pos-checkout--wide):not(.pos-checkout--paid) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 1fr auto 1fr;
-    align-items: center;
-    column-gap: 24px;
-    justify-items: center;
-    min-height: 0;
-  }
-
-  .pos-checkout:not(.pos-checkout--wide):not(.pos-checkout--paid) > .pos-checkout-lead {
-    grid-column: 1;
-    grid-row: 1;
-    align-self: end;
-  }
-
-  .pos-checkout:not(.pos-checkout--wide):not(.pos-checkout--paid) > .pos-figures {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .pos-checkout:not(.pos-checkout--wide):not(.pos-checkout--paid) > .pos-qr-btn {
-    grid-column: 2;
-    grid-row: 1 / -1;
-    margin: 0;
-    width: min(320px, calc(100dvh - 40px));
-  }
-
-  .pos-checkout:not(.pos-checkout--wide):not(.pos-checkout--paid) > .pos-status {
-    grid-column: 1;
-    grid-row: 3;
-    align-self: start;
-  }
-
-  /* Tip step: the choices take the QR's place on the right. */
-  .pos-checkout.pos-tip > .pos-tip-choices {
-    grid-column: 2;
-    grid-row: 1 / -1;
-    width: min(440px, 56vw);
-    margin: 0;
-    gap: 8px;
-  }
-
-  .pos-tip-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .pos-tip-option {
-    min-height: 68px;
-  }
-
-  .pos-tip-option.pos-tip-none {
-    min-height: 48px;
-  }
-
-  .pos-tip-option--other {
-    font-size: 14px;
-  }
-}
-
-/* The cross is a small circle; the tap area stays 44px. */
-.pos-manage-delete::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
-
-/* Quiet links keep no lift or shadow on hover and press. */
-:root .pos .secondary.small.pos-clear:hover:not(:disabled),
-:root .pos .secondary.small.pos-clear:active:not(:disabled),
-:root .pos-checkout .pos-status button.small:hover:not(:disabled),
-:root .pos-checkout .pos-status button.small:active:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-/* ---- Row controls: one shape, size and inset ----
-   The steppers, the receipt's remove cross and the editor's delete cross are
-   the same 34px rounded square (the home screen's icon buttons are rounded
-   squares too), 44px to hit, and sit 12px from the row's right edge. */
-:root .pos-stepper button,
-:root .pos-line-remove,
-:root .pos-manage-delete {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  min-height: 0;
-  border-radius: 11px;
-}
-
-:root .pos-manage-delete.pos-manage-delete--confirm {
-  width: auto;
-}
-
-:root .pos-stepper button::after,
-:root .pos-line-remove::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
-
-.pos-line {
-  min-height: 56px;
-  padding: 10px 12px 10px 16px;
-}
-
-.pos-manage-row {
-  min-height: 56px;
-  padding-right: 12px;
-}
-
-/* Same row height as a receipt line. */
-.pos-manage-row-text {
-  padding-block: 2.5px;
-}
-
-:root .pos-side .pos-line {
-  min-height: 0;
-  padding: 10px 0;
-}
-
-/* Secondary buttons in the till are outline only (Hotovo, Přidat položky,
-   the editor's Zrušit): the offset shadow reads as a second, heavier outline
-   next to the flat tiles, rows and header controls. The primary action of a
-   screen keeps its shadow. */
-:root :is(.pos, .pos-manage) button.secondary,
-:root :is(.pos, .pos-manage) button.secondary:hover:not(:disabled),
-:root :is(.pos, .pos-manage) button.secondary:active:not(:disabled) {
-  box-shadow: none;
-  transform: none;
-}
-
-/* Mount animations of the till's own parts (panel, pencil, receipt lines,
-   badges) would replay on top of a stage swap, and the lines and badges on top
-   of the panel rising in when the tab opens (.pos--fresh): they ran twice and
-   out of step with it. A zero duration (not "none"): removing the override
-   afterwards must not start them again. */
-:root[data-pos-vt] :is(.pos, .pos-checkout, .pos-manage, .pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-chip-count),
-:root .pos--fresh :is(.pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-chip-count, .pos-side-count) {
+/* The parts' own entrances would replay on top of a stage swap, and the lines and badges on top of the panel rising in
+   when the page opens (.pos--fresh). A zero duration (not "none"): removing the override afterwards must not start them
+   again. */
+:root[data-pos-vt] :is(.pos, .pos-checkout, .pos-manage, .pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-count),
+:root .pos--fresh :is(.pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-count) {
   animation-duration: 0s;
   animation-delay: 0s;
 }
 
-/* Busy: not the greyed-out disabled look. Same as the send sheet's button
-   while it works: the primary fill and ink, with the sheen running. */
-:root .pos-charge.sending:disabled {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--border);
-  box-shadow: 2px 2px 0 var(--border);
-  opacity: 1;
-}
-
-/* ---- Checkout: the instruction ---- */
-
-.pos-checkout-lead {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-/* The second tap of "Vymazat účtenku" is red, like "Opravdu zrušit platbu?". */
-:root .pos .secondary.small.pos-clear.pos-clear--confirm {
-  color: var(--danger);
-}
-
-/* The standalone till: view chips on the left, the price list pencil at the right end of the same row. */
-.pos-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-}
-
-/* The chips give way, never the pencil: without this the row runs past the phone's edge. */
-.pos-toolbar > .pos-chips {
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-/* The settings button keeps the chips' padding: a short pill, not a circle. */
-.pos-chip.pos-toolbar-edit {
-  flex: none;
-  padding: 0 14px;
-}
-
-/* The gear's teeth are not vertically symmetric: the drawing sits 1.05 of the 24 units below its box's centre. */
-.pos-chip.pos-toolbar-edit svg {
-  transform: translateY(-4.375%);
-}
-
-/* ---- The till page on a wide screen (pos.spendrr.app) ----
-   One top row across both columns: the view chips over the till, the owner and settings over the receipt. The
-   chips row of .pos-main and .pos-side-bar share a height and the gap below it, so both columns start level. */
-
-.pos.pos--wide.pos--standalone {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(340px, 36%, 420px);
-  grid-template-rows: auto minmax(0, 1fr);
-  column-gap: 28px;
-  row-gap: 16px;
-}
-
-.pos--standalone > .pos-main {
-  grid-column: 1;
-  grid-row: 1 / -1;
-}
-
-.pos--standalone > .pos-side-bar {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  min-height: 36px;
-}
-
-.pos--standalone > .pos-side {
-  grid-column: 2;
-  grid-row: 2;
-  width: auto;
-}
-
-.pos-owner {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--pos-dim);
-}
-
-/* Keys as filled surfaces, no outline: bare digits scattered over a big screen gave no target to aim at. */
-.pos--standalone .pos-body--keypad {
-  max-width: 560px;
-}
-
-.pos--standalone .pos-keypad {
-  grid-template-rows: repeat(4, minmax(56px, 92px));
-  gap: 12px;
-}
-
-.pos--standalone .pos-key {
-  font-size: 30px;
-  background: var(--surface);
-  border-radius: var(--r-card);
-}
-
-.pos--standalone .pos-key.pos-key-fn {
-  background: transparent;
-}
-
-.pos--standalone .pos-key:active:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.pos--standalone .pos-total.pos-total--side {
-  border-top-color: var(--border-soft);
-}
-
-/* The till page, any width: "Přidat částku" is a pill with the same quiet outline as the chips and the settings
-   button. */
-.pos--page .pos-hero-add {
-  height: 36px;
-  border-radius: 999px;
-  background: transparent;
-  border-color: color-mix(in srgb, var(--border) 35%, transparent);
-}
-
-/* The till page: the small outlined buttons (Hotovo, Změnit, Přidat položky, Zrušit) are pills with the chips'
-   quiet outline, like everything else on that page. "Vymazat účtenku" stays a link. */
-:root :is(.pos--page, .pos-manage--page) button.secondary.small:not(.pos-clear) {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 999px;
-  background: transparent;
-  border-color: color-mix(in srgb, var(--border) 35%, transparent);
-}
-
-/* The till page: the round icon buttons of the receipt and the price list (+, −, ×) get the same quiet outline.
-   The delete confirmation keeps its red one. */
-:root :is(.pos--page, .pos-manage--page) :is(.pos-stepper button, .pos-line-remove, .pos-manage-delete:not(.pos-manage-delete--confirm)) {
-  border-radius: 999px;
-  border-color: color-mix(in srgb, var(--border) 35%, transparent);
-}
-
-/* ---- The till page's settings (pos-manage--page): two sections, the price list and the till ---- */
-
-.pos-manage--page .pos-manage-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.pos-manage-section-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--pos-dim);
-}
-
-/* One card, the till's settings as rows split by a hairline. */
-.utility-hub-card.pos-manage-group {
-  gap: 0;
-  padding: 0 16px;
-}
-
-.pos-manage-group-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 68px;
-  padding: 12px 0;
-}
-
-.pos-manage-group-row + .pos-manage-group-row {
-  border-top: var(--border-w) solid var(--border-soft);
-}
-
-.pos-manage.pos-manage--page.pos-manage--wide {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-content: start;
-}
-
-.pos-manage--page.pos-manage--wide > .pos-manage-section {
-  grid-row: 2;
-}
-
-.pos-manage--page .pos-manage-list {
-  display: flex;
-}
-
-/* The till page: cards, rows, tiles and fields take the quiet outline of its pills; full ink was louder than the
-   content. Primary buttons keep their own outline and shadow; a focused field keeps the accent shadow. */
-:root .pos-manage--page :is(.utility-hub-card, .utility-hub-input, .pos-manage-row, .mode-toggle, .boolean-switch),
-:root .pos--page :is(.pos-side, .pos-tile:not(.pos-tile--active), .pos-receipt .pos-line) {
-  border-color: color-mix(in srgb, var(--border) 35%, transparent);
-}
-
-/* The till page: the primary buttons keep the app's outline and offset shadow, a step softer, so they lead without
-   shouting next to the quiet outlines. */
-:root :is(.pos--page, .pos-manage--page) {
-  --pop: 2px 2px 0 color-mix(in srgb, var(--border) 55%, transparent);
-  --pop-sm: 1.5px 1.5px 0 color-mix(in srgb, var(--border) 55%, transparent);
-}
-
-:root :is(.pos--page, .pos-manage--page) :is(.utility-hub-submit, .pos-charge):not(:disabled) {
-  border-color: color-mix(in srgb, var(--border) 55%, transparent);
-}
-
-/* The till page's customer screens (tip, payment, paid; .posw-root is PosWeb's page): the same quiet outline and
-   the softer primary button as the till itself. */
-:root .posw-root .pos-checkout {
-  --pop: 2px 2px 0 color-mix(in srgb, var(--border) 55%, transparent);
-  --pop-sm: 1.5px 1.5px 0 color-mix(in srgb, var(--border) 55%, transparent);
-}
-
-:root .posw-root .pos-checkout :is(.pos-tip-option, .utility-hub-input) {
-  border-color: color-mix(in srgb, var(--border) 35%, transparent);
-}
-
-:root .posw-root .pos-checkout .pos-charge:not(:disabled) {
-  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+@media (prefers-reduced-motion: reduce) {
+  .pos-chips::before,
+  button.pos-chip {
+    transition: none;
+  }
 }

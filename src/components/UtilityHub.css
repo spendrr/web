@@ -1,12 +1,6 @@
-/* The hub's own shell. Its two sections bring their own stylesheets
-   (ConverterPanel.css, PosPanel.css). */
+/* The till page's shell (PosPanel.css has the till). */
 
 .utility-hub-page {
-  /* The app's own scale (1.5px outline, 14px controls), with 16px cards for
-     tiles, rows and forms and 20px for the wide receipt. Round shapes only
-     for icons, keys and badges. */
-  --r-card: 16px;
-  --r-big: 20px;
   max-width: 420px;
   margin: 0 auto;
   /* Below the status bar in standalone; 0 in a browser tab. */
@@ -21,59 +15,4 @@
   color: var(--text-dim);
   font-size: 14px;
   line-height: 1.5;
-}
-
-/* Pokladna's item editor: a card with a heading, form fields, an error line
-   and a full-width submit. These were the Bitrefill tab's .topup-widget,
-   .topup-widget-title, .voucher-phone-input, .voucher-error and
-   .topup-submit (that tab is archived in archive/bitrefill/). */
-.utility-hub-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--r-card);
-  box-shadow: none;
-}
-
-.utility-hub-card-title {
-  font-weight: 800;
-  font-size: 15px;
-  color: var(--text-h);
-}
-
-.utility-hub-input {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: var(--border-w) solid var(--field-line);
-  background: var(--surface);
-  color: var(--text-h);
-  font: inherit;
-  font-size: 14px;
-}
-
-.utility-hub-error {
-  color: var(--danger);
-  font-size: 13px;
-}
-
-.utility-hub-submit {
-  width: 100%;
-}
-
-/* Keyboard focus on the tab switch matches the rest of the hub. */
-:root .utility-hub-page .utility-hub-submit:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-/* Fields focus like every other field in the app: the accent offset shadow
-   (App.css input:focus), no extra ring. */
-:root .utility-hub-page .utility-hub-input:focus,
-:root .utility-hub-page .utility-hub-input:focus-visible {
-  outline: none;
-  box-shadow: var(--pop-accent);
 }

@@ -43,6 +43,12 @@ const THEMES: [ThemePreference, string][] = [
 // the till out never makes a real invoice. Never in a build, where a demo would show a merchant "paid" for money
 // that never came.
 const DEMO = import.meta.env.DEV && !new URLSearchParams(location.search).has("live");
+// "neutral": something the merchant did on purpose, not an error.
+const TOAST_ICONS = {
+  success: "M5 12.5l4.5 4.5L19 7.5",
+  danger: "M12 6.5v7M12 17.5v.01",
+  neutral: "M7 7l10 10M17 7L7 17",
+};
 // A request that hangs would stop the watch for good.
 const POLL_TIMEOUT_MS = 10_000;
 
@@ -251,12 +257,12 @@ function Till({
   const [managing, setManaging] = useState(false);
   const [currency, setCurrency] = useState<FiatCurrency>(initialCurrency);
   const [theme, setTheme] = useState<ThemePreference>(getThemePreference);
-  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: keyof typeof TOAST_ICONS } | null>(null);
 
   // A confirmation only answers a tap; an error has to be read.
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), toast.ok ? 1800 : 6000);
+    const id = window.setTimeout(() => setToast(null), toast.tone === "danger" ? 6000 : 1800);
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -289,8 +295,8 @@ function Till({
     () =>
       onErrorToast((e) => {
         if (e.type === "dismiss") setToast(null);
-        else if (e.type === "notice") setToast({ text: e.text, ok: true });
-        else setToast({ text: describeError(e.error, t, lang).text, ok: false });
+        else if (e.type === "notice") setToast({ text: e.text, tone: "success" });
+        else setToast({ text: describeError(e.error, t, lang).text, tone: "danger" });
       }),
     [t, lang],
   );
@@ -355,7 +361,7 @@ function Till({
         pendingReceive={pending}
         onInvoiceCreated={(invoice) => setPending({ kind: "lightning", invoice, status: "waiting" })}
         onCancelLightningWatch={() => setPending(null)}
-        onInvoiceCopied={() => setToast({ text: t("Zkopírováno"), ok: true })}
+        onInvoiceCopied={() => setToast({ text: t("Zkopírováno"), tone: "success" })}
         managing={managing}
         onManagingChange={setManaging}
         onCheckoutChange={() => {}}
@@ -363,11 +369,12 @@ function Till({
         standalone={{
           owner: `@${name}`,
           expired,
+          onCancelled: () => setToast({ text: t("Platba zrušena"), tone: "neutral" }),
           settings: (
             <>
-              <div className="pos-manage-group-row">
-                <div className="boolean-switch-copy">{t("Měna")}</div>
-                <div className="mode-toggle posw-toggle" role="group" aria-label={t("Měna")}>
+              <div className="settings-row settings-row--inline">
+                <div className="settings-row-label">{t("Měna")}</div>
+                <div className="pill-toggle posw-toggle" role="group" aria-label={t("Měna")}>
                   {CURRENCIES.map((c) => (
                     <button
                       key={c}
@@ -383,9 +390,9 @@ function Till({
                   ))}
                 </div>
               </div>
-              <div className="pos-manage-group-row">
-                <div className="boolean-switch-copy">{t("Jazyk")}</div>
-                <div className="mode-toggle posw-toggle" role="group" aria-label={t("Jazyk")}>
+              <div className="settings-row settings-row--inline">
+                <div className="settings-row-label">{t("Jazyk")}</div>
+                <div className="pill-toggle posw-toggle" role="group" aria-label={t("Jazyk")}>
                   {LANGS.map(([value, label]) => (
                     <button key={value} type="button" className={value === lang ? "active" : ""} onClick={() => setLang(value)}>
                       {label}
@@ -393,9 +400,9 @@ function Till({
                   ))}
                 </div>
               </div>
-              <div className="pos-manage-group-row">
-                <div className="boolean-switch-copy">{t("Vzhled")}</div>
-                <div className="mode-toggle posw-toggle" role="group" aria-label={t("Vzhled")}>
+              <div className="settings-row settings-row--inline">
+                <div className="settings-row-label">{t("Vzhled")}</div>
+                <div className="pill-toggle posw-toggle" role="group" aria-label={t("Vzhled")}>
                   {THEMES.map(([value, label]) => (
                     <button
                       key={value}
@@ -411,12 +418,12 @@ function Till({
                   ))}
                 </div>
               </div>
-              <div className="pos-manage-group-row">
-                <div className="pos-manage-tips-copy">
-                  <div className="boolean-switch-copy">{t("Peníze chodí na")}</div>
-                  <div className="pos-manage-tips-hint">@{name}</div>
+              <div className="settings-row settings-row--inline">
+                <div className="settings-item-text">
+                  <span className="settings-row-label">{t("Peníze chodí na")}</span>
+                  <span className="settings-item-sub">@{name}</span>
                 </div>
-                <button type="button" className="secondary small" onClick={onForget}>
+                <button type="button" className="pos-pill" onClick={onForget}>
                   {t("Změnit")}
                 </button>
               </div>
@@ -432,10 +439,10 @@ function Till({
       {/* The app's island toast (Dashboard.css), without its payment variants. */}
       {toast && (
         <div className="toast-island-wrap">
-          <div className={`toast-island toast-island--${toast.ok ? "success" : "danger"}`} role="status" onClick={() => setToast(null)}>
+          <div className={`toast-island toast-island--${toast.tone}`} role="status" onClick={() => setToast(null)}>
             <span className="toast-island-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-                <path d={toast.ok ? "M5 12.5l4.5 4.5L19 7.5" : "M12 6.5v7M12 17.5v.01"} />
+                <path d={TOAST_ICONS[toast.tone]} />
               </svg>
             </span>
             <span className="toast-island-message">{toast.text}</span>

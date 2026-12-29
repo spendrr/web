@@ -17,7 +17,7 @@
   align-items: center;
   gap: 8px;
   padding-right: 16px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--field-line);
   border-radius: 16px;
   background: var(--surface);
   color: var(--text-dim);
@@ -41,14 +41,11 @@
   color: var(--danger);
 }
 
-/* Currency and appearance in the editor: the app's segmented toggle, one width for both, so they end level. */
-.posw-toggle {
-  width: 216px;
-  flex: none;
-}
-
-.posw-toggle button {
-  padding: 6px 0;
+/* Currency, language and appearance: one width, so their ends line up. Wider than the app's pill switch, the words of
+   the appearance are longer. */
+.posw-toggle.pill-toggle {
+  flex: 0 1 204px;
+  min-width: 0;
 }
 
 .posw-demo {
@@ -98,8 +95,4 @@
   font-size: 22px;
   color: var(--text-h);
   overflow-wrap: anywhere;
-}
-
-.pos-owner--narrow {
-  text-align: center;
 }

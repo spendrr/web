@@ -380,7 +380,6 @@ const DICT: Record<string, string> = {
   "Komentář je příliš dlouhý.": "The comment is too long.",
   "Dočasně nedostupné.": "Temporarily unavailable.",
   "Příliš mnoho otevřených faktur.": "Too many open invoices.",
-  "Zrušeno. Starý QR už ať nikdo neplatí.": "Cancelled. Make sure nobody pays the old QR.",
   "Jméno se změnilo. Ověř ho znovu.": "The name has changed. Confirm it again.",
   "Jen adresy @spendrr.app.": "Only @spendrr.app addresses.",
   "Peníze budou chodit na": "Money will go to",

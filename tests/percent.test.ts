@@ -14,4 +14,10 @@ describe("a percentage as text", () => {
     expect(percentText(7.46).replace(/\s/g, " ")).toBe("7,5 %");
     expect(percentText(0).replace(/\s/g, " ")).toBe("0,0 %");
   });
+  it("leaves the decimals out where the number is a whole one", () => {
+    setLang("en");
+    expect(percentText(15, 0)).toBe("15%");
+    setLang("cs");
+    expect(percentText(15, 0).replace(/\s/g, " ")).toBe("15 %");
+  });
 });
