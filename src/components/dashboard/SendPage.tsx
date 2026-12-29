@@ -3,6 +3,7 @@
 // these pieces. Styling in SendPage.css under the `snd-` prefix; rows reuse
 // the home screen's history-item markup, the hero reuses Receive's rcv-ln.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { DomainText } from "../DomainText";
 import Avatar from "../Avatar";
 import { AmountLine, CURRENCY_SYMBOLS, Collapse, otherUnitText } from "../sheet/PaySheet";
 import { fiatToSats, satsToFiat } from "../../lib/price";
@@ -144,7 +145,7 @@ export function PersonRow({
         <Mark look={look} size={46} />
       </span>
       <span className="history-info">
-        <span className="history-kind history-kind--home">{title}</span>
+        <span className={`history-kind history-kind--home${title.includes("@") ? " snd-person-addr" : ""}`}>{title}</span>
         {sub && <span className="muted small history-sub history-sub--home">{sub}</span>}
       </span>
       {go && <ChevronIcon />}
@@ -439,7 +440,11 @@ export function RecipientHero({
       </span>
       <span className="rcv-ln snd-hero-name">
         <span className="rcv-ln-name">{name}</span>
-        {domain && <span className="rcv-ln-domain">{domain}</span>}
+        {domain && (
+          <span className="rcv-ln-domain">
+            <DomainText value={domain} />
+          </span>
+        )}
       </span>
       {sub && <span className="snd-hero-sub">{sub}</span>}
     </button>

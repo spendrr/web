@@ -1380,7 +1380,10 @@ function App() {
     setBusy(true);
     try {
       const mnemonic = await generateMnemonic();
+      setError(null);
       setScreen({ kind: "set-password", mnemonic, isImport: false });
+    } catch (e) {
+      setError(describeOpenError(e));
     } finally {
       setBusy(false);
     }
@@ -1414,8 +1417,14 @@ function App() {
         <Suspense fallback={null}>
           <Welcome
             busy={busy}
+            error={error}
             onCreate={() => throughInstallGate(startCreate)}
-            onImport={() => throughInstallGate(() => setScreen({ kind: "import" }))}
+            onImport={() =>
+              throughInstallGate(() => {
+                setError(null);
+                setScreen({ kind: "import" });
+              })
+            }
           />
         </Suspense>
         {installGate && (
@@ -1542,6 +1551,8 @@ function App() {
               }
               setError(null);
               setScreen({ kind: "set-password", mnemonic: normalized, isImport: true });
+            } catch (e) {
+              setError(describeOpenError(e));
             } finally {
               setBusy(false);
             }

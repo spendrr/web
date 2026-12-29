@@ -141,6 +141,14 @@ export function splitHost(host: string): { sub: string; main: string } {
   return { sub: labels.slice(0, -take).join(".") + ".", main: labels.slice(-take).join(".") };
 }
 
+// The ends of a host that still name its owner, longest first, for a line too
+// narrow for all of it: only the front may be left out.
+export function hostTails(host: string): string[] {
+  const { sub, main } = splitHost(host);
+  const front = sub.split(".").filter(Boolean);
+  return front.map((_, i) => [...front.slice(i + 1), main].join("."));
+}
+
 // A long destination in the text, shortened: "lnbc25u1p…x9f2".
 export function shortDestination(raw: string): string {
   return raw.length > 22 ? `${raw.slice(0, 12)}…${raw.slice(-6)}` : raw;

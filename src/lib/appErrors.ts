@@ -183,6 +183,13 @@ export function describeError(e: unknown, t: T, lang: Lang): DescribedError {
   return { text: t("Něco se nepovedlo."), raw: raw || null };
 }
 
+// For a payment screen with its own error line and no copy button: the
+// recognised reason (the daily limit above all), else that it did not go out.
+export function describeSendError(e: unknown, t: T, lang: Lang): string {
+  const described = describeError(e, t, lang);
+  return described.raw === null && rawErrorMessage(e).trim() !== "" ? described.text : t("Platbu se nepodařilo odeslat.");
+}
+
 // --- Error toast channel -----------------------------------------------------
 //
 // Errors come from all over (Settings, gift modals) while the

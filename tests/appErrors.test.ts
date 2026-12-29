@@ -2,7 +2,7 @@
 // unrecognised ones carry raw text for the toast's copy button.
 import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
-import { describeError } from "../src/lib/appErrors";
+import { describeError, describeSendError } from "../src/lib/appErrors";
 import { __I18N_DICT, tf } from "../src/lib/i18n";
 import { withTimeout } from "../src/lib/wallet/walletCall";
 
@@ -110,6 +110,13 @@ describe("describeError", () => {
       expect(r.raw, raw).toBeNull();
       expect(__I18N_DICT[r.text], r.text).toBeTruthy();
     }
+  });
+
+  it("a refused send names the daily limit, an unknown failure only says it did not go out", () => {
+    const send = (e: unknown) => describeSendError(e, (cs) => cs, "cs");
+    expect(send(new Error("HARD_LIMIT_EXCEEDED:1500"))).toMatch(/^Denní limit je vyčerpaný\. Zbývá 1\s500 sats\.$/);
+    expect(send(new Error("something odd"))).toBe("Platbu se nepodařilo odeslat.");
+    expect(send(new Error(""))).toBe("Platbu se nepodařilo odeslat.");
   });
 
   it("never throws and always returns some text", () => {

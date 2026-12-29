@@ -351,9 +351,16 @@ function onDelivered(m: StoredMessage): void {
   queued.set(peer, { preview, count, timer });
 }
 
+// Control messages from before the stored records are loaded (onReady).
+let early: [from: string, content: string, createdAt: number][] = [];
+
 function onControl(from: string, content: string, createdAt: number): void {
   const control = parseControl(content);
-  if (!control || !loaded) return;
+  if (!control) return;
+  if (!loaded) {
+    early.push([from, content, createdAt]);
+    return;
+  }
   const contact = getChatState().contacts[from];
   if (contact?.blocked) return;
   if (control.t === "ask") {
@@ -393,6 +400,9 @@ async function onReady(): Promise<void> {
   slots = s;
   grants = { grants: g.grants ?? {}, at: g.at ?? {}, n: g.n ?? {}, asked: g.asked ?? {} };
   loaded = true;
+  const waiting = early;
+  early = [];
+  for (const c of waiting) onControl(...c);
   scheduleSync(500);
 }
 
@@ -400,6 +410,7 @@ function onStop(): void {
   flushAll();
   session++;
   loaded = false;
+  early = [];
   if (syncTimer !== null) window.clearTimeout(syncTimer);
   syncTimer = null;
   slots = {};

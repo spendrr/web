@@ -8,6 +8,10 @@ import { localeFor, useLang, useT } from "../../lib/i18n";
 import { NAME_DOMAIN } from "../../lib/names/handle";
 import { ErrorCircleIcon } from "../BannerIcons";
 import Avatar from "../Avatar";
+import { DomainText, HostText } from "../DomainText";
+import { isArkAddressShape } from "../../lib/send/destinationCheck";
+import { hostTails } from "../../lib/chat/links";
+import { decodeLnurlHost } from "../../lib/send/lnurl";
 import { formatFiat, formatFiatParts, satsToFiat } from "../../lib/price";
 import { Sheet, WaitingDots, useSheetClose } from "./PaySheet";
 import "./SendConfirmSheet.css";
@@ -121,6 +125,8 @@ export function SendConfirmSheet({
   const back = busy ? undefined : () => closeThen(onBack);
   const armStyle = armMs === undefined ? undefined : ({ "--arm-ms": `${armMs}ms` } as CSSProperties);
   const { recipient, bip353 } = plan;
+  // An LNURL is unreadable, so the row above it says whose server it is.
+  const lnurlHost = recipient || bip353 || plan.lightningAddress ? null : decodeLnurlHost(plan.destination);
 
   return (
     <Sheet closing={closing} onBackdrop={back} screenKey="send-confirm">
@@ -169,6 +175,14 @@ export function SendConfirmSheet({
               </span>
             </div>
           )}
+          {lnurlHost && (
+            <div className="sht-send-row">
+              <span className="sht-send-label">{t("Komu")}</span>
+              <span className="sht-send-host">
+                <HostText host={lnurlHost} />
+              </span>
+            </div>
+          )}
           <button
             type="button"
             className={`sht-send-row sht-send-copy${copied ? " is-copied" : ""}`}
@@ -187,14 +201,14 @@ export function SendConfirmSheet({
               );
             }}
           >
-            <span className="sht-send-label">{recipient || bip353 ? t("Adresa") : t("Komu")}</span>
+            <span className="sht-send-label">{recipient || bip353 || lnurlHost ? t("Adresa") : t("Komu")}</span>
             <span className="sht-send-addr">
               {copyState !== "idle" ? (
                 <code>{copied ? t("Zkopírováno") : t("Nelze zkopírovat")}</code>
               ) : plan.lightningAddress ? (
                 <LightningAddress key={plan.destination} value={plan.destination} />
               ) : (
-                <code>{truncateMiddle(plan.destination)}</code>
+                <DestinationCode value={plan.destination} />
               )}
               <CopyGlyph done={copied} />
             </span>
@@ -403,18 +417,34 @@ function LightningTitle({ label, value }: { label: string; value: string }) {
   );
 }
 
-// One line, domain whole. A name that does not fit is cut to the exact width
-// that does, so no spare pixels sit between its ellipsis and the domain (CSS
+// Every Ark address of one server starts the same, so the usual cut would leave
+// only the last few characters to tell two apart: both ends, on two lines.
+function DestinationCode({ value }: { value: string }) {
+  if (!isArkAddressShape(value)) return <code>{truncateMiddle(value)}</code>;
+  return (
+    <code className="sht-send-ark">
+      <span>{value.slice(0, 14)}…</span>
+      <span>…{value.slice(-14)}</span>
+    </code>
+  );
+}
+
+// One line, domain whole; one too long for that loses its front, never the end
+// that says who owns it, and wraps only if even that does not fit. A
+// name that does not fit is cut to the exact width that does, so no spare pixels sit between its ellipsis and the domain (CSS
 // text-overflow alone leaves up to a glyph of slack there).
 // Air between a cut name's ellipsis and the domain (the glyph itself has none).
 const ELLIPSIS_GAP = 2;
+const MIN_NAME_WIDTH = 48;
+const SHORT_NAME = 8;
 
 function LightningAddress({ value }: { value: string }) {
   const at = value.lastIndexOf("@");
   const name = value.slice(0, at);
   const nameRef = useRef<HTMLSpanElement>(null);
   const measRef = useRef<HTMLSpanElement>(null);
-  const [fit, setFit] = useState<{ text: string; width: number } | null>(null);
+  const domainRef = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState<{ text: string; width: number } | { text: string; tail: string; wrap: boolean } | null>(null);
   useLayoutEffect(() => {
     const el = nameRef.current;
     const m = measRef.current;
@@ -432,6 +462,21 @@ function LightningAddress({ value }: { value: string }) {
       });
       ro.observe(row);
       return () => ro.disconnect();
+    }
+    // Overflowing, the row is as wide as it can get: no room for the domain and a readable bit of the name.
+    const box = el.parentElement;
+    const domain = domainRef.current;
+    if (box && domain && domain.offsetWidth + Math.min(el.scrollWidth, MIN_NAME_WIDTH) > box.clientWidth + 1) {
+      const short = name.length > SHORT_NAME ? `${name.slice(0, SHORT_NAME - 2)}…` : name;
+      const host = value.slice(at + 1);
+      const tails = hostTails(host);
+      const fits = (tail: string) => {
+        m.textContent = `${short}@…${tail}`;
+        return m.offsetWidth <= box.clientWidth;
+      };
+      const tail = tails.find(fits);
+      setFit({ text: short, tail: tail ?? tails.at(-1) ?? host, wrap: !tail });
+      return;
     }
     const avail = el.clientWidth;
     const width = (text: string) => {
@@ -451,7 +496,20 @@ function LightningAddress({ value }: { value: string }) {
     }
     const text = `${name.slice(0, lo)}…`;
     setFit({ text, width: width(text) });
-  }, [fit, name]);
+  }, [fit, name, value, at]);
+  if (fit && "tail" in fit) {
+    return (
+      // Its own key: the measuring span below is written to by hand, so React must not reuse it for other text.
+      <strong key="long" className={`sht-send-lnaddr${fit.wrap ? " is-wrapped" : ""}`}>
+        <span ref={nameRef}>{fit.text}</span>
+        <span className="sht-send-domain">
+          {value.endsWith(`@${fit.tail}`) ? "@" : "@…"}
+          <HostText host={fit.tail} strong />
+        </span>
+        <span ref={measRef} className="sht-send-lnmeasure" aria-hidden="true" />
+      </strong>
+    );
+  }
   return (
     <strong className="sht-send-lnaddr">
       <span
@@ -466,7 +524,9 @@ function LightningAddress({ value }: { value: string }) {
         {fit ? fit.text : name}
       </span>
       <span ref={measRef} className="sht-send-lnmeasure" aria-hidden="true" />
-      <span className="sht-send-domain">{value.slice(at)}</span>
+      <span ref={domainRef} className="sht-send-domain">
+        <DomainText value={value.slice(at)} />
+      </span>
     </strong>
   );
 }

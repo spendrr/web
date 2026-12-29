@@ -11,6 +11,7 @@ import { MAX_NOTE_CHARS, clampText, describeIntervalT, type Interval } from "../
 import { nextDue } from "../../lib/chat/recurrence";
 import { loadVaultOrPrompt, missingVaultText } from "../../lib/vault/vaultAccess";
 import type { FiatCurrency } from "../../lib/currency";
+import { describeSendError } from "../../lib/appErrors";
 import { hapticSuccess } from "../../lib/ui/haptics";
 import { localeFor, tf, useLang, useT } from "../../lib/i18n";
 import { checkNamePin, logNamedPayment, pinName } from "../../lib/names/namePins";
@@ -158,7 +159,7 @@ export default function ChatPaySheet({
       } else if (/insufficient|not enough|balance/i.test(message)) {
         setError(t("Nedostatek prostředků."));
       } else {
-        setError(t("Platbu se nepodařilo odeslat."));
+        setError(describeSendError(e, t, lang));
       }
       return;
     }

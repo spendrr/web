@@ -11,7 +11,8 @@ import { withTimeout, isWalletCallTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } f
 import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
 import { hapticNotify, hapticSuccess, hapticTap } from "../lib/ui/haptics";
 import type { FiatCurrency } from "../lib/currency";
-import { localeFor, tf, useLang, useT } from "../lib/i18n";
+import { localeFor, tf, useLang, useT, type Lang } from "../lib/i18n";
+import { describeSendError } from "../lib/appErrors";
 import type { Movement } from "@secondts/bark";
 import { pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
 import { setBumpReceiving, setPaymentPriority } from "../lib/wallet/paymentPriority";
@@ -509,7 +510,7 @@ export default function BumpOverlay({
         } else if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED) {
           shake(t("Nesprávné heslo."));
         } else {
-          shake(friendlySendError(e, t));
+          shake(friendlySendError(e, t, lang));
         }
       }
     } finally {
@@ -853,11 +854,11 @@ function noticeCopy(outcome: BumpOutcome, t: (s: string) => string): [string, st
 
 // The SDK's own errors are English and technical ("bad user input: …");
 // the common one gets a real sentence, anything else a generic one.
-function friendlySendError(e: unknown, t: (s: string) => string): string {
+function friendlySendError(e: unknown, t: (s: string) => string, lang: Lang): string {
   const raw = e instanceof Error ? e.message : String(e);
   if (/insufficient|not enough|balance/i.test(raw)) return t("Nedostatek prostředků.");
   if (/password|decrypt|auth/i.test(raw)) return t("Nesprávné heslo.");
-  return t("Platbu se nepodařilo odeslat.");
+  return describeSendError(e, t, lang);
 }
 
 // --- Building blocks ---------------------------------------------------------

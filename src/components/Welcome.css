@@ -281,6 +281,11 @@
   gap: 12px;
 }
 
+.wl-error {
+  margin: 0;
+  text-align: center;
+}
+
 /* Things a skeptic can open and check, not claims. */
 .wl-proof {
   display: flex;

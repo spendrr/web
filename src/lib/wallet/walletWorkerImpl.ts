@@ -186,7 +186,11 @@ type StartedNotice = { id: number; started: true };
 
 let wasmReady: Promise<unknown> | null = null;
 function ensureWasm(): Promise<unknown> {
-  if (!wasmReady) wasmReady = init();
+  // A failed download is not kept: the next call tries again.
+  wasmReady ??= init().catch((e: unknown) => {
+    wasmReady = null;
+    throw e;
+  });
   return wasmReady;
 }
 

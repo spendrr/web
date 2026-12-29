@@ -329,6 +329,9 @@
   }
 }
 .snd-hero-name { max-width: 100%; }
+.snd-hero-name .rcv-ln-domain { max-width: 100%; }
+/* An address is never cut: what an ellipsis would hide is the end of the domain, which says who gets the money. */
+.history-list .history-home-bundle .snd-person-addr { white-space: normal; overflow-wrap: anywhere; }
 .snd-hero-sub { margin-top: -6px; font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
 
 .snd-amount-zone {

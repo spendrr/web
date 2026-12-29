@@ -10,10 +10,12 @@ import "./Welcome.css";
 // Putting that behind a tap keeps the screen calm without hiding it.
 export default function Welcome({
   busy,
+  error,
   onCreate,
   onImport,
 }: {
   busy: boolean;
+  error: string | null;
   onCreate: () => void;
   onImport: () => void;
 }) {
@@ -106,6 +108,11 @@ export default function Welcome({
       </div>
 
       <div className="wl-actions wl-rise" style={{ ["--i" as string]: 3 }}>
+        {error && (
+          <p className="error wl-error" role="alert">
+            {error}
+          </p>
+        )}
         <button type="button" disabled={busy} onClick={onCreate}>
           {t("Vytvořit peněženku")}
         </button>

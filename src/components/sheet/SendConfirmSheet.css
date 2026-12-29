@@ -249,11 +249,11 @@
   color: var(--text-dim);
   font-weight: 500;
 }
-.sht-send-title-ln.is-stacked {
+.sht-send-title-ln.is-wrapped {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.sht-send-title-ln.is-stacked .sht-send-title-lndomain {
+.sht-send-title-ln.is-wrapped .sht-send-title-lndomain {
   display: block;
   margin-top: 4px;
   font-size: 18px;
@@ -455,7 +455,7 @@
   white-space: nowrap;
 }
 
-/* One line: the domain never shrinks, an overlong name ends in an ellipsis. */
+/* One line where it fits: the domain never shrinks, an overlong name ends in an ellipsis. */
 .sht-send-lnaddr {
   position: relative;
   display: flex;
@@ -478,6 +478,35 @@
 
 .sht-send-lnaddr .sht-send-domain {
   flex: none;
+}
+
+/* An owner too long for one line on its own: the address runs over as many
+   lines as it needs, never cut, and the owner's part stays in one piece. */
+.sht-send-lnaddr.is-wrapped,
+.sht-send-host {
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.sht-send-lnaddr.is-wrapped .host-main,
+.sht-send-host .host-main {
+  display: inline-block;
+}
+
+.sht-send-host {
+  color: var(--text-h);
+  font-weight: 500;
+}
+
+.sht-send-addr .sht-send-ark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .sht-send-copyglyph {

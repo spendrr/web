@@ -317,33 +317,6 @@
   animation: sht-rise 0.3s var(--sht-ease) both;
 }
 
-.ex-check {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-top: 10px;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-  /* A tap on the label toggles the box; without this the browser also
-     selected the words (blue highlight) or flashed its tap rectangle. */
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-/* The global input rule (App.css) makes every input a full-width field. */
-.ex-check input {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  padding: 0;
-  box-shadow: none;
-  accent-color: var(--danger);
-}
-
 .ex-rules {
   margin: 0;
   padding: 0 0 0 18px;

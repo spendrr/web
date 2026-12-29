@@ -30,7 +30,9 @@ import { hapticSuccess } from "../lib/ui/haptics";
 import { localeFor, useLang, useT } from "../lib/i18n";
 import { BigAmount, Collapse, Screen, Sheet, StatusMark, WaitingDots } from "./sheet/PaySheet";
 import "./GiftReveal.css";
-import { surfaceError } from "../lib/appErrors";
+import { describeError, surfaceError } from "../lib/appErrors";
+import { VAULT_DECRYPT_FAILED } from "../lib/wallet/walletSession";
+import { WALLET_OPEN_ELSEWHERE } from "../lib/wallet/walletTabLock";
 import { stableArkAddress } from "../lib/send/arkAddress";
 
 type Rates = Awaited<ReturnType<typeof fetchBtcRates>>;
@@ -295,7 +297,14 @@ export default function GiftClaimModal({
       await onOpenVault(password);
       // liveWallet will arrive via props; the effect above runs the claim.
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : t("Nesprávné heslo."));
+      const message = e instanceof Error ? e.message : String(e);
+      setErrorMsg(
+        message === VAULT_DECRYPT_FAILED
+          ? t("Nesprávné heslo.")
+          : message === WALLET_OPEN_ELSEWHERE
+            ? t("Peněženka je otevřená v jiném okně")
+            : describeError(e, t, lang).text,
+      );
       setProceeding(false);
       setPhase("needs-unlock");
     }

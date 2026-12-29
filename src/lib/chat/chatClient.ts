@@ -407,6 +407,10 @@ let backupAllowed = false;
 let lastBackupJson: string | null = null;
 // A state that arrived before onReady finished loading the local one.
 let pendingSelfState: string | null = null;
+// Messages and push control messages from before that point. The worker's own
+// dedupe passes each on only once, so one dropped here would stay missing
+// until the next start of the chat.
+let pendingEvents: Extract<ChatEvent, { type: "rumor" | "control" }>[] = [];
 
 function currentBackupJson(): string {
   const contacts = Object.values(state.contacts).map((c) => ({ ...c, updatedAt: c.updatedAt ?? 0 }));
@@ -521,7 +525,8 @@ function onWorkerEvent(e: ChatEvent): void {
       void onReady(e.pubkey, e.storeKey);
       return;
     case "rumor":
-      void onRumor(e.rumor, e.sendReq);
+      if (state.pubkey === null) pendingEvents.push(e);
+      else void onRumor(e.rumor, e.sendReq);
       return;
     case "selfState":
       if (state.status === "ready") applySelfState(e.json);
@@ -531,7 +536,8 @@ function onWorkerEvent(e: ChatEvent): void {
       onSignal(e.from, e.content, e.createdAt);
       return;
     case "control":
-      if (state.status === "ready") pushHooks?.onControl(e.from, e.content, e.createdAt);
+      if (state.pubkey === null) pendingEvents.push(e);
+      else pushHooks?.onControl(e.from, e.content, e.createdAt);
       return;
     case "selfSynced":
       backupAllowed = true;
@@ -656,6 +662,10 @@ async function onReady(pubkey: string, key: CryptoKey): Promise<void> {
     applySelfState(pendingSelfState);
     pendingSelfState = null;
   }
+  // After the stored contacts and their backup: both decide who is blocked or a stranger.
+  const early = pendingEvents;
+  pendingEvents = [];
+  for (const e of early) onWorkerEvent(e);
   scheduleBackup();
   if (startedFor) void ensureNameBinding(startedFor, pubkey);
   if (isNostrRetractPending()) void applyNostrApps();
@@ -1106,6 +1116,7 @@ export function stopChat(): void {
   backupAllowed = false;
   lastBackupJson = null;
   pendingSelfState = null;
+  pendingEvents = [];
   schedulesAt = 0;
   // The next unlock may be another wallet: nothing of this identity may carry
   // over, the @name least of all (it rides on every outgoing message).

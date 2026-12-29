@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskLinks, parseLinks, shortDestination, splitHost } from "../src/lib/chat/links";
+import { hostTails, maskLinks, parseLinks, shortDestination, splitHost } from "../src/lib/chat/links";
 import { buildGiftUrl } from "../src/lib/gift/giftLink";
 import { buildRequestUrl } from "../src/lib/send/paymentRequest";
 
@@ -79,6 +79,8 @@ describe("chat links", () => {
     expect(splitHost("login.bank.cz.evil.example")).toEqual({ sub: "login.bank.cz.", main: "evil.example" });
     expect(splitHost("www.bbc.co.uk")).toEqual({ sub: "www.", main: "bbc.co.uk" });
     expect(splitHost("example.com")).toEqual({ sub: "", main: "example.com" });
+    expect(hostTails("a.b.evil.example")).toEqual(["b.evil.example", "evil.example"]);
+    expect(hostTails("example.com")).toEqual([]);
   });
 
   it("shortens long destinations", () => {
