@@ -3,14 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <!-- Data from the status Worker on its own Cloudflare account (status/, status.js).
-         No inline script or style: the site's CSP allows only 'self'. -->
+         No inline script or style: the site's CSP allows only 'self'.
+         The Czech twin is status/cs.html; the same elements in both, only the words differ. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f2ede4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#100e0a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f3f3f4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0c0e" media="(prefers-color-scheme: dark)" />
     <title>Status, Spendrr</title>
     <meta name="description" content="Whether Spendrr and the services it depends on are working right now." />
     <link rel="canonical" href="https://spendrr.app/status" />
+    <link rel="alternate" hreflang="en" href="https://spendrr.app/status" />
+    <link rel="alternate" hreflang="cs" href="https://spendrr.app/status/cs" />
+    <link rel="alternate" hreflang="x-default" href="https://spendrr.app/status" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" href="/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/learn.css" />
     <link rel="stylesheet" href="/status.css" />
     <script src="/status-theme.js"></script>
@@ -18,98 +23,97 @@
   </head>
   <body>
     <header class="top wrap">
-      <a class="wordmark" href="/learn/en" aria-label="Spendrr">Spend<span class="accent-r r1">r</span><span class="accent-r r2">r</span></a>
+      <div class="st-logo">
+        <a class="wordmark" href="/learn/en" aria-label="Spendrr">Spend<span class="accent-r r1">r</span><span class="accent-r r2">r</span></a>
+        <span class="st-logo-rule" aria-hidden="true"></span>
+        <h1>Status</h1>
+      </div>
       <div class="top-right">
+        <a class="lang" href="/status/cs" hreflang="cs" lang="cs">Česky</a>
         <button id="theme-toggle" class="theme-btn" type="button" aria-label="Switch theme" title="Light or dark look">
-          <svg class="i-moon" viewBox="0 0 24 24" fill="none"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg>
-          <svg class="i-sun" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <svg class="i-moon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg>
+          <svg class="i-sun" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
         </button>
-        <a class="pill pill--small" href="/">Open</a>
       </div>
     </header>
 
     <main class="st wrap">
-      <h1>Status</h1>
-      <section id="overall" class="st-card st-overall" aria-live="polite">
-        <div class="st-mark st-mark--unknown" aria-hidden="true">?</div>
+      <!-- Everything status.js fills in is already here at its final size, so the first paint is the final layout and
+           nothing jumps when the answer arrives. Keep the services in step with COMPONENTS in status.js. -->
+      <section id="answer" class="st-answer">
+        <svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>
         <div>
-          <p class="st-overall-title">Loading…</p>
-          <p class="st-overall-sub">&nbsp;</p>
+          <p class="st-title"><span id="st-title" role="status">Loading…</span><span class="st-hold" aria-hidden="true">All services are working</span></p>
+          <p id="st-sub" class="st-sub">&nbsp;</p>
+          <noscript><p>This page needs JavaScript to show the live status.</p></noscript>
         </div>
       </section>
-      <section id="round" class="st-card st-round" aria-label="Ark round">
-        <div id="st-ring" class="st-mark st-pie" aria-hidden="true"></div>
-        <div class="st-round-text">
-          <p class="st-round-label">Next Ark round</p>
-          <p class="st-round-hint">Coin refresh</p>
-        </div>
-        <p id="st-round" class="st-round-time">--:--</p>
-      </section>
-      <noscript><p class="st-note">This page needs JavaScript to show the live status.</p></noscript>
 
-      <!-- The skeleton of what status.js draws (same rows, same height), so the first paint is already the final
-           layout and nothing jumps when the answer arrives. Keep in step with COMPONENTS in status.js. -->
-      <section id="services" class="st-card st-services" aria-label="Services">
-        <div class="st-svc">
+      <!-- Hidden from readers: every row of bars says the same in its own label. -->
+      <p class="st-cap" aria-hidden="true"><span class="st-wide">Last 90 days</span><span class="st-narrow">Last 30 days</span><span>Uptime</span></p>
+      <ul class="card" aria-label="Services">
+        <li class="st-svc" data-c="ark">
           <div class="st-svc-head">
-            <span class="st-svc-name">Ark server<span class="st-svc-hint">by Second. Payments, coin refresh</span></span>
-            <span class="st-pill st-pill--unknown st-pill--wait">No data</span>
+            <div><b class="st-name">Ark server</b><span class="st-hint">by Second. Payments, coin refresh</span></div>
+            <span class="st-state st-state--wait"><svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>Working</span>
           </div>
-          <div class="st-bars st-bars--wait"></div>
-          <div class="st-axis st-axis--wide"><span>90 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-          <div class="st-axis st-axis--narrow"><span>30 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-        </div>
-        <div class="st-svc">
+          <div class="st-days"><div class="st-bars st-bars--wait" role="img"></div><span class="st-up">&nbsp;</span></div>
+        </li>
+        <li class="st-svc" data-c="chain">
           <div class="st-svc-head">
-            <span class="st-svc-name">Blockchain data<span class="st-svc-hint">mempool.second.tech, fallback mempool.space</span></span>
-            <span class="st-pill st-pill--unknown st-pill--wait">No data</span>
+            <div><b class="st-name">Blockchain data</b><span class="st-hint">mempool.second.<wbr />tech, fallback mempool.space</span></div>
+            <span class="st-state st-state--wait"><svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>Working</span>
           </div>
-          <div class="st-bars st-bars--wait"></div>
-          <div class="st-axis st-axis--wide"><span>90 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-          <div class="st-axis st-axis--narrow"><span>30 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-        </div>
-        <div class="st-svc">
+          <div class="st-days"><div class="st-bars st-bars--wait" role="img"></div><span class="st-up">&nbsp;</span></div>
+        </li>
+        <li class="st-svc" data-c="lnaddr">
           <div class="st-svc-head">
-            <span class="st-svc-name">Lightning address<span class="st-svc-hint">name@spendrr.app</span></span>
-            <span class="st-pill st-pill--unknown st-pill--wait">No data</span>
+            <div><b class="st-name">Lightning address</b><span class="st-hint">name@spendrr.app</span></div>
+            <span class="st-state st-state--wait"><svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>Working</span>
           </div>
-          <div class="st-bars st-bars--wait"></div>
-          <div class="st-axis st-axis--wide"><span>90 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-          <div class="st-axis st-axis--narrow"><span>30 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-        </div>
-        <div class="st-svc">
+          <div class="st-days"><div class="st-bars st-bars--wait" role="img"></div><span class="st-up">&nbsp;</span></div>
+        </li>
+        <li class="st-svc" data-c="push">
           <div class="st-svc-head">
-            <span class="st-svc-name">Payment notifications<span class="st-svc-hint">Push</span></span>
-            <span class="st-pill st-pill--unknown st-pill--wait">No data</span>
+            <div><b class="st-name">Payment notifications</b><span class="st-hint">Push</span></div>
+            <span class="st-state st-state--wait"><svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>Working</span>
           </div>
-          <div class="st-bars st-bars--wait"></div>
-          <div class="st-axis st-axis--wide"><span>90 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-          <div class="st-axis st-axis--narrow"><span>30 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-        </div>
-        <div class="st-svc">
+          <div class="st-days"><div class="st-bars st-bars--wait" role="img"></div><span class="st-up">&nbsp;</span></div>
+        </li>
+        <li class="st-svc" data-c="spendrr">
           <div class="st-svc-head">
-            <span class="st-svc-name">Spendrr server<span class="st-svc-hint">Backups, names</span></span>
-            <span class="st-pill st-pill--unknown st-pill--wait">No data</span>
+            <div><b class="st-name">Spendrr server</b><span class="st-hint">Backups, names</span></div>
+            <span class="st-state st-state--wait"><svg class="st-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /></svg>Working</span>
           </div>
-          <div class="st-bars st-bars--wait"></div>
-          <div class="st-axis st-axis--wide"><span>90 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-          <div class="st-axis st-axis--narrow"><span>30 days ago</span><span class="st-up">&nbsp;</span><span>Today</span></div>
-        </div>
+          <div class="st-days"><div class="st-bars st-bars--wait" role="img"></div><span class="st-up">&nbsp;</span></div>
+        </li>
+      </ul>
+
+      <section id="round" class="card st-round">
+        <div><b class="st-name">Next Ark round</b><span class="st-hint">Coin refresh</span></div>
+        <p id="st-round" class="st-round-time">--:--</p>
       </section>
 
       <h2>Incidents</h2>
-      <div id="incidents"></div>
+      <div id="incidents" class="st-outs--wait">
+        <p id="no-incidents"></p>
+        <ul id="recent" class="card" hidden></ul>
+        <details id="older" class="st-older" hidden>
+          <summary></summary>
+          <ul class="card"></ul>
+        </details>
+      </div>
 
       <p class="st-note">Checked every minute from a separate server, the way the app sees each service. Times in UTC.</p>
     </main>
 
-    <div id="st-tip" class="st-tip" role="tooltip"></div>
+    <div id="st-tip" class="st-tip" aria-hidden="true"></div>
 
     <footer class="foot">
       <div class="foot-inner wrap">
-        <div class="foot-mark wordmark" aria-hidden="true">Spend<span class="accent-r r1">r</span><span class="accent-r r2">r</span></div>
         <div class="foot-links">
           <span class="foot-group">
+            <a href="https://github.com/spendrr/web" rel="noopener">Source code</a>
             <a href="mailto:help@spendrr.app">help@spendrr.app</a>
             <a href="/terms/en">Terms of Service</a>
             <a href="/privacy/en">Privacy</a>

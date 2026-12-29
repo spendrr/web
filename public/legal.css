@@ -1,6 +1,7 @@
 /* Privacy policy and terms (public/privacy.html, terms.html and their /en
    variants). Loaded after learn.css, which supplies the tokens, fonts,
-   header and footer; this file only adds the long-form text layout. */
+   header and footer; this file only adds the long-form text layout and the
+   wordmark as a watermark over the footer links. */
 
 .legal {
   max-width: 720px;
@@ -80,4 +81,25 @@
 .legal .legal-box p:last-child,
 .legal .legal-box ul:last-child {
   margin-bottom: 0;
+}
+
+.foot {
+  border-top: 0;
+  overflow: hidden;
+}
+
+.foot .foot-mark {
+  margin-bottom: 0.4em;
+  font-size: clamp(64px, 8.5vw, 116px);
+  line-height: 1;
+  letter-spacing: -0.045em;
+  transform-origin: 0 100%;
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .foot .foot-mark {
+    margin-bottom: 0.3em;
+    font-size: 15vw;
+  }
 }

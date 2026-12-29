@@ -1,442 +1,429 @@
-/* Status page (public/status.html). Loaded after learn.css, which supplies
-   the tokens, fonts, header and footer. */
-
-:root {
-  --st-ok: #1a8f5e;
-  --st-ok-bg: #d3f2e3;
-  --st-warn: #c47a12;
-  --st-warn-bg: #f8ebd9;
-  --st-down: #d0362b;
-  --st-down-bg: #fbdbd8;
-  --st-none: #d8d0bf;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --st-ok: #34c785;
-    --st-ok-bg: #16301f;
-    --st-warn: #f0b04a;
-    --st-warn-bg: #3a2a10;
-    --st-down: #f0665c;
-    --st-down-bg: #33130f;
-    --st-none: #3a3226;
-  }
-}
+/* Status page (public/status.html, status/cs.html). Loaded after learn.css, which supplies the tokens, fonts, header
+   and footer. Good days are pale on purpose: the bad ones are what a reader looks for. */
 
 .st {
-  max-width: 760px;
-  padding-top: 8px;
-  padding-bottom: 64px;
+  max-width: 720px;
 }
 
-.st h1 {
-  font-size: clamp(32px, 6vw, 44px);
-  line-height: 1.1;
-  margin: 8px 0 24px;
+/* "Spendrr | Status", after the till's lockup (.posw-logo, src/pos/pos-web.css), but the word stays smaller than the
+   logo: set as large as "POS" there it outweighs it. On a phone the title is a line of its own (the end of this file). */
+.st-logo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.st-logo .wordmark {
+  font-size: 30px;
+}
+
+.st-logo-rule {
+  flex: none;
+  width: 2px;
+  height: 34px;
+  background: var(--border);
+}
+
+.st-logo h1 {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: normal;
 }
 
 .st h2 {
+  margin: 44px 0 14px;
   font-size: 22px;
-  line-height: 1.25;
-  margin: 40px 0 14px;
+  line-height: 1.2;
 }
 
-.st-card {
-  background: var(--surface);
-  border: 2.5px solid var(--border);
-  border-radius: 18px;
-  box-shadow: 3.4px 3.4px 0 var(--border);
+/* The state as a filled disc with a sign, so it never depends on the colour alone. */
+.st-mark {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
-.st-overall {
+.st-mark circle {
+  fill: var(--day-none);
+}
+
+.st-mark path {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.st-mark--ok circle {
+  fill: var(--success);
+}
+
+.st-mark--ok path {
+  stroke: var(--on-mark);
+}
+
+.st-mark--degraded circle {
+  fill: var(--warn);
+}
+
+.st-mark--degraded path {
+  stroke: #111113;
+  stroke-width: 3;
+}
+
+.st-mark--down circle {
+  fill: var(--danger);
+}
+
+.st-mark--down path {
+  stroke: #ffffff;
+}
+
+/* ---------- the answer ---------- */
+
+.st-answer {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 18px;
-  margin-bottom: 12px;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 28px 0 32px;
 }
 
-.st-round {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px 18px;
-  margin-bottom: 24px;
+.st-answer .st-mark {
+  width: 48px;
+  height: 48px;
 }
 
-.st-round[hidden] {
-  display: none;
-}
-
-.st-mark.st-pie {
-  background: conic-gradient(var(--accent) var(--pie, 0deg), var(--st-none) 0);
-}
-
-.st-mark.st-pie--late {
-  background: var(--st-warn);
-}
-
-.st-round-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.st-round p {
-  margin: 0;
-}
-
-.st-round-label {
-  font-size: 15px;
+.st-title {
+  display: grid;
+  font-size: clamp(30px, 6.4vw, 44px);
   font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
   color: var(--text-h);
 }
 
-.st-round-hint {
-  font-size: 13px;
-  font-weight: 500;
+.st-title span {
+  grid-area: 1 / 1;
+  text-wrap: balance;
+}
+
+/* Holds the height of the usual answer until the first one is in. */
+.st-title .st-hold {
+  visibility: hidden;
+}
+
+.st-sub {
+  margin-top: 8px;
+}
+
+/* ---------- services ---------- */
+
+/* Names the bars and the numbers before the first of them, in line with the text in the card. */
+.st-cap {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 0 19px;
+  font-size: 14px;
   color: var(--text-dim);
 }
 
-.st-round-time {
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-}
-
-.st-mark {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 2.5px solid var(--border);
-  background: var(--st-none);
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 17px;
-  line-height: 1;
-  color: #16130d;
-}
-
-.st-mark--ok {
-  background: var(--st-ok);
-}
-
-.st-mark--degraded {
-  background: var(--st-warn);
-}
-
-.st-mark--down {
-  background: var(--st-down);
-  color: #ffffff;
-}
-
-.st-overall-title {
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--text-h);
-}
-
-.st-overall-sub {
-  font-size: 14px;
-}
-
-.st-services {
-  padding: 4px 18px;
-}
-
 .st-svc {
-  padding: 16px 0;
-  border-bottom: 1.5px solid var(--border-soft);
+  padding: 16px 18px;
 }
 
-.st-svc:last-child {
-  border-bottom: 0;
+.st-svc + .st-svc {
+  border-top: var(--border-w) solid var(--line);
 }
 
 .st-svc-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
+  gap: 12px;
 }
 
-.st-svc-name {
+.st-name {
+  display: block;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-h);
+}
+
+.st-hint {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+}
+
+.st-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 21px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--text-h);
 }
 
-.st-svc-hint {
-  margin-left: 6px;
-  font-size: 13px;
-  font-weight: 500;
+.st-state--unknown {
   color: var(--text-dim);
 }
 
-.st-pill {
-  flex: none;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1.5px solid currentColor;
-  white-space: nowrap;
+/* Takes its room before the first answer, so the text beside it breaks where it will stay. */
+.st-state--wait {
+  visibility: hidden;
 }
 
-.st-pill--ok {
-  color: var(--st-ok);
-  background: var(--st-ok-bg);
-}
-
-.st-pill--degraded {
-  color: var(--st-warn);
-  background: var(--st-warn-bg);
-}
-
-.st-pill--down {
-  color: var(--st-down);
-  background: var(--st-down-bg);
-}
-
-.st-pill--unknown {
-  color: var(--text-dim);
-  background: transparent;
+.st-days {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .st-bars {
   display: flex;
   gap: 2px;
-  height: 34px;
-  margin: 10px 0 6px;
+  height: 24px;
 }
 
 .st-bars i {
   flex: 1;
   min-width: 0;
   border-radius: 2px;
-  background: var(--st-ok);
-  cursor: pointer;
-}
-
-.st-bars i.warn {
-  background: var(--st-warn);
-}
-
-.st-bars i.down {
-  background: var(--st-down);
+  background: var(--day);
 }
 
 .st-bars i.none {
-  background: var(--st-none);
+  background: var(--day-none);
 }
 
-.st-bars i:hover,
+.st-bars i.warn {
+  background: var(--warn);
+}
+
+.st-bars i.down {
+  background: var(--danger);
+}
+
+/* As wide as the gap, so it covers neither neighbour; above them, or the next bar would cut its right side. */
 .st-bars i.sel {
-  outline: 2px solid var(--border);
-  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--text-h);
 }
 
-.st-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
+/* Before the first answer: the empty days, drawn without markup. 90 tiles on a wide screen, 30 on a narrow one, as
+   status.js. */
+.st-bars--wait {
+  background: linear-gradient(90deg, var(--day-none) calc(100% - 2px), transparent 0) 0 0 / calc(100% / 90) 100% repeat-x;
+}
+
+.st-up {
+  text-align: right;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
 
-.st-axis .st-up {
-  color: var(--text-h);
-}
-
-.st-axis--narrow {
+.st-narrow {
   display: none;
 }
 
+/* ---------- next round ---------- */
+
+.st-round {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 28px;
+  padding: 14px 18px;
+}
+
+.st-round[hidden] {
+  display: none;
+}
+
+.st-round-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-h);
+}
+
+/* ---------- incidents ---------- */
+
+.st-out {
+  display: flex;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.st-out + .st-out {
+  border-top: var(--border-w) solid var(--line);
+}
+
+.st-out .st-mark {
+  margin-top: 2px;
+}
+
+.st-out-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.st-out-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-bottom: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-out-when b {
+  color: var(--text-h);
+}
+
+.st-out-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+}
+
+.st-out-item span:last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-out-note {
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+/* Keeps the footer from jumping up and down again while the first answer is on its way. */
+.st-outs--wait {
+  min-height: 420px;
+}
+
+.st-older {
+  margin-top: 4px;
+}
+
+.st-older summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 2px;
+  list-style: none;
+  font-weight: 700;
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.st-older summary::-webkit-details-marker {
+  display: none;
+}
+
+.st-older summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text);
+  border-bottom: 2px solid var(--text);
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.st-older[open] summary::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+
+.st-note {
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+/* One day of a service, over its bar. */
 .st-tip {
   position: fixed;
   z-index: 10;
-  pointer-events: none;
   max-width: 260px;
-  padding: 8px 11px;
-  font-size: 13px;
-  line-height: 1.4;
+  padding: 8px 12px;
+  border: var(--border-w) solid var(--line);
+  border-radius: 12px;
   background: var(--surface);
   color: var(--text-h);
-  border: 2px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 2px 2px 0 var(--border);
-  opacity: 0;
-  transition: opacity 0.1s;
+  font-size: 14px;
+  line-height: 1.4;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 .st-tip.on {
-  opacity: 1;
+  visibility: visible;
 }
 
 .st-tip b {
   display: block;
 }
 
-.st-inc {
-  padding: 14px 18px;
-  margin-bottom: 12px;
-}
+@media (max-width: 640px) {
+  /* The title leaves the logo for a line under the header, the language and the theme stay beside the logo. */
+  .top {
+    flex-wrap: wrap;
+    padding-bottom: 0;
+  }
 
-.st-inc-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
-}
+  .st-logo {
+    display: contents;
+  }
 
-.st-inc-title {
-  font-weight: 700;
-  color: var(--text-h);
-}
+  .st-logo .wordmark {
+    font-size: 28px;
+  }
 
-.st-inc-when {
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-.st-note {
-  margin-top: 28px;
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-@media (max-width: 560px) {
-  .st-bars i.old,
-  .st-axis--wide {
+  .st-logo-rule {
     display: none;
   }
 
-  .st-axis--narrow {
-    display: flex;
+  .st-logo h1 {
+    order: 1;
+    width: 100%;
+    margin-top: 32px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
   }
 
-  .st-svc-hint {
-    display: block;
-    margin: 0;
+  .st-wide,
+  .st-bars i.old {
+    display: none;
   }
-}
 
-/* Header button: a lighter shadow than the shared pill's. */
-.top .pill {
-  box-shadow: 1.5px 1.5px 0 var(--border);
-}
-
-@media (hover: hover) {
-  .top .pill:hover {
-    box-shadow: 2.5px 2.5px 0 var(--border);
+  .st-narrow {
+    display: inline;
   }
-}
 
-.top .pill:active {
-  box-shadow: 0 0 0 var(--border);
-}
+  .st-bars {
+    height: 20px;
+  }
 
-/* Theme toggle: the explicit choice (data-theme, set by status-theme.js)
-   wins over the system setting. */
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f2ede4;
-  --surface: #ffffff;
-  --surface-2: #ece6d9;
-  --border: #16130d;
-  --border-soft: #d8d0bf;
-  --text: #55503f;
-  --text-h: #0f0d09;
-  --accent-2: #7c3aed;
-  --band: #16130d;
-  --st-ok: #1a8f5e;
-  --st-ok-bg: #d3f2e3;
-  --st-warn: #c47a12;
-  --st-warn-bg: #f8ebd9;
-  --st-down: #d0362b;
-  --st-down-bg: #fbdbd8;
-  --st-none: #d8d0bf;
-  --text-dim: color-mix(in srgb, var(--text) 60%, var(--bg));
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #100e0a;
-  --surface: #1c1811;
-  --surface-2: #1a1610;
-  --border: #f2ede4;
-  --border-soft: #3a3226;
-  --text: #b3aa96;
-  --text-h: #f9f5ec;
-  --accent-2: #a78bfa;
-  --band: #050403;
-  --st-ok: #34c785;
-  --st-ok-bg: #16301f;
-  --st-warn: #f0b04a;
-  --st-warn-bg: #3a2a10;
-  --st-down: #f0665c;
-  --st-down-bg: #33130f;
-  --st-none: #3a3226;
-  --text-dim: color-mix(in srgb, var(--text) 60%, var(--bg));
-}
-
-/* The switch itself is learn.css's .theme-btn, so it looks and sits like on /learn.
-   Here data-theme (status-theme.js) decides which icon shows: what a tap switches to. */
-button.theme-btn {
-  padding: 0;
-  font: inherit;
-}
-
-:root[data-theme="dark"] .theme-btn .i-moon,
-:root[data-theme="light"] .theme-btn .i-sun {
-  opacity: 0;
-  transform: rotate(-90deg) scale(0.4);
-}
-
-:root[data-theme="dark"] .theme-btn .i-sun,
-:root[data-theme="light"] .theme-btn .i-moon {
-  opacity: 1;
-  transform: none;
-}
-
-/* Before the first answer: the rows are there with their names, only the checks are missing. */
-.st-pill--wait {
-  visibility: hidden;
-}
-
-/* The empty bars, drawn without markup: 90 tiles on a wide screen, 30 on a narrow one (as status.js). */
-.st-bars--wait {
-  gap: 0;
-  background: linear-gradient(90deg, var(--st-none) calc(100% - 2px), transparent 0) 0 0 / calc(100% / 90) 100% repeat-x;
-}
-
-@media (max-width: 560px) {
   .st-bars--wait {
     background-size: calc(100% / 30) 100%;
-  }
-}
-
-body,
-.st-card,
-.st-svc,
-.theme-btn,
-.st-pill {
-  transition:
-    background-color 0.25s ease,
-    border-color 0.25s ease,
-    color 0.25s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body,
-  .st-card,
-  .st-svc,
-  .theme-btn,
-  .st-pill {
-    transition: none;
   }
 }

@@ -90,6 +90,7 @@ describe("hard-coded cs-CZ", () => {
     "src/components/Settings.tsx", // `lang === "en" ? "en-US" : "cs-CZ"`
     "worker/mailboxShared.ts", // the Czech fallback of a push
     "public/sw-chat.js", // the Czech default words
+    "public/status.js", // the Czech twin of the status page, `CS ? "cs-CZ" : "en-US"`
   ]);
   function walk(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
