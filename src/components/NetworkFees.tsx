@@ -1,3 +1,4 @@
+import { withUnit } from "../lib/ui/unitSymbol";
 import { useEffect, useRef, useState } from "react";
 import { fetchOnchainFees, fetchTipBlock, getLastKnownFees, getLastKnownTipBlock, type OnchainFees, type TipBlock } from "../lib/send/fees";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
@@ -179,7 +180,7 @@ export default function NetworkFeesWidget() {
       ? null
       : btcRate !== null
         ? formatFiat(satsToFiat(sats, btcRate), currency)
-        : `${sats.toLocaleString(locale)} sat`;
+        : withUnit(sats.toLocaleString(locale));
 
   return (
     <div className="settings-group net-card">

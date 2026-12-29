@@ -10,6 +10,7 @@ import { localeFor, useLang, useT } from "../lib/i18n";
 import { surfaceError } from "../lib/appErrors";
 import { Screen, Sheet, StatusMark, useSheetClose } from "./sheet/PaySheet";
 import { GiftCardResult } from "./GiftCardResult";
+import { withUnit } from "../lib/ui/unitSymbol";
 
 /** Hotovo and Zrušit dárek under the card; Zrušit asks once before it takes the gift back. */
 export function GiftDoneRow({
@@ -121,7 +122,7 @@ export default function GiftReadySheet({
       <Screen>
         <StatusMark state="sent" />
         <h2 className="sht-title">{t("Dárek je zpět")}</h2>
-        <p className="sht-sub">{gift.amountSats.toLocaleString(localeFor(lang))} sats</p>
+        <p className="sht-sub">{withUnit(gift.amountSats.toLocaleString(localeFor(lang)))}</p>
         <button type="button" className="secondary sht-wide" onClick={close}>
           {t("Hotovo")}
         </button>

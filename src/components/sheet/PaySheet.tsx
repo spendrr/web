@@ -32,6 +32,8 @@ import { useT } from "../../lib/i18n";
 import { useSheetSpring, whenSheetLanded } from "./useSheetSpring";
 import { springEasingSupported } from "../../lib/ui/spring";
 import "./PaySheet.css";
+import { unitName, withUnit } from "../../lib/ui/unitSymbol";
+import { Sats } from "../ui/Sats";
 
 export const CURRENCY_SYMBOLS: Record<FiatCurrency, string> = { czk: "Kč", eur: "€", usd: "$" };
 
@@ -429,7 +431,7 @@ export function AmountField({
   return (
     <AmountLine
       shown={entry.shown}
-      unitLabel={entry.unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
+      unitLabel={entry.unit === "sats" ? unitName() : CURRENCY_SYMBOLS[currency]}
       other={entry.other}
       onSwitch={entry.canSwitch ? entry.switchUnit : undefined}
       onText={entry.setText}
@@ -506,6 +508,7 @@ export function AmountLine({
     <div className={`sht-amount sht-amount--line${over ? " is-over" : ""}`} ref={boxRef}>
       <div className="sht-amount-line" ref={lineRef} style={{ fontSize: amountFontSize(shown.length) }}>
         {/* The hidden copy sizes the field to its digits, so the unit sits right after them. */}
+        {unitLabel === "₿" && <span className={`sht-amount-symbol${shown ? "" : " is-empty"}`}>₿</span>}
         <span className="sht-amount-fit">
           <span className="sht-amount-sizer" aria-hidden="true">
             {shown || "0"}
@@ -529,7 +532,7 @@ export function AmountLine({
             autoFocus={autoFocus}
           />
         </span>
-        <span className="sht-amount-unitlabel">{unitLabel}</span>
+        {unitLabel !== "₿" && <span className="sht-amount-unitlabel">{unitLabel}</span>}
       </div>
       {other !== null && onSwitch ? (
         <button
@@ -560,8 +563,8 @@ export function otherUnitText(
   currency: FiatCurrency,
   fmt: (n: number) => string,
 ): string {
-  if (sats <= 0) return unit === "sats" ? CURRENCY_SYMBOLS[currency] : "sats";
-  return unit === "sats" ? `≈ ${formatFiat(satsToFiat(sats, rate), currency)}` : `≈ ${fmt(sats)} sats`;
+  if (sats <= 0) return unit === "sats" ? CURRENCY_SYMBOLS[currency] : unitName();
+  return unit === "sats" ? `≈ ${formatFiat(satsToFiat(sats, rate), currency)}` : withUnit(`≈ ${fmt(sats)}`);
 }
 
 export function formatFiatPlain(amount: number, currency: FiatCurrency): string {
@@ -646,7 +649,7 @@ export function BigAmount({
   return (
     <div className="sht-bigamount">
       <div className="sht-bigamount-sats">
-        {fmt(shown)} <span className="sht-bigamount-unit">sats</span>
+        <Sats text={fmt(shown)} unitClass="sht-bigamount-unit" />
       </div>
       {rate && currency && sats > 0 && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(sats, rate), currency)}</div>}
     </div>

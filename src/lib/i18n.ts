@@ -3,6 +3,7 @@
 // key names — just wrap the string. Missing entries fall back to the Czech
 // original, so partial coverage never breaks anything.
 import { useCallback, useSyncExternalStore } from "react";
+import { unitsInText, useBtcSymbol } from "./ui/unitSymbol";
 
 export type Lang = "cs" | "en";
 
@@ -45,12 +46,14 @@ export function useLang(): Lang {
 
 export function useT() {
   const lang = useLang();
+  // Amounts inside translations follow the unit symbol (unitSymbol.ts).
+  const btc = useBtcSymbol();
   // Memoized so its identity only changes when the language actually does —
   // callers pass this into useCallback/useEffect dependency arrays, and an
   // unstable identity there would defeat that memoization on every render
   // (e.g. re-running the wallet.sync()/balance()/history()/maintenance()
   // effect on every single Dashboard render instead of only when it should).
-  return useCallback((cs: string): string => translateTo(lang, cs), [lang]);
+  return useCallback((cs: string): string => unitsInText(translateTo(lang, cs), btc), [lang, btc]);
 }
 
 // A Czech word can have two English meanings ("Přijmout" is Receive on the home
@@ -64,7 +67,7 @@ function translateTo(lang: Lang, cs: string): string {
 
 // For code outside React (the error screen cannot use hooks).
 export function translate(cs: string): string {
-  return translateTo(current, cs);
+  return unitsInText(translateTo(current, cs));
 }
 
 export function localeFor(lang: Lang): string {
@@ -80,6 +83,7 @@ export function currentLocale(): string {
 const DICT: Record<string, string> = {
   // App.tsx
   "Načítám": "Loading",
+  "Symbol částek": "Amount symbol",
   "Snazší start": "An easier start",
   "Detail platby": "Payment details",
   "Velké částky v detailu platby se zmenší a vejdou se na řádek.": "Large amounts in the payment details shrink to fit on one line.",

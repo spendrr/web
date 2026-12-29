@@ -9,6 +9,8 @@ import { QUICK_BUDGET_MULTIPLES, QUICK_STEPS_FIAT, quickThresholdSats, type Quic
 import { VaultDrawing } from "./VaultDrawing";
 import { Chevron } from "./ui/glyphs";
 import "./SpendLimitsPage.css";
+import { unitName, withUnit } from "../lib/ui/unitSymbol";
+import { Sats } from "./ui/Sats";
 
 interface Props {
   status: SpendLimitsStatus;
@@ -79,7 +81,7 @@ function hoursLeft(ms: number): number {
 export function SpendLimitsPage(p: Props) {
   const t = useT();
   const { limits, hardRemainingSats } = p.status;
-  const fmt = (sats: number): string => (p.btcRate ? formatFiat(satsToFiat(sats, p.btcRate), p.currency) : `${sats.toLocaleString(currentLocale())} sats`);
+  const fmt = (sats: number): string => (p.btcRate ? formatFiat(satsToFiat(sats, p.btcRate), p.currency) : withUnit(sats.toLocaleString(currentLocale())));
   const steps = QUICK_STEPS_FIAT[p.currency];
   const quickFiat = p.quick.step > 0 ? steps[p.quick.step - 1] : null;
   // The same threshold the payment path uses (below the password amount, null when it cannot work), so the scale
@@ -92,7 +94,7 @@ export function SpendLimitsPage(p: Props) {
 
   // One scale, left to right, of what a payment of that size gets. Quick pay is absent while it is off.
   const num = (sats: number): string => (p.btcRate ? numFiat(satsToFiat(sats, p.btcRate)) : new Intl.NumberFormat(currentLocale()).format(sats));
-  const unit = p.btcRate ? { eur: "€", usd: "$", czk: "Kč" }[p.currency] : "sats";
+  const unit = p.btcRate ? { eur: "€", usd: "$", czk: "Kč" }[p.currency] : unitName();
   // Every step stays in the bar; one that does not apply (quick pay off, no daily limit) collapses to nothing, so
   // switching a setting grows or shrinks the bar instead of redrawing it. A collapsing step keeps its last text.
   const zoneText = useRef<Record<string, { name: string; amount: string }>>({});
@@ -126,7 +128,7 @@ export function SpendLimitsPage(p: Props) {
                     <FiatText amount={satsToFiat(hardRemainingSats, p.btcRate)} currency={p.currency} />
                   ) : (
                     <>
-                      {new Intl.NumberFormat(currentLocale()).format(hardRemainingSats)} <span className="limits-unit">sats</span>
+                      <Sats text={new Intl.NumberFormat(currentLocale()).format(hardRemainingSats)} unitClass="limits-unit" />
                     </>
                   )}
                 </div>

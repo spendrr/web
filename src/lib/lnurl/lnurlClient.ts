@@ -3,6 +3,7 @@
 import { isStaleBuild } from "../connectivity/staleBuild";
 import type { LnurlFailure } from "./pay";
 import type { LnurlWorkerReply, LnurlWorkerRequest } from "./lnurlProtocol";
+import { withUnit } from "../ui/unitSymbol";
 
 // Two requests of 12 s each, and the worker's own start.
 const TIMEOUT_MS = 30_000;
@@ -34,7 +35,7 @@ export function lnurlFailureText(failure: LnurlFailure, t: (s: string) => string
     case "refused":
       return `${t("Příjemce platbu odmítl.")}${failure.reason ? ` ${failure.reason}` : ""}`;
     case "out-of-range":
-      return `${t("Částka je mimo limit příjemce.")} ${failure.minSats} - ${failure.maxSats} sats`;
+      return `${t("Částka je mimo limit příjemce.")} ${withUnit(`${failure.minSats} - ${failure.maxSats}`)}`;
     case "bad-invoice":
       return t("Faktura příjemce nesedí. Nic neodešlo.");
     default:

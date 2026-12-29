@@ -12,6 +12,7 @@ import type { ManualPreview } from "./RefreshEnginePanel";
 import type { LogEntry, LoggedCoin, TrackedBatch } from "../lib/refreshEngine/engine";
 import type { CoinSchedule } from "../lib/refreshEngine/forecast";
 import type { PlannedVtxo } from "../lib/refreshEngine/plan";
+import { withUnit } from "../lib/ui/unitSymbol";
 
 type T = (cs: string) => string;
 
@@ -122,7 +123,7 @@ function useFmt() {
   const locale = localeFor(lang);
   return {
     t,
-    sats: (n: number) => `${n.toLocaleString(locale)} sats`,
+    sats: (n: number) => withUnit(n.toLocaleString(locale)),
     clock: (at: number) =>
       new Date(at).toLocaleString(locale, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }),
     when: (blocks: number) => approxTime(blocks, t),

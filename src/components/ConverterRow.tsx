@@ -3,6 +3,7 @@ import type { FiatCurrency } from "../lib/currency";
 import { satsToFiat } from "../lib/price";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import { useAmountEntry } from "./sheet/PaySheet";
+import { unitName, useBtcSymbol } from "../lib/ui/unitSymbol";
 import { virtualKeyboard } from "../lib/ui/keyboardOverlay";
 import "./ConverterRow.css";
 
@@ -16,8 +17,9 @@ export function ConverterRow({ rate, currency }: { rate: number; currency: FiatC
   const inputRef = useRef<HTMLInputElement>(null);
   const fiatUnit = currency.toUpperCase();
   const shown = entry.unit === "fiat" ? groupFiatText(entry.text) : entry.shown;
-  const fromUnit = entry.unit === "sats" ? "sats" : fiatUnit;
-  const toUnit = entry.unit === "sats" ? fiatUnit : "sats";
+  const satsUnit = unitName(useBtcSymbol());
+  const fromUnit = entry.unit === "sats" ? satsUnit : fiatUnit;
+  const toUnit = entry.unit === "sats" ? fiatUnit : satsUnit;
   const toValue = entry.unit === "sats" ? fiatNumber(satsToFiat(entry.sats, rate), currency, locale) : fmt(entry.sats);
   const fromRef = useRef<HTMLLabelElement>(null);
   const toRef = useRef<HTMLDivElement>(null);

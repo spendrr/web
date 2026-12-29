@@ -111,8 +111,9 @@
 }
 
 .balance-card {
-  margin: 38px 0 42px;
-  padding: 0;
+  /* The padding is inside the clip: the bar of "₿" stands taller than the digits. */
+  margin: 28px 0 42px;
+  padding: 10px 0 0;
   overflow: hidden;
   cursor: pointer;
   /* Without this, mobile browsers flash their default tap-highlight

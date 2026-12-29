@@ -26,6 +26,7 @@ import { displayName } from "../../lib/chat/contactName";
 import { ContactAvatar } from "./ContactSheet";
 import { BooleanSwitch } from "../BooleanSwitch";
 import { AmountField, Collapse, Screen, Sheet, StatusMark, useAmountEntry, useSheetClose } from "../sheet/PaySheet";
+import { Sats } from "../ui/Sats";
 
 export type PaySheetMode = "send" | "request";
 
@@ -217,7 +218,7 @@ export default function ChatPaySheet({
         )}
         {fixedSats !== undefined ? (
           <p className="cht-fixed-amount">
-            {fmt(fixedSats)} <span>sats</span>
+            <Sats text={fmt(fixedSats)} unitClass="cht-unit" />
           </p>
         ) : (
           <AmountField entry={amount} currency={currency} over={overBalance} autoFocus deferFocus label={t("Částka")} />

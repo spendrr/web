@@ -9,6 +9,7 @@ import { fiatToSats, satsToFiat } from "../lib/price";
 import { MAX_LIMIT_SATS, applyChange, type SpendLimits } from "../lib/wallet/spendLimits";
 import { Collapse, Screen, Sheet, WaitingDots, useSheetClose } from "./sheet/PaySheet";
 import "./SpendLimitSheet.css";
+import { unitName, withUnit } from "../lib/ui/unitSymbol";
 
 export type LimitKind = "noPassword" | "hard";
 
@@ -96,7 +97,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
     setError(null);
   }
 
-  const symbol = btcRate === null ? "sats" : { eur: "€", usd: "$", czk: "Kč" }[currency];
+  const symbol = btcRate === null ? unitName() : { eur: "€", usd: "$", czk: "Kč" }[currency];
   const allowDecimals = btcRate !== null;
   // A long amount steps the figures down so number, unit and the sats line always fit one field.
   const amountSize = (off ? 0 : text.length) <= 6 ? 40 : text.length <= 9 ? 34 : 26;
@@ -150,7 +151,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
   const nf = new Intl.NumberFormat(localeFor(lang));
   const shownSats = untouched ? current : sats;
   const intro = kind === "noPassword" ? t("Od ní se chce heslo. Menší platby se sčítají do zamknutí.") : t("Strop všech odeslaných plateb za 24 h, i s heslem.");
-  const nowText = current === null ? null : btcRate === null ? `${nf.format(current)} sats` : fiatText(current, btcRate, currency, lang);
+  const nowText = current === null ? null : btcRate === null ? withUnit(nf.format(current)) : fiatText(current, btcRate, currency, lang);
   const note = unchanged
     ? nowText === null
       ? t("Denní limit je vypnutý.")
@@ -178,6 +179,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
 
         <label className={`limit-field${off ? " is-off" : ""}`} style={{ ["--amount-size" as string]: `${amountSize}px` }}>
           <span className="limit-field-main">
+            {!off && symbol === "₿" && <span className="limit-field-symbol">₿</span>}
             <span className="limit-size">
               <span className="limit-size-ghost" aria-hidden="true">
                 {off ? t("vypnuto") : text || "0"}
@@ -198,9 +200,9 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
                 aria-label={kind === "noPassword" ? t("Částka bez hesla") : t("Denní limit")}
               />
             </span>
-            {!off && <span className="limit-field-unit">{symbol}</span>}
+            {!off && symbol !== "₿" && <span className="limit-field-unit">{symbol}</span>}
           </span>
-          <span className="limit-field-sats">{shownSats != null && btcRate !== null ? `≈ ${nf.format(shownSats)} sats` : ""}</span>
+          <span className="limit-field-sats">{shownSats != null && btcRate !== null ? withUnit(`≈ ${nf.format(shownSats)}`) : ""}</span>
         </label>
 
         {!off && (
@@ -210,7 +212,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
                 key={v}
                 type="button"
                 className={`limit-chip${typedOk && typed === v ? " is-on" : ""}`}
-                aria-label={`${nf.format(v)} ${symbol}`}
+                aria-label={btcRate === null ? withUnit(nf.format(v)) : `${nf.format(v)} ${symbol}`}
                 disabled={busy}
                 onClick={() => {
                   setText(typedNf.format(v));

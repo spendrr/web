@@ -131,6 +131,7 @@ import {
   TrashIcon,
 } from "./SettingsIcons";
 import { computeOverview, engineSnapshot, subscribeEngine, type EngineOverview } from "../lib/refreshEngine/runner";
+import { saveBtcSymbol, unitName, useBtcSymbol, withUnit } from "../lib/ui/unitSymbol";
 import "./InfoRow.css";
 
 // Two levels now. The root ("menu") is a signpost: fee widget, four section
@@ -750,6 +751,14 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
           <div className="settings-row-label">{t("Měna")}</div>
           <CurrencyToggle />
         </div>
+        <div className="settings-row settings-row--inline">
+          <span className="settings-item-text">
+            <span className="settings-row-label">{t("Symbol částek")}</span>
+            {/* Not through t(): it would turn "1 sat" into the symbol too. */}
+            <span className="settings-item-sub">₿1 = 1 sat</span>
+          </span>
+          <UnitSymbolToggle />
+        </div>
       </SettingsGroup>
 
       {isNotificationSupported() && (
@@ -874,6 +883,19 @@ function DesignVersionToggle() {
   );
 }
 
+
+function UnitSymbolToggle() {
+  const btc = useBtcSymbol();
+  return (
+    <div className="pill-toggle">
+      {[false, true].map((on) => (
+        <button key={String(on)} type="button" className={btc === on ? "active" : ""} aria-pressed={btc === on} onClick={() => saveBtcSymbol(on)}>
+          {unitName(on)}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const LANGUAGE_OPTIONS: { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
@@ -1615,7 +1637,7 @@ function CoinList({ vtxos, tipHeight }: { vtxos: readonly Vtxo[]; tipHeight: num
         {sorted.map((v) => (
           <button key={v.id} type="button" className="coin-row" onClick={() => setOpen((o) => (o === v.id ? null : v.id))}>
             <span className="coin-row-main">
-              <strong>{v.amountSats.toLocaleString(localeFor(lang))} sats</strong>
+              <strong>{withUnit(v.amountSats.toLocaleString(localeFor(lang)))}</strong>
               <span className="muted small">
                 {t(COIN_STATE[v.state.type])}
                 {" · "}
@@ -1852,7 +1874,7 @@ function VtxoConsolidate({
               </div>
               <div className="info-row">
                 <span>{t("Poplatek")}</span>
-                <strong>{feeEstimate.feeSats.toLocaleString(localeFor(lang))} sats</strong>
+                <strong>{withUnit(feeEstimate.feeSats.toLocaleString(localeFor(lang)))}</strong>
               </div>
             </div>
             {error && <p className="sht-error">{error}</p>}
@@ -1997,8 +2019,7 @@ function OnchainTxRows({ txs, tipHeight }: { txs: readonly WalletTransaction[]; 
                     <span className="muted small">{state}</span>
                   </span>
                   <strong className={tx.balanceChangeSats > 0 ? "coin-row-in" : undefined}>
-                    {tx.balanceChangeSats > 0 ? "+" : tx.balanceChangeSats < 0 ? "\u2212" : ""}
-                    {num(Math.abs(tx.balanceChangeSats))} sats
+                    {withUnit(`${tx.balanceChangeSats > 0 ? "+" : tx.balanceChangeSats < 0 ? "\u2212" : ""}${num(Math.abs(tx.balanceChangeSats))}`)}
                   </strong>
                 </span>
               </button>
@@ -2013,7 +2034,7 @@ function OnchainTxRows({ txs, tipHeight }: { txs: readonly WalletTransaction[]; 
                   {tx.onchainFeeSats !== undefined && (
                     <div className="info-row">
                       <span>{t("Poplatek")}</span>
-                      <strong>{num(tx.onchainFeeSats)} sats</strong>
+                      <strong>{withUnit(num(tx.onchainFeeSats))}</strong>
                     </div>
                   )}
                   <CopyRow label="Txid" value={tx.txid} />

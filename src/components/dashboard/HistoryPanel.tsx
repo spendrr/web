@@ -40,6 +40,8 @@ import {
   HistoryIconRing,
   ConfirmCheckIcon,
 } from "../dashboard/icons";
+import { useBtcSymbol, withUnit } from "../../lib/ui/unitSymbol";
+import { Sats } from "../ui/Sats";
 import { SheetCopyRow } from "../dashboard/CopyRow";
 import SheetClose from "../sheet/SheetClose";
 import { useChat } from "../../lib/chat/chatClient";
@@ -358,6 +360,7 @@ export const HistoryPanel = memo(function HistoryPanel({
 }) {
   const t = useT();
   const lang = useLang();
+  const btc = useBtcSymbol();
   const [selected, setSelected] = useState<Movement | null>(null);
   const { contacts } = useChat();
   const chatPayments = useChatPayments(history);
@@ -500,11 +503,10 @@ export const HistoryPanel = memo(function HistoryPanel({
     const amountEl = balanceHidden ? (
       <div className="amount amount-dots">• • • •</div>
     ) : failed ? (
-      attemptedSats !== 0 ? <div className="amount amount-failed">{signedSats(attemptedSats, lang)} sats</div> : null
+      attemptedSats !== 0 ? <div className="amount amount-failed">{withUnit(signedSats(attemptedSats, lang), btc)}</div> : null
     ) : (
       <div className={positive ? "amount positive" : "amount negative"}>
-        {signedSats(m.effectiveBalanceSats, lang)}
-        <span className="history-unit"> sats</span>
+        <Sats text={signedSats(m.effectiveBalanceSats, lang)} unitClass="history-unit" />
       </div>
     );
     const createdAt = new Date(m.createdAt);
@@ -919,14 +921,14 @@ function TxDetailModal({
       {m.offchainFeeSats > 0 ? (
         <div className="info-row">
           <span>{t("Poplatek")}</span>
-          <strong>{m.offchainFeeSats.toLocaleString(localeFor(lang))} sats</strong>
+          <strong>{withUnit(m.offchainFeeSats.toLocaleString(localeFor(lang)))}</strong>
         </div>
       ) : (
         isOnchainKind &&
         onchainDetail?.onchainFeeSats !== undefined && (
           <div className="info-row">
             <span>{t("Poplatek")}</span>
-            <strong>{onchainDetail.onchainFeeSats.toLocaleString(localeFor(lang))} sats</strong>
+            <strong>{withUnit(onchainDetail.onchainFeeSats.toLocaleString(localeFor(lang)))}</strong>
           </div>
         )
       )}
@@ -1020,6 +1022,7 @@ function TxDetailSheet({
   onPay?: (target: PayTarget) => void;
   onClose: () => void;
 }) {
+  const btc = useBtcSymbol();
   const t = useT();
   const lang = useLang();
   const { closing, closeThen } = useSheetClose();
@@ -1116,9 +1119,10 @@ function TxDetailSheet({
             <div className={`txd-amount ${failed ? "txd-amount--failed" : sats >= 0 ? "txd-amount--in" : "txd-amount--out"}${amountScaleClass(sats)}`}>
               <span className="txd-amount-num">
                 {sign}
+                {btc && "₿"}
                 {Math.abs(sats).toLocaleString(localeFor(lang))}
               </span>
-              <span className="txd-amount-unit">sats</span>
+              {!btc && <span className="txd-amount-unit">sats</span>}
             </div>
             {sats !== 0 && !failed && (
               <div className="balance-fiat txd-fiat">

@@ -87,6 +87,8 @@ import {
 } from "./SendPage";
 import { ScanIcon } from "../dashboard/icons";
 import { type ToastDetail } from "../dashboard/toastIsland";
+import { unitName, withUnit } from "../../lib/ui/unitSymbol";
+import { Sats } from "../ui/Sats";
 
 
 // Taps on Send this soon after a paste are ignored (a double tap on Paste).
@@ -307,7 +309,7 @@ function AmountInput({
           {rate !== null && (
             <div className="unit-toggle">
               <button type="button" className={unit === "sats" ? "active" : ""} onClick={() => switchUnit("sats")}>
-                sats
+                {unitName()}
               </button>
               <button type="button" className={unit === "fiat" ? "active" : ""} onClick={() => switchUnit("fiat")}>
                 {CURRENCY_SYMBOLS[currency]}
@@ -330,7 +332,7 @@ function AmountInput({
         />
       )}
       {unit === "fiat" && Number(sats) > 0 && (
-        <p className="muted small">≈ {Number(sats).toLocaleString(localeFor(lang))} sats</p>
+        <p className="muted small">{withUnit(`≈ ${Number(sats).toLocaleString(localeFor(lang))}`)}</p>
       )}
     </div>
   );
@@ -2343,7 +2345,7 @@ export function SendPanel({
           {invoiceHasAmount && invoiceAmountSats !== null ? (
             <div ref={amountBoxRef} className="sht-bigamount snd-fixed">
               <div className="sht-bigamount-sats">
-                {fmtSats(invoiceAmountSats)} <span className="sht-bigamount-unit">sats</span>
+                <Sats text={fmtSats(invoiceAmountSats)} unitClass="sht-bigamount-unit" />
               </div>
               {rate && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(invoiceAmountSats, rate), currency)}</div>}
               <p className="snd-tag">{t("Částka z faktury")}</p>

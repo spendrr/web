@@ -24,6 +24,7 @@ import Avatar from "./Avatar";
 import { ChatGlyph } from "./chat/ChatGlyph";
 import headerMarkInk from "../assets/header-mark-ink.png";
 import "./InstallAppSheet.css";
+import { btcSymbolOn, withUnit } from "../lib/ui/unitSymbol";
 
 // How long each scene runs; the Share scene has two taps and a sheet that grows.
 const STEP_MS = [3200, 4400, 3200, 3600];
@@ -522,8 +523,8 @@ function MiniHome() {
         <Avatar seed="spendrr28" size={40} />
       </span>
       <div className="ias-mini-balance">
-        <b>{n(21000)}</b>
-        <span>sats</span>
+        <b>{btcSymbolOn() ? withUnit(n(21000), true) : n(21000)}</b>
+        {!btcSymbolOn() && <span>sats</span>}
       </div>
       <div className="ias-mini-fiat">≈ 19,74 €</div>
       <div className="ias-mini-actions">
@@ -597,8 +598,8 @@ function MiniRow({ incoming = false, kind, at, amount }: { incoming?: boolean; k
         <i>{when}</i>
       </span>
       <b className={`ias-mini-amount${incoming ? " is-in" : ""}`}>
-        {amount}
-        <span> sats</span>
+        {btcSymbolOn() ? withUnit(amount, true) : amount}
+        {!btcSymbolOn() && <span> sats</span>}
       </b>
     </div>
   );

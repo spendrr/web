@@ -182,6 +182,7 @@ import { SendPanel } from "./dashboard/SendPanel";
 import { HistoryPanel, HistorySkeleton, ChatTxDetail } from "./dashboard/HistoryPanel";
 import "./Dashboard.css";
 import "../motion.css";
+import { useBtcSymbol, withUnit } from "../lib/ui/unitSymbol";
 
 type View = "home" | "receive" | "send" | "history";
 export type AppShortcut = "pay" | "scan" | "receive";
@@ -425,6 +426,7 @@ export default function Dashboard({
   const lang = useLang();
   // The v2 toggle, for the features still in beta below.
   const designVersion = useDesignVersion();
+  const btc = useBtcSymbol();
   // Send is a page of its own, like Receive (no balance card above it).
   const sendPage = useSendPage();
   // The wallet worker's spend limits, for the password threshold every send surface asks about.
@@ -2830,7 +2832,7 @@ export default function Dashboard({
                 <span className="toast-island-title">{toast.detail.title}</span>
                 <span className="toast-island-amount">
                   {toast.detail.direction === "in" ? "+" : "−"}
-                  {toast.detail.amountSats.toLocaleString(localeFor(lang))} sats
+                  {withUnit(toast.detail.amountSats.toLocaleString(localeFor(lang)), btc)}
                 </span>
               </span>
               {rates !== null && (
@@ -3011,12 +3013,13 @@ export default function Dashboard({
                         <>
                           <span className="balance-value">
                             <RollingDigits
-                              text={displayBalance.toLocaleString(localeFor(lang))}
+                              // The symbol is one more character of the number, so it scales and rolls with it.
+                              text={btc ? withUnit(displayBalance.toLocaleString(localeFor(lang)), true) : displayBalance.toLocaleString(localeFor(lang))}
                               animate={showBalanceBump}
                               direction={bumpDirection}
                             />
                           </span>
-                          <span className="balance-unit">sats</span>
+                          {!btc && <span className="balance-unit">sats</span>}
                         </>
                       )}
                     </div>
@@ -3034,7 +3037,7 @@ export default function Dashboard({
                             key={currency}
                             text={
                               effectivePrimary === "fiat"
-                                ? `${displayBalance.toLocaleString(localeFor(lang))} sats`
+                                ? withUnit(displayBalance.toLocaleString(localeFor(lang)), btc)
                                 : `≈ ${formatFiat(satsToFiat(displayBalance, lineRates[currency]), currency)}`
                             }
                             animate={showBalanceBump}

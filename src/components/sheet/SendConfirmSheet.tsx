@@ -15,6 +15,7 @@ import { decodeLnurlHost } from "../../lib/send/lnurl";
 import { formatFiat, formatFiatParts, satsToFiat } from "../../lib/price";
 import { Sheet, WaitingDots, useSheetClose } from "./PaySheet";
 import "./SendConfirmSheet.css";
+import { btcSymbolOn, withUnit } from "../../lib/ui/unitSymbol";
 
 // Paper plane with a speed trail. It stands still, also while the payment is on its way: the button says that.
 export function SendGlyph() {
@@ -213,7 +214,7 @@ export function SendConfirmSheet({
           {(feeSats !== null || feePending) && (
             <div className="sht-send-row">
               <span className="sht-send-label">{t("Poplatek")}</span>
-              <span className={`sht-send-value${feeSats === null ? " sht-send-value--wait" : ""}`}>{feeSats !== null ? `≈ ${fmt(feeSats)} sats` : <WaitingDots />}</span>
+              <span className={`sht-send-value${feeSats === null ? " sht-send-value--wait" : ""}`}>{feeSats !== null ? withUnit(`≈ ${fmt(feeSats)}`) : <WaitingDots />}</span>
             </div>
           )}
           {/* What actually leaves the wallet. On-chain only: there the fee is
@@ -222,7 +223,7 @@ export function SendConfirmSheet({
             <div className="sht-send-row sht-send-row--total">
               <span className="sht-send-label">{t("Celkem")}</span>
               <span className={`sht-send-value${feeSats === null ? " sht-send-value--wait" : ""}`}>
-                {feeSats !== null ? `≈ ${fmt(plan.amountSats + feeSats)} sats` : <WaitingDots />}
+                {feeSats !== null ? withUnit(`≈ ${fmt(plan.amountSats + feeSats)}`) : <WaitingDots />}
               </span>
             </div>
           )}
@@ -317,15 +318,15 @@ function SendAmount({
           {value}
           {!symbolFirst && <span className={unitClass}>{symbol}</span>}
         </div>
-        <div className="sht-send-fiat">{fmt(sats)} sats</div>
+        <div className="sht-send-fiat">{withUnit(fmt(sats))}</div>
       </div>
     );
   }
   return (
     <div className="sht-send-amount">
       <div className="sht-send-sats">
-        {fmt(sats)}
-        <span className="sht-send-unit">sats</span>
+        {btcSymbolOn() ? withUnit(fmt(sats), true) : fmt(sats)}
+        {!btcSymbolOn() && <span className="sht-send-unit">sats</span>}
       </div>
       {fiat !== null && <div className="sht-send-fiat">≈ {formatFiat(fiat, currency)}</div>}
     </div>

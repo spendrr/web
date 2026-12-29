@@ -377,7 +377,22 @@
   white-space: nowrap;
 }
 
-.sht-amount.is-over .sht-amount-unitlabel {
+/* "₿" before the number is one of its characters: same size, colour and spacing, not a label. The margin takes the
+   line's gap back. */
+.sht-amount-symbol {
+  margin-right: -0.18em;
+  font-family: var(--sans);
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+/* As the "0" of an empty field (::placeholder). */
+.sht-amount-symbol.is-empty {
+  color: var(--text-dim);
+  opacity: 0.45;
+}
+
+.sht-amount.is-over :is(.sht-amount-unitlabel, .sht-amount-symbol) {
   color: var(--danger);
 }
 

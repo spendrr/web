@@ -1,5 +1,6 @@
 // The one line under the balance (homeStatus.ts decides what is in it) and the sheet with the rest. The slot keeps its
 // height when it is empty, so Přijmout, the scanner and Odeslat are always where the thumb left them.
+import { withUnit } from "../lib/ui/unitSymbol";
 import { useEffect, useState, type ReactNode } from "react";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { HomeStatusItem } from "../lib/home/homeStatus";
@@ -91,7 +92,7 @@ export default function HomeStatus({
       case "backup":
         return { ...base, icon: <SeedEyeIcon />, title: t("Chybí záloha"), action: { label: t("Zálohovat"), run: actions.onBackup } };
       case "exit-done":
-        return { ...base, icon: <ExitIcon />, title: t("Nouzový exit dokončen"), side: i.amountSats ? `${num(i.amountSats)} sats` : undefined, open: actions.onExit };
+        return { ...base, icon: <ExitIcon />, title: t("Nouzový exit dokončen"), side: i.amountSats ? withUnit(num(i.amountSats)) : undefined, open: actions.onExit };
       case "exit-onchain": {
         const confirmed = i.amountSats ?? 0;
         const pending = i.pendingSats ?? 0;
@@ -99,7 +100,7 @@ export default function HomeStatus({
           ...base,
           icon: <OnchainIcon />,
           title: tf(t(copy.exitNeedsFees ? "On-chain na poplatky: {amount}" : "On-chain navíc: {amount}"), {
-            amount: `${num(confirmed || pending)} sats`,
+            amount: withUnit(num(confirmed || pending)),
           }),
           // Unconfirmed money pays no fee yet.
           side: !pending ? undefined : confirmed ? tf(t("{amount} čeká"), { amount: num(pending) }) : t("nepotvrzeno"),

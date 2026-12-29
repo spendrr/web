@@ -26,6 +26,7 @@ import { TruncatedAddress } from "./TruncatedAddress";
 import { OnchainIcon } from "./dashboard/icons";
 import "./ActionMenu.css";
 import "./ReceiveScreen.css";
+import { Sats } from "./ui/Sats";
 
 // "ln" is the Lightning address, "lightning" an invoice from this wallet.
 export type ReceiveFormat = "ln" | "ark" | "lightning" | "onchain";
@@ -438,7 +439,7 @@ export default function ReceiveScreen({
             amount step with the same amount and note. */}
         <button type="button" className="sht-bigamount rcv-amount" onClick={onCancelInvoice} title={t("Změnit částku")}>
           <span className="sht-bigamount-sats">
-            {fmt(sats)} <span className="sht-bigamount-unit">sats</span>
+            <Sats text={fmt(sats)} unitClass="sht-bigamount-unit" />
           </span>
           {sub && <span className="rcv-invoice-sub">{sub}</span>}
         </button>

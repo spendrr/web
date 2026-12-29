@@ -13,6 +13,7 @@ import { hapticTap } from "../../lib/ui/haptics";
 // Receive's chip, address and button-row classes are reused here.
 import "../ReceiveScreen.css";
 import "./SendPage.css";
+import { unitName } from "../../lib/ui/unitSymbol";
 
 // Lucide (ISC, https://lucide.dev), lucide-static 1.83.0, 24 grid, 2 line. The
 // icon says what the recipient is, not which network carries the payment.
@@ -549,7 +550,7 @@ export function BigAmountInput({
   return (
     <AmountLine
       shown={shown}
-      unitLabel={unit === "sats" ? "sats" : CURRENCY_SYMBOLS[currency]}
+      unitLabel={unit === "sats" ? unitName() : CURRENCY_SYMBOLS[currency]}
       other={other}
       onSwitch={rate ? switchUnit : undefined}
       onText={setText}

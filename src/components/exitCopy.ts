@@ -4,13 +4,14 @@
 import { blocksToApproxDuration } from "../lib/ui/blocks";
 import { localeFor, tf, type Lang } from "../lib/i18n";
 import type { ExitCoinView, ExitOverview } from "../lib/exit/exitModel";
+import { withUnit } from "../lib/ui/unitSymbol";
 import type { ExitActionErrorCode } from "../lib/exit/exitActions";
 import type { ExitTracker } from "../lib/exit/useExitTracker";
 
 type T = (s: string) => string;
 
 export function formatSats(n: number, lang: Lang): string {
-  return `${n.toLocaleString(localeFor(lang))} sats`;
+  return withUnit(n.toLocaleString(localeFor(lang)));
 }
 
 // Czech count forms: 1, 2 to 4, and the rest (0, 5+).

@@ -99,6 +99,13 @@
   font-weight: 600;
   color: var(--text-dim);
 }
+/* "₿" is one more character of the typed number (sats typed while no price is known). */
+.limit-field-symbol {
+  margin-right: calc(-8px - var(--amount-size, 40px) * 0.1);
+  font-size: var(--amount-size, 40px);
+  font-weight: 600;
+  color: var(--text-h);
+}
 .limit-field-sats {
   flex: none;
   margin-left: auto;

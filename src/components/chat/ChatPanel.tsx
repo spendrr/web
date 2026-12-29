@@ -71,6 +71,8 @@ import ChatPaySheet, { type PaySheetMode } from "./ChatPaySheet";
 import { displayName } from "../../lib/chat/contactName";
 import ContactSheet, { ContactAvatar, VerifiedMark } from "./ContactSheet";
 import "./Chat.css";
+import { withUnit } from "../../lib/ui/unitSymbol";
+import { Sats } from "../ui/Sats";
 
 type SheetState = {
   contact: Contact;
@@ -508,7 +510,7 @@ export default function ChatPanel({
           <div className="cht-callout" key={s.id}>
             <ContactAvatar contact={chat.contacts[s.peer]} pubkey={s.peer} size={28} />
             <span>
-              {displayName(chat.contacts[s.peer], s.peer)} · <b className="cht-num">{fmt.sats(s.sats)} sats</b>
+              {displayName(chat.contacts[s.peer], s.peer)} · <b className="cht-num">{withUnit(fmt.sats(s.sats))}</b>
             </span>
             <button
               type="button"
@@ -680,8 +682,8 @@ function Suggestion({ name, address, onOpen }: { name: string; address: string; 
 function previewOf(m: StoredMessage, t: (s: string) => string, sats: (n: number) => string): string {
   if (m.delivery === "failed") return t("Neodesláno");
   const p = m.payload;
-  if (p?.t === "payment") return `${m.outgoing ? t("Posláno") : t("Platba")} ${sats(p.sats)} sats`;
-  if (p?.t === "request") return `${t("Žádost")} ${sats(p.sats)} sats`;
+  if (p?.t === "payment") return `${m.outgoing ? t("Posláno") : t("Platba")} ${withUnit(sats(p.sats))}`;
+  if (p?.t === "request") return `${t("Žádost")} ${withUnit(sats(p.sats))}`;
   if (p) return m.text;
   if (m.photo) return m.outgoing ? `${t("Ty")}: ${t("Fotka")}` : t("Fotka");
   return m.outgoing ? `${t("Ty")}: ${m.text}` : m.text;
@@ -1294,7 +1296,7 @@ function Conversation({
         <div className="cht-schedules">
           {schedules.map((s) => (
             <span key={s.id} className="cht-schedule">
-              {s.kind === "send" ? t("Posílám") : t("Platím")} <b className="cht-num">{fmt.sats(s.sats)} sats</b>{" "}
+              {s.kind === "send" ? t("Posílám") : t("Platím")} <b className="cht-num">{withUnit(fmt.sats(s.sats))}</b>{" "}
               {describeIntervalT(s.every, t)}
               <button
                 type="button"
@@ -1680,7 +1682,7 @@ function Bubble({
       <>
         <span className="cht-money-label">{m.outgoing ? t("Posláno") : t("Platba")}</span>
         <span className="cht-money-amount">
-          {fmt(p.sats)} <small>sats</small>
+          <Sats text={fmt(p.sats)} unitClass="cht-unit" />
         </span>
         {note}
         {!m.outgoing && linked && <span className={`cht-tag is-ok${linkedAtMount ? "" : " is-fresh"}`}>{t("Přijato")}</span>}
@@ -1693,7 +1695,7 @@ function Bubble({
           {p.every ? tf(t("Žádost {when}"), { when: describeIntervalT(p.every, t) }) : t("Žádost")}
         </span>
         <span className="cht-money-amount">
-          {fmt(p.sats)} <small>sats</small>
+          <Sats text={fmt(p.sats)} unitClass="cht-unit" />
         </span>
         {note}
         {!m.outgoing && canAct && !p.every && (
@@ -2071,7 +2073,7 @@ function LinkCard({ seg, fmt, onOpen }: { seg: LinkSegment; fmt: (n: number) => 
         <span className="cht-linkcard-kind">{kind}</span>
         {sats !== undefined && (
           <b className="cht-num">
-            {fmt(sats)} <small>sats</small>
+            <Sats text={fmt(sats)} unitClass="cht-unit" />
           </b>
         )}
       </span>

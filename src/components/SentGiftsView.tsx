@@ -3,6 +3,7 @@ import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import { isDone, type GiftRowStatus, type ScanExpiry } from "../lib/gift/giftScan";
 import { Chevron } from "./ui/glyphs";
 import "./SentGiftsView.css";
+import { withUnit } from "../lib/ui/unitSymbol";
 
 export interface GiftRowData {
   id: string;
@@ -73,7 +74,7 @@ export default function SentGiftsView({
             const isOpen = expanded === r.id;
             const head = (
               <>
-                <span className="sgv-amount">{num.format(r.amountSats)} sats</span>
+                <span className="sgv-amount">{withUnit(num.format(r.amountSats))}</span>
                 <span className={`sgv-status sgv-status--${r.status}`}>{LABEL[r.status]}</span>
               </>
             );
@@ -122,7 +123,7 @@ export default function SentGiftsView({
             {done.map((r) => (
               <div className="sgv-done-row" key={r.id}>
                 <span>
-                  {day(r.createdAt)} · {num.format(r.amountSats)} sats
+                  {day(r.createdAt)} · {withUnit(num.format(r.amountSats))}
                 </span>
                 <span className={`sgv-status sgv-status--${r.status}`}>{LABEL[r.status]}</span>
               </div>

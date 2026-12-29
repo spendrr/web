@@ -698,7 +698,7 @@ button.cht-linkcard:is(:hover, :active):not(:disabled) {
   font-weight: 700;
 }
 
-.cht-linkcard-main b small {
+.cht-linkcard-main b .cht-unit {
   font-size: 12px;
   font-weight: 600;
 }
@@ -1279,7 +1279,7 @@ button.cht-retry:hover {
   line-height: 1.15;
 }
 
-.cht-money-amount small {
+.cht-money-amount .cht-unit {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0;
@@ -1614,7 +1614,7 @@ input.cht-pay-note:focus {
   color: var(--text-h);
 }
 
-.cht-fixed-amount span {
+.cht-fixed-amount .cht-unit {
   font-size: 18px;
   letter-spacing: 0;
 }

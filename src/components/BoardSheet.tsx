@@ -22,6 +22,7 @@ import {
   useSheetClose,
 } from "./sheet/PaySheet";
 import "./ExitSheet.css";
+import { withUnit } from "../lib/ui/unitSymbol";
 
 export default function BoardSheet({
   wallet,
@@ -90,7 +91,7 @@ export default function BoardSheet({
   const close = () => {
     if (!busy) closeThen(onClose);
   };
-  const fmt = (n: number) => `${n.toLocaleString(localeFor(lang))} sats`;
+  const fmt = (n: number) => withUnit(n.toLocaleString(localeFor(lang)));
   const skeleton = <span className="ex-skeleton" aria-label={t("Načítám…")} />;
 
   return (

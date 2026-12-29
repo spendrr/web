@@ -23,6 +23,7 @@ const CONTENT_TYPES: Record<string, string> = {
   css: 'text/css; charset=utf-8',
   wasm: 'application/wasm',
   woff2: 'font/woff2',
+  ttf: 'font/ttf',
   png: 'image/png',
   svg: 'image/svg+xml',
   json: 'application/json',
@@ -71,7 +72,7 @@ export function collectSwBuild(dir: string): SwBuild {
     '/fetch-guard.js',
     // The tip page's own chunks are not part of the wallet.
     ...list('assets', (f) => !f.startsWith('tip-')),
-    ...list('fonts', (f) => f.endsWith('.woff2')),
+    ...list('fonts', (f) => /\.(woff2|ttf)$/.test(f)),
   ]
   const headersFile = readFileSync(join(dir, '_headers'), 'utf8')
   const headers: Record<string, string>[] = []
