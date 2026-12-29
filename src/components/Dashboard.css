@@ -292,6 +292,7 @@
   gap: 10px;
   /* Every balance starts at 0.75; the 1M step compounds from it and 100k shrinks nothing. */
   --balance-scale: 0.75;
+  --balance-size: clamp(56px, 21vw, 92px);
   /* Pinned to the tallest possible rendering (scale 1, i.e. unscaled) so
      the row's own height never depends on --balance-scale or on subtle
      baseline differences the rolling-digit markup introduces (an
@@ -315,7 +316,7 @@
      in normal flow. nowrap forces any transient overflow to clip
      horizontally (inert until the shrink transition catches up) instead of
      growing vertically. */
-  min-height: calc(clamp(56px, 21vw, 92px) * var(--balance-scale));
+  min-height: calc(var(--balance-size) * var(--balance-scale));
   /* Follows the headline's font-size glide so the fiat line closes up with
      the shrinking number instead of keeping the unscaled row height. */
   transition: min-height 0.52s cubic-bezier(0.22, 1, 0.36, 1);
@@ -344,7 +345,7 @@
 }
 
 .balance-value {
-  font-size: calc(clamp(56px, 21vw, 92px) * var(--balance-scale));
+  font-size: calc(var(--balance-size) * var(--balance-scale));
   font-weight: 800;
   font-family: var(--sans);
   /* Space Grotesk's tabular "1" has a foot, which at this size reads as a
@@ -503,7 +504,7 @@
   display: block;
   width: 162px;
   /* The headline's own height (.balance-main). */
-  height: calc(clamp(56px, 21vw, 92px) * var(--balance-scale));
+  height: calc(var(--balance-size) * var(--balance-scale));
   border-radius: 10px;
   background: linear-gradient(90deg, var(--surface-2) 25%, var(--border-soft) 37%, var(--surface-2) 63%);
   background-size: 400% 100%;
@@ -2665,6 +2666,11 @@ button.qr-torch-a11y {
     padding: 32px 4px;
     overflow-y: auto;
     scrollbar-width: none;
+  }
+
+  /* The column is as wide as a phone, so the balance is as large as on one, not as the window would make it. */
+  .is-wide .balance-main {
+    --balance-size: 82px;
   }
 
   .is-wide .page-pane {
