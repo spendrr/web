@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WalletClient } from "../src/lib/wallet/bark";
-import { NAME_TOUCH_INTERVAL_MS, getCachedName, maybeTouchName, setCachedName, setHasHandle } from "../src/lib/names/nameTouch";
+import { NAME_TOUCH_INTERVAL_MS, getCachedName, hasHandleFlag, maybeTouchName, setCachedName, setHasHandle } from "../src/lib/names/nameTouch";
 
 function fakeStorage(): Storage {
   const m = new Map<string, string>();
@@ -136,5 +136,32 @@ describe("cached name", () => {
     serverSays(404, { status: "none" });
     await maybeTouchName(wallet, s, 1_000_000_000_000 + NAME_TOUCH_INTERVAL_MS + 1);
     expect(getCachedName("ark1wallet", s)).toBeNull();
+  });
+});
+
+describe("a name found after a restore", () => {
+  const mine = { name: "pavel", address: "ark1x", lnAddress: false };
+
+  it("counts as having one, whoever found it", () => {
+    const s = fakeStorage();
+    expect(hasHandleFlag(s)).toBe(false);
+    setCachedName("ark1x", mine, s);
+    expect(hasHandleFlag(s)).toBe(true);
+  });
+
+  it("counts on a phone that kept the name without the flag, and is touched there", async () => {
+    const s = fakeStorage();
+    s.setItem("btc-wallet-my-name", JSON.stringify({ wallet: "ark1x", ...mine }));
+    expect(hasHandleFlag(s)).toBe(true);
+    const f = serverSays(200, mine);
+    await maybeTouchName(wallet, s, 5_000_000_000);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("is gone with the name", () => {
+    const s = fakeStorage();
+    setCachedName("ark1x", mine, s);
+    setHasHandle(false, s);
+    expect(hasHandleFlag(s)).toBe(false);
   });
 });

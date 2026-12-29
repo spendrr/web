@@ -6,9 +6,8 @@
 // would never make one. So while a wallet has a name, the app reads it back
 // about once a week on its own, which is all the registry needs.
 //
-// The flag lives in localStorage and is set by the profile screen when a name
-// is registered or found. It is per browser, not per wallet: after a wallet
-// reset the stale flag costs one extra call that finds no name and clears it.
+// The flag lives in localStorage, per browser, and is set when a name is
+// registered or found, whoever looked (setCachedName).
 import type { WalletClient } from "../wallet/bark";
 import { fetchMyName } from "./names";
 import { AVATAR_PUBLIC_ENGINE } from "./avatarKey";
@@ -23,7 +22,8 @@ export const NAME_TOUCH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function hasHandleFlag(storage: Storage = localStorage): boolean {
   try {
-    return storage.getItem(HAS_KEY) === "1";
+    // A remembered name counts too: up to 1.0.0 a restored wallet kept the name and never got the flag.
+    return storage.getItem(HAS_KEY) === "1" || storage.getItem(MY_NAME_KEY) !== null;
   } catch {
     return false;
   }
@@ -83,6 +83,9 @@ export function getCachedName(walletAddress: string, storage: Storage = localSto
 }
 
 export function setCachedName(walletAddress: string, mine: CachedName | null, storage: Storage = localStorage): void {
+  // Whoever finds the name first after a restore: without the flag nothing that runs for someone with a name would
+  // start, and the others would see a remembered name and not look again.
+  if (mine) setHasHandle(true, storage);
   try {
     if (mine) storage.setItem(MY_NAME_KEY, JSON.stringify({ wallet: walletAddress, ...mine }));
     else storage.removeItem(MY_NAME_KEY);
@@ -112,7 +115,7 @@ export async function maybeTouchName(
   now: number = Date.now(),
 ): Promise<void> {
   try {
-    if (storage.getItem(HAS_KEY) !== "1") return;
+    if (!hasHandleFlag(storage)) return;
     const last = Number(storage.getItem(TOUCHED_KEY));
     if (Number.isFinite(last) && last > 0 && now - last < NAME_TOUCH_INTERVAL_MS) return;
     const mine = await fetchMyName(wallet, { fresh: true });
