@@ -10,7 +10,7 @@ describe("escapeHtml", () => {
 describe("profileMeta", () => {
   it("names the profile and links to the same spelling people share", () => {
     const m = profileMeta("pavel", "https://spendrr.app");
-    expect(m.title).toBe("@pavel na Spendrr");
+    expect(m.title).toBe("@pavel on Spendrr");
     expect(m.url).toBe("https://spendrr.app/@pavel");
     expect(m.description).toContain("@pavel");
     expect(m.image).toBe("https://spendrr.app/icon-512.png");

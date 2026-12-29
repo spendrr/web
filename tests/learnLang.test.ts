@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
-function run(languages: string[] | undefined, search = "", language?: string): string[] {
+function run(languages: string[] | undefined, search = "", language?: string, pathname = "/learn"): string[] {
   const moves: string[] = [];
   runInNewContext(readFileSync("public/learn-lang.js", "utf8"), {
-    window: { location: { search, replace: (to: string) => moves.push(to) } },
+    window: { location: { pathname, search, replace: (to: string) => moves.push(to) } },
     navigator: { languages, language },
     RegExp,
     String,
@@ -35,6 +35,17 @@ describe("learn-lang.js", () => {
     expect(run(["de-DE", "en"])).toEqual(["/learn/en"]);
     expect(run(["en-US", "cs"])).toEqual(["/learn/en"]);
     expect(run(undefined, "", "fr")).toEqual(["/learn/en"]);
+  });
+
+  it("sends the terms and privacy pages to their English twins", () => {
+    expect(run(["en-US"], "", undefined, "/terms")).toEqual(["/terms/en"]);
+    expect(run(["de"], "", undefined, "/privacy.html")).toEqual(["/privacy/en"]);
+    expect(run(["en-US"], "?lang=cs", undefined, "/terms")).toEqual([]);
+    expect(run(["cs"], "", undefined, "/privacy")).toEqual([]);
+  });
+
+  it("does nothing on a page it does not know", () => {
+    expect(run(["en-US"], "", undefined, "/somewhere")).toEqual([]);
   });
 
   it("stays when the reader asked for Czech with ?lang=cs", () => {

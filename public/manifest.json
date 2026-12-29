@@ -1,7 +1,7 @@
 {
   "name": "Spendrr",
   "short_name": "Spendrr",
-  "description": "Non-custodial Bitcoin peněženka nad Ark protokolem (mainnet)",
+  "description": "Non-custodial Bitcoin wallet on the Ark protocol (mainnet)",
   "start_url": "/",
   "display": "standalone",
   "shortcuts": [

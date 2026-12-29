@@ -21,7 +21,7 @@ export interface ExpiryCopy {
   // (public/sw-chat.js).
   payment: string;
   paymentNoAmount: string;
-  chat: { message: string; payment: string; request: string; schedule: string; reply: string };
+  chat: { message: string; payment: string; request: string; schedule: string; reply: string; remind: string; due: string };
 }
 
 export function expiryCopy(t: (s: string) => string, locale: string, baselinePriceUsd?: number): ExpiryCopy {
@@ -41,6 +41,8 @@ export function expiryCopy(t: (s: string) => string, locale: string, baselinePri
       request: t("Žádost"),
       schedule: t("Opakovaná platba"),
       reply: t("Odpověď na žádost"),
+      remind: t("Zaplatit"),
+      due: t("Platba je splatná"),
     },
   };
 }

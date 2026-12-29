@@ -103,14 +103,14 @@ describe("GET /api/lnurlp/<name>/cb", () => {
   it("an unknown name does not reach a Durable Object once the source is over its limit", async () => {
     const t = makeEnv({ lnurlBudget: 0 });
     const res = await get(t.env, `/api/lnurlp/nobody/cb?${AMOUNT}`);
-    expect(await reason(res)).toBe("Příliš mnoho požadavků.");
+    expect(await reason(res)).toBe("Too many requests.");
     expect(t.registryCalls).toHaveLength(0);
   });
 
   it("a bad amount is refused before any Durable Object is asked", async () => {
     const t = makeEnv({ names: { pavel: ENABLED } });
     const res = await get(t.env, "/api/lnurlp/pavel/cb?amount=abc");
-    expect(await reason(res)).toBe("Neplatná částka.");
+    expect(await reason(res)).toBe("Invalid amount.");
     expect(t.registryCalls).toHaveLength(0);
   });
 
@@ -123,7 +123,7 @@ describe("GET /api/lnurlp/<name>/cb", () => {
   it("100 callbacks for a name that does not exist cost at most one Durable Object request", async () => {
     const t = makeEnv();
     for (let i = 0; i < 100; i++) {
-      expect(await reason(await get(t.env, `/api/lnurlp/nobody/cb?${AMOUNT}`))).toBe("Tato Lightning adresa není dostupná.");
+      expect(await reason(await get(t.env, `/api/lnurlp/nobody/cb?${AMOUNT}`))).toBe("This Lightning address is unavailable.");
     }
     expect(t.registryCalls.length).toBeLessThanOrEqual(1);
     expect(t.registryCalls.some((c) => c.path === "/ln-address/target")).toBe(false);
@@ -139,7 +139,7 @@ describe("GET /api/lnurlp/<name>/cb", () => {
     const t = makeEnv({ names: { pavel: ENABLED } });
     const res = await get(t.env, `/api/lnurlp/pavel/cb?${AMOUNT}`);
     // the fake ledger answers "killed", which the handler reports as unavailable
-    expect(await reason(res)).toBe("Dočasně nedostupné.");
+    expect(await reason(res)).toBe("Temporarily unavailable.");
     expect(t.registryCalls.some((c) => c.path === "/ln-address/target")).toBe(true);
     expect(t.ledgerCalls.map((c) => c.path)).toEqual(["/precheck"]);
   });
@@ -164,12 +164,12 @@ describe("GET /.well-known/lnurlp/<name>", () => {
 
   it("a name without the Lightning address is not available", async () => {
     const t = makeEnv({ names: { pavel: { address: "ark1q", lnAddress: false } } });
-    expect(await reason(await get(t.env, "/.well-known/lnurlp/pavel"))).toBe("Tato Lightning adresa není dostupná.");
+    expect(await reason(await get(t.env, "/.well-known/lnurlp/pavel"))).toBe("This Lightning address is unavailable.");
   });
 
   it("a refused miss says too many requests", async () => {
     const t = makeEnv({ missBudget: 0 });
-    expect(await reason(await get(t.env, "/.well-known/lnurlp/pavel"))).toBe("Příliš mnoho požadavků.");
+    expect(await reason(await get(t.env, "/.well-known/lnurlp/pavel"))).toBe("Too many requests.");
     expect(t.registryCalls).toHaveLength(0);
   });
 });
@@ -178,7 +178,7 @@ describe("GET /api/lnurlp/verify/<hash>", () => {
   it("50 polls for a hash the ledger does not know cost one Durable Object request", async () => {
     const t = makeEnv();
     for (let i = 0; i < 50; i++) {
-      expect(await reason(await get(t.env, `/api/lnurlp/verify/${HASH}`))).toBe("Faktura nenalezena.");
+      expect(await reason(await get(t.env, `/api/lnurlp/verify/${HASH}`))).toBe("Invoice not found.");
     }
     expect(t.ledgerCalls).toHaveLength(1);
   });

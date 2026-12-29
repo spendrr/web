@@ -71,6 +71,11 @@ export function localeFor(lang: Lang): string {
   return lang === "en" ? "en-US" : "cs-CZ";
 }
 
+// The locale of the language the UI is in right now, for code that formats outside a component.
+export function currentLocale(): string {
+  return localeFor(current);
+}
+
 // English translations, keyed by the Czech source string.
 const DICT: Record<string, string> = {
   // App.tsx
@@ -519,6 +524,7 @@ const DICT: Record<string, string> = {
   "Dnes": "Today",
   "Včera": "Yesterday",
   "{n} transakce": "{n} transactions",
+  "1 transakce": "1 transaction",
   "Čeká na potvrzení": "Awaiting confirmation",
   "Nepotvrzeno": "Unconfirmed",
   "Potvrzeno": "Confirmed",
@@ -993,6 +999,7 @@ const DICT: Record<string, string> = {
   "Zkopírovat heslo": "Copy password",
   "Zkopírováno": "Copied",
   "Spendrr: pokladna": "Spendrr: till",
+  "Spendrr: poslat bitcoin": "Spendrr: send bitcoin",
   "Nelze zkopírovat": "Could not copy",
   "Přispět": "Donate",
   "Donate stránka": "Donate page",
@@ -1154,6 +1161,8 @@ const DICT: Record<string, string> = {
   "Přidat položku": "Add item",
   "Smazat": "Delete",
   "Zaplatit": "Pay",
+  "Přerušeno (appka byla zavřena)": "Interrupted (the app was closed)",
+  "Platba je splatná": "Payment due",
   "Uložit": "Save",
   "Upravit ceník": "Edit price list",
   "Ceník": "Price list",
@@ -2367,6 +2376,8 @@ const DICT: Record<string, string> = {
   "ArkInfo není k dispozici": "ArkInfo is not available",
   "Ověření proběhlo, ale zařízení nevrátilo očekávaný klíč. Zkus to prosím znovu.":
     "Verified, but the device did not return the expected key. Please try again.",
+  "Tenhle prohlížeč na tomhle zařízení odemykání otiskem nepodporuje (chybí podpora PRF). Zkus jiný prohlížeč, třeba Safari, nebo zůstaň u hesla.":
+    "This browser does not support fingerprint unlock on this device (no PRF support). Try another browser, such as Safari, or stay with the password.",
   "Ověření bylo zrušeno nebo vypršelo. Zkus to prosím znovu.": "Verification was cancelled or timed out. Please try again.",
   "Ověření otiskem trvalo příliš dlouho a bylo zrušeno. Zkus to prosím znovu.":
     "Fingerprint verification took too long and was cancelled. Please try again.",

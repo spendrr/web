@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import Avatar from "../components/Avatar";
 import { useCopyLink } from "../components/sheet/ShareLink";
 import type { FiatCurrency } from "../lib/currency";
-import { tf, useT } from "../lib/i18n";
+import { currentLocale, getLang, tf, useLang, useT } from "../lib/i18n";
 import { NAME_DOMAIN } from "../lib/names/handle";
 import { payName } from "./path";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
@@ -155,6 +155,11 @@ function Primary({ children, plain = false, ...rest }: ButtonHTMLAttributes<HTML
 
 export default function TipPage({ name }: { name: string }) {
   const t = useT();
+  const lang = useLang();
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = t("Spendrr: poslat bitcoin");
+  }, [lang, t]);
   // Set by the flow while an invoice is open: the card then offers a way back.
   // A function passed straight to setState would be run as an updater, so it is wrapped.
   const [back, setBack] = useState<(() => void) | null>(null);
@@ -331,7 +336,7 @@ function Flow({
     sats === null
       ? null
       : activeUnit !== "sat"
-        ? `≈ ${sats.toLocaleString("cs-CZ")} sat`
+        ? `≈ ${sats.toLocaleString(currentLocale())} sat`
         : rates
           ? `≈ ${formatFiat(satsToFiat(sats, rates[lastFiat]), lastFiat)}`
           : null;
@@ -354,7 +359,7 @@ function Flow({
     const r = await requestTipInvoice(payAs, shown.sats, ctl.signal, shown.note || undefined);
     if (ctl.signal.aborted) return;
     if (!r.ok) {
-      setError(r.reason ?? t("Fakturu se nepodařilo vytvořit."));
+      setError(t(r.reason ?? "Fakturu se nepodařilo vytvořit."));
       setStep({ kind: "pick" });
       return;
     }
@@ -380,7 +385,7 @@ function Flow({
   // The allowed range in the unit the visitor is typing, not always in sats.
   const rangeText =
     activeUnit === "sat" || !rates
-      ? `${TIP_MIN_SATS.toLocaleString("cs-CZ")} ${t("až")} ${TIP_MAX_SATS.toLocaleString("cs-CZ")} sat`
+      ? `${TIP_MIN_SATS.toLocaleString(currentLocale())} ${t("až")} ${TIP_MAX_SATS.toLocaleString(currentLocale())} sat`
       : `${formatFiat(satsToFiat(TIP_MIN_SATS, rates[activeUnit]), activeUnit)} ${t("až")} ${formatFiat(
           satsToFiat(TIP_MAX_SATS, rates[activeUnit]),
           activeUnit,
@@ -491,7 +496,7 @@ function Flow({
                   setError(null);
                 }}
               >
-                {Number(p).toLocaleString("cs-CZ")}
+                {Number(p).toLocaleString(currentLocale())}
                 {activeUnit !== "sat" && ` ${SYMBOL[activeUnit]}`}
               </button>
             ))}
@@ -538,8 +543,13 @@ function Flow({
   );
 }
 
+// A typed fiat amount as shown: the Czech comma only in Czech.
+function shownDecimal(value: string): string {
+  return getLang() === "cs" ? value.replace(".", ",") : value;
+}
+
 function ShownAmount({ shown }: { shown: Shown }) {
-  const value = shown.unit !== "sat" ? shown.value.replace(".", ",") : shown.sats.toLocaleString("cs-CZ");
+  const value = shown.unit !== "sat" ? shownDecimal(shown.value) : shown.sats.toLocaleString(currentLocale());
   return (
     <div className="tn-shown">
       <p className="tn-shown-main">
@@ -557,7 +567,7 @@ function EndDetails({ shown }: { shown: Shown }) {
   return (
     <>
       <p className="tn-end-amount">
-        {shown.unit === "sat" ? shown.sats.toLocaleString("cs-CZ") : shown.value.replace(".", ",")} {unitLabel(shown.unit)}
+        {shown.unit === "sat" ? shown.sats.toLocaleString(currentLocale()) : shownDecimal(shown.value)} {unitLabel(shown.unit)}
         {shown.alt && <span className="tn-end-alt">{shown.alt}</span>}
       </p>
       {shown.note && <p className="tn-quote">„{shown.note}“</p>}

@@ -27,11 +27,14 @@ describe("readTipResponse", () => {
     expect(other.ok && other.invoice.verify).toBeNull();
     expect(path.ok && path.invoice.verify).toBeNull();
   });
-  it("surfaces the worker's reason", () => {
-    expect(readTipResponse({ status: "ERROR", reason: "Dočasně nedostupné." }, origin)).toEqual({
+  it("surfaces the worker's reason as an i18n key", () => {
+    expect(readTipResponse({ status: "ERROR", reason: "Temporarily unavailable." }, origin)).toEqual({
       ok: false,
       reason: "Dočasně nedostupné.",
     });
+  });
+  it("shows no reason it does not know", () => {
+    expect(readTipResponse({ status: "ERROR", reason: "<script>alert(1)</script>" }, origin)).toEqual({ ok: false, reason: null });
   });
   it("rejects a non-invoice", () => {
     expect(readTipResponse({ pr: "hello" }, origin)).toEqual({ ok: false, reason: null });

@@ -2,6 +2,7 @@
 // slow fetch never blocks anything, the fiat line just doesn't show.
 
 import type { FiatCurrency } from "./currency";
+import { currentLocale } from "./i18n";
 import { historyMaxAgeMs, publicHistoryUrl, readPublicCopy } from "./publicData";
 import { isChartPoints } from "./publicHistory";
 
@@ -224,16 +225,27 @@ export async function fetchBtcPriceHistory(currency: FiatCurrency, range: PriceR
   return promise;
 }
 
+const fiatFormatters = new Map<string, Intl.NumberFormat>();
+
+// One formatter per locale and currency: the UI language decides the separators and where the symbol goes
+// ("1 234,56 €" in Czech, "€1,234.56" in English).
 function fiatFormatter(currency: FiatCurrency): Intl.NumberFormat {
-  return new Intl.NumberFormat("cs-CZ", {
-    style: "currency",
-    currency: currency.toUpperCase(),
-    // Without this, Intl renders USD as "US$" under the cs-CZ locale (it
-    // disambiguates from other dollar currencies by default) instead of the
-    // plain "$" people actually expect.
-    currencyDisplay: "narrowSymbol",
-    maximumFractionDigits: currency === "czk" ? 0 : 2,
-  });
+  const locale = currentLocale();
+  const key = `${locale}:${currency}`;
+  let f = fiatFormatters.get(key);
+  if (!f) {
+    f = new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: currency.toUpperCase(),
+      // Without this, Intl renders USD as "US$" under the cs-CZ locale (it
+      // disambiguates from other dollar currencies by default) instead of the
+      // plain "$" people actually expect.
+      currencyDisplay: "narrowSymbol",
+      maximumFractionDigits: currency === "czk" ? 0 : 2,
+    });
+    fiatFormatters.set(key, f);
+  }
+  return f;
 }
 
 export function formatFiat(amount: number, currency: FiatCurrency): string {

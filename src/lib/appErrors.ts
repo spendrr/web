@@ -147,6 +147,7 @@ const KNOWN: KnownError[] = [
 
 // Czech letters that don't occur in English: an error carrying them was
 // written by this app (a Czech sentence thrown on purpose), not by the SDK.
+const TRAILING_HINT = /^(.+?)\s(\[[^\]\n]{1,120}\])$/;
 const CZECH_LETTERS = /[ěščřžýáíéůúťďňĚŠČŘŽÝÁÍÉŮÚŤĎŇ]/;
 const APP_KEYS = new Set(Object.keys(__I18N_DICT));
 const APP_VALUES = new Set(Object.values(__I18N_DICT));
@@ -171,6 +172,9 @@ export function describeError(e: unknown, t: T, lang: Lang): DescribedError {
   // KNOWN so our own sentences are never rewritten by a pattern that happens
   // to match a word in them.
   if (APP_KEYS.has(raw)) return { text: t(raw), raw: null };
+  // An app message followed by a short technical hint in brackets (webauthn.ts): the sentence is a key, the hint stays.
+  const hinted = TRAILING_HINT.exec(raw);
+  if (hinted && APP_KEYS.has(hinted[1])) return { text: `${t(hinted[1])} ${hinted[2]}`, raw: null };
   if (CZECH_LETTERS.test(raw)) return { text: raw, raw: null };
   for (const known of KNOWN) {
     const m = raw.match(known.test);

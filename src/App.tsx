@@ -73,7 +73,7 @@ import {
   markNeedsSeedBackup,
 } from "./lib/gift/giftStore";
 import { describeError } from "./lib/appErrors";
-import { getLang, useT } from "./lib/i18n";
+import { getLang, useLang, useT } from "./lib/i18n";
 import { WALLET_OPEN_ELSEWHERE, walletTabLock } from "./lib/wallet/walletTabLock";
 import { isIosBrowserTab, requestPersistentStorage } from "./lib/vault/storageProtection";
 import { hapticError, hapticSuccess, hapticTap } from "./lib/ui/haptics";
@@ -180,6 +180,11 @@ function PasswordField({
 
 function App() {
   const t = useT();
+  const lang = useLang();
+  // The page is static English; screen readers, translators and hyphenation follow the language the UI is in.
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
   // Another tab or window already has the wallet open (walletTabLock.ts):

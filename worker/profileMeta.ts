@@ -33,10 +33,10 @@ export function profileMeta(
 ): ProfileMeta {
   const host = new URL(origin).host;
   return {
-    title: opts.lnAddress ? `${name}@${host}` : `@${name} na Spendrr`,
+    title: opts.lnAddress ? `${name}@${host}` : `@${name} on Spendrr`,
     description: opts.lnAddress
-      ? `Pošli bitcoin na ${name}@${host} z jakékoli Lightning peněženky. Ve Spendrru stačí @${name}.`
-      : `Pošli bitcoin na @${name}. Funguje ve Spendrru i v jiných Ark peněženkách.`,
+      ? `Send bitcoin to ${name}@${host} from any Lightning wallet. In Spendrr, just use @${name}.`
+      : `Send bitcoin to @${name}. Works in Spendrr and in other Ark wallets.`,
     url: `${origin}/@${name}`,
     image: opts.address ? `${origin}/api/avatar/${opts.address}.png?v=5` : `${origin}/icon-512.png`,
     imageSize: opts.address ? AVATAR_PNG_SIZE : null,

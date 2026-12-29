@@ -128,11 +128,11 @@ export async function enrollBiometricUnlock(mnemonicBytes: Uint8Array): Promise<
     navigator.credentials.create({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)) as BufferSource,
-        rp: { name: "Bitcoin peněženka" },
+        rp: { name: "Spendrr" },
         user: {
           id: crypto.getRandomValues(new Uint8Array(16)) as BufferSource,
           name: "btc-wallet",
-          displayName: "Bitcoin peněženka",
+          displayName: "Spendrr",
         },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 }, // ES256

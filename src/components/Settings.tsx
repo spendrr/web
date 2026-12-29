@@ -103,7 +103,7 @@ import {
   type StorageProtection,
 } from "../lib/vault/storageProtection";
 import "./Settings.css";
-import { rawErrorMessage, reportNotice, surfaceError } from "../lib/appErrors";
+import { describeError, rawErrorMessage, reportNotice, surfaceError } from "../lib/appErrors";
 import RefreshEnginePanel from "./RefreshEnginePanel";
 import { approxTime } from "./RefreshEngineOverview";
 import { effectiveEngineMode } from "../lib/refreshEngine/mode";
@@ -2352,7 +2352,7 @@ function CallLogPage() {
               )}
               {e.error && (
                 <span className="error small" style={{ wordBreak: "break-all", textAlign: "left" }}>
-                  {e.error}
+                  {t(e.error)}
                 </span>
               )}
             </div>
@@ -2542,6 +2542,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
 
 function BiometricUnlock() {
   const t = useT();
+  const lang = useLang();
   const [enabled, setEnabled] = useState(hasBiometricUnlock());
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2579,11 +2580,12 @@ function BiometricUnlock() {
       // Dashboard is there to show it.
       setSuccess(!reportNotice(t("Odemykání otiskem je zapnuté.")));
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Nesprávné heslo."));
+      // A wrong password reaches here as the browser's own decrypt failure (OperationError), in English boilerplate.
+      setError(e instanceof Error && e.name === "OperationError" ? t("Nesprávné heslo.") : describeError(e, t, lang).text);
     } finally {
       setBusy(false);
     }
-  }, [password, t]);
+  }, [password, t, lang]);
 
   const disable = useCallback(() => {
     clearBiometricUnlock();

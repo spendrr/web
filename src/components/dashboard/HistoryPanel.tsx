@@ -629,7 +629,7 @@ export const HistoryPanel = memo(function HistoryPanel({
             <div className="history-day-header">
               <span className="history-day-label">{g.label}</span>
               <span className="history-day-count">
-                {g.sub} · {tf(t("{n} transakce"), { n: g.items.length })}
+                {g.sub} · {g.items.length === 1 ? t("1 transakce") : tf(t("{n} transakce"), { n: g.items.length })}
               </span>
             </div>
             {g.items.map((m) => renderRow(m, { dateInHeader: true }))}

@@ -30,13 +30,27 @@ export function satsForFiat(raw: string, btcRate: number): number | null {
   return sats >= TIP_MIN_SATS && sats <= TIP_MAX_SATS ? sats : null;
 }
 
+// The Worker words its LNURL errors in English (any wallet may show them). Our own pages show them in the UI
+// language: these are the Czech i18n keys of the reasons the Worker sends. Anything else is not shown.
+const REASON_KEYS: Record<string, string> = {
+  "Too many requests.": "Příliš mnoho požadavků.",
+  "This Lightning address is unavailable.": "Tato Lightning adresa není dostupná.",
+  "Invalid amount.": "Neplatná částka.",
+  "The comment is too long.": "Komentář je příliš dlouhý.",
+  "Temporarily unavailable.": "Dočasně nedostupné.",
+  "Too many open invoices.": "Příliš mnoho otevřených faktur.",
+  "Invalid name.": "Neplatné jméno.",
+  "Invalid identifier.": "Neplatný identifikátor.",
+  "Invoice not found.": "Faktura nenalezena.",
+};
+
 // The callback answers 200 with either {pr, verify} or {status:"ERROR", reason}.
-// `reason` is the Worker's own Czech text, safe to show; anything else is null.
+// `reason` is returned as a Czech i18n key when it is one of the Worker's own; anything else is null.
 export function readTipResponse(json: unknown, origin: string): TipResult {
   if (typeof json !== "object" || json === null) return { ok: false, reason: null };
   const body = json as Record<string, unknown>;
   if (body.status === "ERROR") {
-    return { ok: false, reason: typeof body.reason === "string" ? body.reason.slice(0, 120) : null };
+    return { ok: false, reason: typeof body.reason === "string" ? (REASON_KEYS[body.reason] ?? null) : null };
   }
   const pr = body.pr;
   if (typeof pr !== "string" || !/^ln(bc|tb|bcrt)[0-9a-z]+$/i.test(pr)) return { ok: false, reason: null };

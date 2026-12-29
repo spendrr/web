@@ -4,7 +4,7 @@
 // probíhá), and the log as sentences (Deník). Everything shown comes from the
 // engine's own state and the same planner it runs (forecast.ts).
 import { useState } from "react";
-import { localeFor, tf, useLang, useT } from "../lib/i18n";
+import { currentLocale, localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { EngineOverview } from "../lib/refreshEngine/runner";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import { rawErrorMessage } from "../lib/appErrors";
@@ -241,7 +241,7 @@ function Plan({ overview, waitUntil }: { overview: EngineOverview; waitUntil: st
         : when(f.nextAtHeight - f.tipHeight);
   const facts: string[] = [];
   if (f.nextAtHeight !== null && f.nextAtHeight > f.tipHeight) {
-    facts.push(tf(t("blok {height}"), { height: f.nextAtHeight.toLocaleString() }), t("jen s otevřenou appkou"));
+    facts.push(tf(t("blok {height}"), { height: f.nextAtHeight.toLocaleString(currentLocale()) }), t("jen s otevřenou appkou"));
   }
   if (f.nextAtHeight === null && soonest?.dueAtHeight != null) {
     facts.push(tf(t("nejbližší {amount} za {when}"), { amount: sats(soonest.amountSats), when: when(soonest.dueAtHeight - f.tipHeight) }));

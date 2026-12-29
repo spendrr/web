@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { useT } from "../lib/i18n";
+import { currentLocale, useT } from "../lib/i18n";
 import { satsToFiat } from "../lib/price";
 import type { FiatCurrency } from "../lib/currency";
 import type { SpendLimitsStatus } from "../lib/wallet/spendLimits";
@@ -30,7 +30,7 @@ function formatFiat(raw: number, currency: FiatCurrency): string {
   const amount = niceFiat(raw);
   const big = Math.abs(amount) >= 10;
   const whole = big || Math.abs(amount - Math.round(amount)) < 0.005;
-  return new Intl.NumberFormat("cs-CZ", {
+  return new Intl.NumberFormat(currentLocale(), {
     style: "currency",
     currency: currency.toUpperCase(),
     minimumFractionDigits: whole ? 0 : 2,
@@ -43,7 +43,7 @@ function FiatText({ amount: raw, currency }: { amount: number; currency: FiatCur
   const amount = niceFiat(raw);
   const big = Math.abs(amount) >= 10;
   const whole = big || Math.abs(amount - Math.round(amount)) < 0.005;
-  const parts = new Intl.NumberFormat("cs-CZ", {
+  const parts = new Intl.NumberFormat(currentLocale(), {
     style: "currency",
     currency: currency.toUpperCase(),
     minimumFractionDigits: whole ? 0 : 2,
@@ -68,7 +68,7 @@ function FiatText({ amount: raw, currency }: { amount: number; currency: FiatCur
 function numFiat(raw: number): string {
   const amount = niceFiat(raw);
   const whole = Math.abs(amount) >= 10 || Math.abs(amount - Math.round(amount)) < 0.005;
-  return new Intl.NumberFormat("cs-CZ", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(amount);
+  return new Intl.NumberFormat(currentLocale(), { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(amount);
 }
 
 function hoursLeft(ms: number): number {
@@ -78,7 +78,7 @@ function hoursLeft(ms: number): number {
 export function SpendLimitsPage(p: Props) {
   const t = useT();
   const { limits, hardRemainingSats } = p.status;
-  const fmt = (sats: number): string => (p.btcRate ? formatFiat(satsToFiat(sats, p.btcRate), p.currency) : `${sats.toLocaleString("cs-CZ")} sats`);
+  const fmt = (sats: number): string => (p.btcRate ? formatFiat(satsToFiat(sats, p.btcRate), p.currency) : `${sats.toLocaleString(currentLocale())} sats`);
   const steps = QUICK_STEPS_FIAT[p.currency];
   const quickFiat = p.quick.step > 0 ? steps[p.quick.step - 1] : null;
   // The same threshold the payment path uses (below the password amount, null when it cannot work), so the scale
@@ -90,7 +90,7 @@ export function SpendLimitsPage(p: Props) {
   const freesIn = p.windowOldestAt !== null && spent > 0 ? hoursLeft(p.windowOldestAt + SPEND_WINDOW_MS - p.now) : null;
 
   // One scale, left to right, of what a payment of that size gets. Quick pay is absent while it is off.
-  const num = (sats: number): string => (p.btcRate ? numFiat(satsToFiat(sats, p.btcRate)) : new Intl.NumberFormat("cs-CZ").format(sats));
+  const num = (sats: number): string => (p.btcRate ? numFiat(satsToFiat(sats, p.btcRate)) : new Intl.NumberFormat(currentLocale()).format(sats));
   const unit = p.btcRate ? { eur: "€", usd: "$", czk: "Kč" }[p.currency] : "sats";
   // Every step stays in the bar; one that does not apply (quick pay off, no daily limit) collapses to nothing, so
   // switching a setting grows or shrinks the bar instead of redrawing it. A collapsing step keeps its last text.
@@ -125,7 +125,7 @@ export function SpendLimitsPage(p: Props) {
                     <FiatText amount={satsToFiat(hardRemainingSats, p.btcRate)} currency={p.currency} />
                   ) : (
                     <>
-                      {new Intl.NumberFormat("cs-CZ").format(hardRemainingSats)} <span className="limits-unit">sats</span>
+                      {new Intl.NumberFormat(currentLocale()).format(hardRemainingSats)} <span className="limits-unit">sats</span>
                     </>
                   )}
                 </div>
@@ -186,7 +186,7 @@ export function SpendLimitsPage(p: Props) {
         </div>
         <StepSlider
           value={p.quick.step}
-          labels={[t("vyp"), ...steps.map((v) => new Intl.NumberFormat("cs-CZ").format(v))]}
+          labels={[t("vyp"), ...steps.map((v) => new Intl.NumberFormat(currentLocale()).format(v))]}
           onChange={(step) => p.onQuick({ ...p.quick, step })}
           ariaLabel={t("Rychlá platba")}
           disabled={p.btcRate === null}

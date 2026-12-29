@@ -3183,7 +3183,7 @@ async function callBarkd<T>(env: Env, path: string, init: { method: "GET" | "POS
 async function handleLnurlPayRequest(request: Request, url: URL, env: Env): Promise<Response> {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await env.LNURL_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) });
-  if (!success) return lnurlErrorResponse("Příliš mnoho požadavků.");
+  if (!success) return lnurlErrorResponse("Too many requests.");
 
   let raw: string;
   try {
@@ -3193,8 +3193,8 @@ async function handleLnurlPayRequest(request: Request, url: URL, env: Env): Prom
   }
 
   const available = await lnAddressAvailable(env, request, raw);
-  if (available.kind === "limited") return lnurlErrorResponse("Příliš mnoho požadavků.");
-  if (available.kind === "no") return lnurlErrorResponse("Tato Lightning adresa není dostupná.");
+  if (available.kind === "limited") return lnurlErrorResponse("Too many requests.");
+  if (available.kind === "no") return lnurlErrorResponse("This Lightning address is unavailable.");
 
   return lnurlJsonResponse(buildPayRequest(available.name, url.origin));
 }
@@ -3210,21 +3210,21 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   } catch {
     raw = "";
   }
-  if (raw.length > NAME_MAX_INPUT_CHARS) return lnurlErrorResponse("Neplatné jméno.");
+  if (raw.length > NAME_MAX_INPUT_CHARS) return lnurlErrorResponse("Invalid name.");
 
   // Cheap local checks first, then the source's limit, and only then anything
   // that costs a Durable Object request. This used to ask the registry for the
   // name before either, so any made-up name was a free request to the one global
   // registry, unlimited.
-  if (!checkHandle(raw, { allowReserved: true }).ok) return lnurlErrorResponse("Tato Lightning adresa není dostupná.");
+  if (!checkHandle(raw, { allowReserved: true }).ok) return lnurlErrorResponse("This Lightning address is unavailable.");
   const amountResult = parseCallbackAmountMsat(url.searchParams.get("amount"));
-  if (!amountResult.ok) return lnurlErrorResponse("Neplatná částka.");
+  if (!amountResult.ok) return lnurlErrorResponse("Invalid amount.");
   const commentResult = parseCallbackComment(url.searchParams.get("comment"));
-  if (!commentResult.ok) return lnurlErrorResponse("Komentář je příliš dlouhý.");
+  if (!commentResult.ok) return lnurlErrorResponse("The comment is too long.");
 
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await env.LNURL_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) });
-  if (!success) return lnurlErrorResponse("Příliš mnoho požadavků.");
+  if (!success) return lnurlErrorResponse("Too many requests.");
   // The ledger's per-source cap on open invoices is keyed on the /48 for IPv6:
   // a subscriber holds a /48 or /56 and can present a fresh /64 per request, so
   // on the /64 four of them filled a name's 20 open slots (and ~400 the global
@@ -3232,8 +3232,8 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   const source = guardPrefix(ip);
 
   const available = await lnAddressAvailable(env, request, raw);
-  if (available.kind === "limited") return lnurlErrorResponse("Příliš mnoho požadavků.");
-  if (available.kind === "no") return lnurlErrorResponse("Tato Lightning adresa není dostupná.");
+  if (available.kind === "limited") return lnurlErrorResponse("Too many requests.");
+  if (available.kind === "no") return lnurlErrorResponse("This Lightning address is unavailable.");
 
   // Authoritative: the cached lookup above may be a few seconds old, and this is
   // where the owner's mailbox comes from.
@@ -3242,15 +3242,15 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
     "/ln-address/target",
     { name: raw },
   );
-  if (target === null) return lnurlErrorResponse("Tato Lightning adresa není dostupná.");
+  if (target === null) return lnurlErrorResponse("This Lightning address is unavailable.");
 
   const budget = await callLnLedger<{ ok: true } | { ok: false; error: string }>(env, "/precheck", {
     name: target.name,
     source,
   });
-  if (!budget) return lnurlErrorResponse("Dočasně nedostupné.");
+  if (!budget) return lnurlErrorResponse("Temporarily unavailable.");
   if (!budget.ok) {
-    return lnurlErrorResponse(budget.error === "killed" ? "Dočasně nedostupné." : "Příliš mnoho otevřených faktur.");
+    return lnurlErrorResponse(budget.error === "killed" ? "Temporarily unavailable." : "Too many open invoices.");
   }
 
   // The invoice's own description is the short text, not the LUD-06 metadata
@@ -3262,7 +3262,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   });
   if (!invoiceResult.ok) {
     await callLnLedger(env, "/invoice/result", { ok: false });
-    return lnurlErrorResponse("Dočasně nedostupné.");
+    return lnurlErrorResponse("Temporarily unavailable.");
   }
   await callLnLedger(env, "/health/report", { invoice: true });
 
@@ -3271,7 +3271,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
   // than was asked (a bug or a compromised node) is not handed to the payer.
   // The node is asked only when the invoice does not decode locally.
   const invoiceString = invoiceResult.json.invoice;
-  if (decodeBolt11Amount(invoiceString) !== amountResult.sats) return lnurlErrorResponse("Dočasně nedostupné.");
+  if (decodeBolt11Amount(invoiceString) !== amountResult.sats) return lnurlErrorResponse("Temporarily unavailable.");
   let paymentHash = decodeBolt11PaymentHash(invoiceString);
   if (paymentHash === null || !isPlausiblePaymentHash(paymentHash)) {
     const statusResult = await callBarkd<{ payment_hash: string }>(
@@ -3280,7 +3280,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
       { method: "GET" },
     );
     if (!statusResult.ok || !isPlausiblePaymentHash(statusResult.json.payment_hash)) {
-      return lnurlErrorResponse("Dočasně nedostupné.");
+      return lnurlErrorResponse("Temporarily unavailable.");
     }
     paymentHash = statusResult.json.payment_hash;
   }
@@ -3295,7 +3295,7 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
     source,
     mailboxId: target.mailboxId,
   });
-  if (!reserved || !reserved.ok) return lnurlErrorResponse("Dočasně nedostupné.");
+  if (!reserved || !reserved.ok) return lnurlErrorResponse("Temporarily unavailable.");
   // Tells the minute cron (which may be skipping an idle ledger) that an invoice is open.
   await env.WALLET_BACKUPS?.put(LN_DIRTY_KEY, "1").catch(() => undefined);
 
@@ -3313,10 +3313,10 @@ async function handleLnurlCallback(request: Request, url: URL, env: Env): Promis
 async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<Response> {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await env.LNURL_RATE_LIMITER.limit({ key: bumpRateLimitKey(ip) });
-  if (!success) return lnurlErrorResponse("Příliš mnoho požadavků.");
+  if (!success) return lnurlErrorResponse("Too many requests.");
 
   const hash = url.pathname.slice("/api/lnurlp/verify/".length);
-  if (!isPlausiblePaymentHash(hash)) return lnurlErrorResponse("Neplatný identifikátor.");
+  if (!isPlausiblePaymentHash(hash)) return lnurlErrorResponse("Invalid identifier.");
 
   // An unknown hash is remembered briefly: the id is 256 bits and free to
   // invent, and every one asked the ledger. Only a real "not found" is
@@ -3326,7 +3326,7 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
   const missKey = new Request(`https://ln-verify-cache.internal/miss/${hash}`);
   const answerKey = new Request(`https://ln-verify-cache.internal/answer/${hash}`);
   try {
-    if (await caches.default.match(missKey)) return lnurlErrorResponse("Faktura nenalezena.");
+    if (await caches.default.match(missKey)) return lnurlErrorResponse("Invoice not found.");
     const remembered = await caches.default.match(answerKey);
     if (remembered) return lnurlJsonResponse(await remembered.json());
   } catch {
@@ -3336,7 +3336,7 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
     hash,
     graceMs: LN_EXPIRE_GRACE_MS,
   });
-  if (!looked.ok) return lnurlErrorResponse("Faktura nenalezena.");
+  if (!looked.ok) return lnurlErrorResponse("Invoice not found.");
   let record = looked.value.record;
   if (!record) {
     try {
@@ -3347,7 +3347,7 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
     } catch {
       // Not remembered: the next poll asks again.
     }
-    return lnurlErrorResponse("Faktura nenalezena.");
+    return lnurlErrorResponse("Invoice not found.");
   }
 
   if (looked.value.check) {

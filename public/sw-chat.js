@@ -59,8 +59,8 @@
     }
   }
 
-  function sats(n) {
-    return Number(n).toLocaleString("cs-CZ").replace(/\s/g, " ");
+  function sats(n, lang) {
+    return Number(n).toLocaleString(typeof lang === "string" && lang ? lang : "cs-CZ").replace(/\s/g, " ");
   }
 
   function str(v, max) {
@@ -76,6 +76,9 @@
     request: "Žádost",
     schedule: "Opakovaná platba",
     reply: "Odpověď na žádost",
+    remind: "Zaplatit",
+    due: "Platba je splatná",
+    lang: "cs-CZ",
   };
 
   async function words() {
@@ -86,7 +89,8 @@
       const c = copy && typeof copy.chat === "object" && copy.chat ? copy.chat : null;
       if (!c) return CS_WORDS;
       const out = { ...CS_WORDS };
-      for (const k of Object.keys(CS_WORDS)) if (typeof c[k] === "string" && c[k]) out[k] = c[k].slice(0, 80);
+      for (const k of Object.keys(CS_WORDS)) if (k !== "lang" && typeof c[k] === "string" && c[k]) out[k] = c[k].slice(0, 80);
+      if (typeof copy.lang === "string" && copy.lang) out.lang = copy.lang.slice(0, 20);
       return out;
     } catch {
       return CS_WORDS;
@@ -100,7 +104,7 @@
     const title = (showName ? "@" + name : "Spendrr") + (count > 1 ? " (" + count + ")" : "");
     if (level === "none") return { title, body: w.message };
     const full = level === "text";
-    const amount = full && typeof body.s === "number" && body.s > 0 ? sats(body.s) + " sats" : "";
+    const amount = full && typeof body.s === "number" && body.s > 0 ? sats(body.s, w.lang) + " sats" : "";
     const note = full ? str(body.o, 80) : "";
     const tail = (amount ? " " + amount : "") + (note ? " · " + note : "");
     switch (body.k) {
@@ -186,16 +190,17 @@
   // follows the user's own preview level, as for chat. Anything that cannot be
   // opened shows the generic line the Worker sent.
   const REMIND_AAD = "spendrr-remind-v1";
-  const REMIND_FALLBACK = { title: "Spendrr", body: "Platba je splatná", tag: "spendrr-reminder", data: {} };
+  const remindFallback = (w) => ({ title: "Spendrr", body: w.due, tag: "spendrr-reminder", data: {} });
 
   async function reminderNotification(data) {
+    const w = await words();
     const blob = data && data.data && typeof data.data.b === "string" ? data.data.b : null;
-    if (!blob) return REMIND_FALLBACK;
+    if (!blob) return remindFallback(w);
     let db;
     try {
       db = await openDb();
       const key = await run(db, "meta", "readonly", (s) => s.get("remindKey"));
-      if (!key) return REMIND_FALLBACK;
+      if (!key) return remindFallback(w);
       const bytes = b64urlDecode(blob);
       const plain = new Uint8Array(
         await crypto.subtle.decrypt(
@@ -207,19 +212,19 @@
       let end = plain.length;
       while (end > 0 && plain[end - 1] === 0) end--;
       const body = JSON.parse(new TextDecoder().decode(plain.subarray(0, end)));
-      if (!body || body.v !== 1 || typeof body.id !== "string" || typeof body.s !== "number") return REMIND_FALLBACK;
+      if (!body || body.v !== 1 || typeof body.id !== "string" || typeof body.s !== "number") return remindFallback(w);
       const level = (await run(db, "meta", "readonly", (s) => s.get("level"))) || "text";
       const name = level !== "none" && typeof body.n === "string" && body.n ? " @" + str(body.n, 40) : "";
-      const amount = level === "text" ? " " + sats(body.s) + " sats" : "";
+      const amount = level === "text" ? " " + sats(body.s, w.lang) + " sats" : "";
       const note = level === "text" ? str(body.o, 60) : "";
       return {
         title: "Spendrr",
-        body: "Zaplatit" + amount + name + (note ? " · " + note : ""),
+        body: w.remind + amount + name + (note ? " · " + note : ""),
         tag: "spendrr-reminder",
         data: { remind: body.id },
       };
     } catch {
-      return REMIND_FALLBACK;
+      return remindFallback(w);
     } finally {
       if (db) db.close();
     }
