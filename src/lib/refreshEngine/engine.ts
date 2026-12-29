@@ -1735,7 +1735,9 @@ export async function settleLocks(
   // accepts coins already locked by the engine). Releasing them here and
   // locking again on adopt left a gap a payment could fall into, cancelling a
   // live participation (second audit 2026-09-28).
-  const covered = new Set([...keep.filter((b) => !b.released).flatMap((b) => b.ids), ...(state.submitting?.ids ?? [])]);
+  // Only when live: the engine that would adopt or resubmit it is not running otherwise, and nothing else
+  // ever clears `submitting`, so its lock would outlive every session until the coin expires.
+  const covered = new Set([...keep.filter((b) => !b.released).flatMap((b) => b.ids), ...(ctx.live ? (state.submitting?.ids ?? []) : [])]);
   const orphans = [...byId.values()]
     .filter((v) => isOurs(v, ENGINE.HOLDER_REFRESH) && !covered.has(v.id))
     .map((v) => v.id);

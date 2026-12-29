@@ -17,6 +17,7 @@ import {
   clearExitDestinationAddress,
   clearExitDestinationTag,
   upsertExitClaim,
+  setExitLiveHint,
 } from "./emergencyExit";
 import { classifyBroadcastError, type ExitClaimRecord } from "./exitModel";
 import { EXIT_ROUND_INPUTS_UNKNOWN, planExitStart, type ExitStartPlan, type ExitStartResult } from "./exitLocks";
@@ -143,6 +144,9 @@ export async function startExit(
   // Signing exit transactions for a large wallet can outlast the default
   // worker watchdog.
   const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
+  // Before the call: a tab or worker killed halfway leaves started exits behind, and the next open
+  // only looks at the exits' locks when this says one may be live (the tracker corrects it after its first read).
+  setExitLiveHint(true);
   try {
     const result = await withTimeout(
       wallet.withAuth({ vault, password }).startExitForCoins(plan.ids, opts.includeInRound),

@@ -787,6 +787,10 @@ async function runRequest(msg: Request): Promise<unknown> {
       } catch {
         address = null;
       }
+      // An exit the app believes is live (a start that was cut short counts): its coins may have lost their
+      // lock when the worker died between starting them and locking them, and the daemon is already running.
+      // Without the hint nothing here reads the exits; the dashboard's tracker syncs later.
+      if (msg.exitChain === true) await syncExitLocks(wallet).catch((e) => console.warn("syncExitLocks on open failed", e));
       // fingerprint() is a sync WASM call — read it once here instead of
       // making the client round-trip for it on every access.
       return { fingerprint: wallet.fingerprint(), address };
@@ -841,6 +845,12 @@ async function runRequest(msg: Request): Promise<unknown> {
           try {
             await currentWallet!.startExitForVtxos([id]);
             result.started.push(id);
+            // Right away, not only in the sync after the loop: a worker killed between two coins would
+            // otherwise leave the started ones Spendable for a payment or a refresh to take (exitLocks.ts).
+            // The sync below settles whatever this misses.
+            await currentWallet!
+              .lockVtxos({ vtxoIds: [id], holder: { type: "action", id: EXIT_LOCK_HOLDER_ID } })
+              .catch((e: unknown) => console.warn(`startExitForCoins: could not lock ${id}`, e));
           } catch (e) {
             result.skipped.push({ id, error: e instanceof Error ? e.message : String(e) });
           }

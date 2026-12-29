@@ -603,6 +603,18 @@ describe("orphaned locks (every open, every mode)", () => {
     expect(t.wallet.violations).toEqual([]);
   });
 
+  it("a lock left by a cut-short submit is kept while the engine is live and let go when it is not", async () => {
+    for (const live of [true, false]) {
+      const t = setup();
+      const due = t.wallet.add({ amountSats: 50_000, expiryHeight: TIP + 100, exitDepth: 1 });
+      await t.wallet.lockVtxos([due.id], ENGINE.HOLDER_REFRESH);
+      t.store.save({ ...t.state(), submitting: { ids: [due.id], at: T0, lastAt: T0, resubmits: 0, afterRoundId: -1 } });
+      await sweepEngineLocks(t.deps, live);
+      // Live: the resubmit or the adopt takes the lock over. Not live: nothing ever will.
+      expect(t.wallet.lockedBy(ENGINE.HOLDER_REFRESH)).toEqual(live ? [due.id] : []);
+    }
+  });
+
   it("an input that exited while its round was issued is no completed refresh", async () => {
     const { t, due } = await liveBatch();
     await sweepEngineLocks(t.deps, false);
