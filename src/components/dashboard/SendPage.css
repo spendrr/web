@@ -191,12 +191,10 @@
   color: var(--text-dim);
 }
 .snd-empty > p { margin: 0; }
-/* The confirm sheet's plane, larger with a finer line, and still. */
-.snd-empty > .sht-send-glyph {
+.snd-empty > svg {
   width: 76px;
   height: 76px;
-  stroke-width: 0.7;
-  animation: none;
+  stroke-width: 0.8;
 }
 
 .snd-dock {

@@ -227,3 +227,15 @@ export function ConfirmCheckIcon({ onAnimationEnd }: { onAnimationEnd: () => voi
     </svg>
   );
 }
+
+// The empty list of recent recipients on Send. Stroke width comes from the CSS there.
+export function PeopleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="9" cy="8.5" r="3.5" />
+      <path d="M2.5 19.5c0-3.7 2.9-5.8 6.5-5.8s6.5 2.1 6.5 5.8" />
+      <path d="M15 5.2a3.5 3.5 0 0 1 0 6.6" />
+      <path d="M17.4 14.2c2.5.7 4.1 2.5 4.1 5.3" />
+    </svg>
+  );
+}

@@ -38,7 +38,7 @@ export type ChangelogItem = string | { text: string; beta: true };
 // Ubuntu style: three rounds of one name per letter (X and Y skipped), then it starts over.
 export const CODENAMES = [
   "Agile Axolotl", "Bold Badger", "Clever Capybara", "Daring Dingo", "Eager Egret", "Frugal Ferret",
-  "Gentle Gecko", "Honest Hedgehog", "Independent Ibex", "Jolly Jackal", "Keen Kiwi", "Lucky Lynx",
+  "Gentle Gecko", "Honest Hedgehog", "Indigo Ibex", "Jolly Jackal", "Keen Kiwi", "Lucky Lynx",
   "Mighty Meerkat", "Nimble Numbat", "Odd Otter", "Patient Pangolin", "Quick Quokka", "Rapid Rhino",
   "Sovereign Stoat", "Trustless Tapir", "Unstoppable Urchin", "Verified Vole", "Wise Wombat", "Zesty Zebra",
   "Apt Armadillo", "Brave Beaver", "Calm Coyote", "Dapper Deer", "Earnest Eland", "Fleet Falcon",
@@ -76,6 +76,15 @@ export function isBetaChangelogItem(item: ChangelogItem): boolean {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    date: "29. 12. 2026",
+    title: "Nový vzhled a avatary",
+    codename: "Indigo Ibex",
+    items: [
+      "Celá peněženka má nový, klidnější vzhled a zvířecí avatary.",
+      "V historii vidíš, kdo ti poslal peníze na tvoje @jméno.",
+    ],
+  },
   {
     date: "20. 12. 2026",
     title: "Otevře se offline",

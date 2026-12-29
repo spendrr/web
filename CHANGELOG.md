@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. "(beta)" marks what is behind the beta switch in Settings.
 
+## 2026-12-29: New look and avatars
+
+Codename: Indigo Ibex
+
+- The whole wallet has a new, calmer look and animal avatars.
+- Your history shows who sent money to your @name.
+
 ## 2026-12-20: Opens offline
 
 Codename: Honest Hedgehog

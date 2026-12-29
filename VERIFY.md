@@ -8,12 +8,12 @@ You need Node.js 26, `git`, `curl` and `jq`.
 ```bash
 # 1. Which release is deployed?
 curl -fsS https://spendrr.app/build-info.json
-# {"commit":"<40 hex>","version":"12.90","dirty":false}
+# {"commit":"<40 hex>","version":"1.0.0","dirty":false}
 # dirty:true means the server runs a build nobody can reproduce. Treat it as a failure.
 
 # 2. Build that release. The tag is "v" + version.
 git clone https://github.com/spendrr/web && cd web
-git checkout v12.90
+git checkout v1.0.0
 npm ci && npm run build
 
 # 3. Compare every served file with your build, byte for byte.

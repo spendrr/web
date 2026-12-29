@@ -6,17 +6,15 @@ import mkcert from 'vite-plugin-mkcert'
 import { defineConfig, loadEnv, type Connect, type PluginOption } from 'vite'
 import { stampShell, writeSwBuild } from './swBuild.ts'
 
-// Surfaced in Settings ("O peněžence") so a deployed build can be matched
-// back to the commit it came from — there's no other versioning in this repo
-// (package.json stays at 0.0.0). There are no release tags to derive a "real"
-// semver from, but a monotonically increasing number people can compare ("did
-// I update?") is more useful in the UI than a raw hash, which stays around as
-// the "Sestaveno" build info for actually pinpointing a deploy.
+// Shown in Settings ("O peněžence"), with the commit next to it as the build info.
 //
-// Odometer-style major.minor, rolling over every 100 commits (1.99 -> 2.00,
-// not 1.100 — the original "1.<count>" scheme was replaced once it actually
-// hit that rollover). major = 1 + floor(count / 100), minor = count % 100,
-// zero-padded to 2 digits.
+// The version is `version` in package.json, MAJOR.MINOR.PATCH, raised by hand with
+// every ship. It must be new each time: the app notices an update and shows what is
+// new because the version differs, and the public release tag is named after it
+// (scripts/ship.mjs refuses a version that is already published).
+//
+// PREVIEW_BUILD=1 (scripts/preprod.sh) adds the commit, so a phone notices a new
+// upload of a version that is not out yet. Never set for a ship.
 //
 // build-meta.json (repo root, optional) pins commit, date and version for a tree
 // that is not the repo they came from: the public source snapshot is exported
@@ -28,8 +26,8 @@ type BuildMeta = { commit: string; date: string; version: string }
 function readBuildMeta(): BuildMeta | null {
   if (!existsSync('build-meta.json')) return null
   const m = JSON.parse(readFileSync('build-meta.json', 'utf8')) as Partial<BuildMeta>
-  if (!/^[0-9a-f]{40}$/.test(m.commit ?? '') || !/^\d+\.\d{2}$/.test(m.version ?? '') || typeof m.date !== 'string') {
-    throw new Error('build-meta.json: need commit (40 hex), date and version (N.NN)')
+  if (!/^[0-9a-f]{40}$/.test(m.commit ?? '') || !/^\d+\.\d+\.\d+$/.test(m.version ?? '') || typeof m.date !== 'string') {
+    throw new Error('build-meta.json: need commit (40 hex), date and version (N.N.N)')
   }
   return m as BuildMeta
 }
@@ -53,21 +51,11 @@ function gitInfo(): { commit: string; hash: string; date: string; version: strin
     // the bundle and scripts/verify-deploy.mjs would see a false mismatch.
     const hash = commit.slice(0, 7)
     const date = execSync('git log -1 --format=%cI').toString().trim()
-    const commitCount = Number(execSync('git rev-list --count HEAD').toString().trim())
-    const major = 1 + Math.floor(commitCount / 100)
-    const minor = String(commitCount % 100).padStart(2, '0')
-    // Version is purely a function of commit count, so building from a dirty
-    // tree (uncommitted changes) silently ships whatever's on disk under the
-    // *same* version number as the last real build of this commit — which
-    // also means shouldShowWhatsNew() (src/lib/whatsNew.ts) sees no version
-    // change and never re-shows the "what's new" popup, even though the
-    // changelog content did change. Surfacing "+dirty" here doesn't fix that
-    // (there's no commit to derive a new number from), but at least makes an
-    // uncommitted deploy visible in Settings instead of looking identical to
-    // a clean one — a prompt to go commit before relying on version-based
-    // behavior like the changelog popup.
+    const base = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
+    const version = process.env.PREVIEW_BUILD ? `${base}-${hash}` : base
+    // An uncommitted build would otherwise carry the number of a clean one.
     const dirty = execSync('git status --porcelain').toString().trim().length > 0
-    return { commit, hash, date, version: `${major}.${minor}${dirty ? '+dirty' : ''}`, dirty }
+    return { commit, hash, date, version: `${version}${dirty ? '+dirty' : ''}`, dirty }
   } catch {
     return { commit: 'unknown', hash: 'unknown', date: '', version: 'unknown', dirty: true }
   }

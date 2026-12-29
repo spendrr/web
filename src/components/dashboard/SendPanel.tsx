@@ -50,7 +50,7 @@ import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLi
 import { surfaceError } from "../../lib/appErrors";
 import { parseLnurlAuth, type LnurlAuthRequest } from "../../lib/auth/lnurlAuthRequest";
 import { isOffline } from "../../lib/connectivity/connectivity";
-import { SendConfirmSheet, SendGlyph } from "../sheet/SendConfirmSheet";
+import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
 import Avatar from "../Avatar";
 import { NAME_DOMAIN, handleFromProfileUrl, parseHandleDestination } from "../../lib/names/handle";
 import { cachedLookup, lookupName, type LookupOutcome, type NameAbsentStatus } from "../../lib/names/names";
@@ -89,7 +89,7 @@ import {
   shortDay,
   type RecipientLook,
 } from "./SendPage";
-import { ScanIcon } from "../dashboard/icons";
+import { PeopleIcon, ScanIcon } from "../dashboard/icons";
 import { type ToastDetail } from "../dashboard/toastIsland";
 import { unitName, withUnit } from "../../lib/ui/unitSymbol";
 import { Sats } from "../ui/Sats";
@@ -2251,7 +2251,7 @@ export function SendPanel({
           )}
           {!typing && !searching && recents.length === 0 && (
             <div className="snd-empty">
-              <SendGlyph />
+              <PeopleIcon />
               <p>{t("Nedávní příjemci se objeví tady")}</p>
             </div>
           )}
