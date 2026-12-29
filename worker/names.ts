@@ -5,6 +5,8 @@
 // single DO serialises every operation. Nothing in here awaits anything but
 // its own storage (proof of mailbox ownership is checked in index.ts BEFORE a
 // request gets here), so each operation runs without another one interleaving.
+// The one exception is the signature `mine` adds at its very end, after its last
+// write.
 //
 // The logic lives in NameRegistryCore over a tiny storage interface so it can
 // be unit-tested in memory; NameRegistry below is only the DO shell.
@@ -14,6 +16,7 @@
 //   m:<mailboxId>  MailboxRecord   the mailbox's current name (or null after a
 //                                  release) and when it last changed things
 //   q:<name>       Quarantine      a released or renamed-away name, held back
+//   k:name-cert    the key that signs names for their owners (nameCert.ts)
 //
 // Beyond that, three rules keep the directory honest over time:
 //   - Inactivity. Every authorized call from a mailbox (set, mine) counts as a
@@ -40,8 +43,9 @@
 // mailbox gives up is quarantined for NAME_QUARANTINE_MS: nobody else can take
 // it, so a payment meant for the old owner never lands with a stranger. The
 // mailbox that gave it up may take it back.
-import { NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, encodeNameHashes, nameHash } from "./nameSnapshot";
+import { NAME_CERT_KEY_HEADER, NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, encodeNameHashes, nameHash } from "./nameSnapshot";
 import { checkHandle, isReservedName, type HandleProblem } from "../src/lib/names/handle";
+import { certExpiry, importCertKey, newCertKey, signNameCert, type NameCert } from "../src/lib/names/nameCert";
 
 export const NAME_QUARANTINE_MS = 30 * 24 * 60 * 60 * 1000;
 export const NAME_CHANGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -219,7 +223,15 @@ export interface ClaimBudget {
 
 export type ReleaseResult = { ok: true; name: string; droppedPhoto?: string } | { ok: false; error: "not-found" };
 
-export type MineResult = { name: string; address: string; lnAddress: boolean; chatPubkey?: string; photo?: string } | null;
+export type MineResult = {
+  name: string;
+  address: string;
+  lnAddress: boolean;
+  chatPubkey?: string;
+  photo?: string;
+  cert?: NameCert;
+  certKey?: string;
+} | null;
 
 export type SetPhotoResult =
   | { ok: true; name: string; droppedPhoto?: string }
@@ -233,6 +245,7 @@ export type SetChatPubkeyResult = { ok: true; chatPubkey: string } | { ok: false
 export type SetLnAddressResult = { ok: true; lnAddress: boolean } | { ok: false; error: "no-name" };
 
 const nameKey = (name: string) => `n:${name}`;
+const CERT_KEY = "k:name-cert";
 // Stale daily counter keys (`c:<day>:...`) dropped per capped call.
 const COUNTER_PRUNE_BATCH = 20;
 const mailboxKey = (mailboxId: string) => `m:${mailboxId}`;
@@ -515,13 +528,51 @@ export class NameRegistryCore {
     const record = await this.storage.get<NameRecord>(nameKey(m.name));
     if (!record) return null;
     await this.touchRecord(record);
+    const signed = await this.certFor(record).catch((e: unknown) => {
+      console.error("name cert failed", e);
+      return null;
+    });
     return {
+      ...(signed ? { cert: signed.cert, certKey: signed.key } : {}),
       name: record.name,
       address: record.address,
       lnAddress: record.lnAddress === true,
       ...(record.chatPubkey ? { chatPubkey: record.chatPubkey } : {}),
       ...(record.photo ? { photo: record.photo } : {}),
     };
+  }
+
+  // The registry's signature under a name and its chat key (nameCert.ts), for the
+  // owner to show to whoever they pay. The key is made here on first use and never
+  // leaves; the public half goes out with every answer, so there is nothing to
+  // configure. One promise, because two calls could otherwise each make a key.
+  private certKey: Promise<{ sign: CryptoKey; publicKey: string }> | null = null;
+
+  private loadCertKey(): Promise<{ sign: CryptoKey; publicKey: string }> {
+    this.certKey ??= (async () => {
+      let stored = await this.storage.get<{ privateJwk: JsonWebKey; publicKey: string }>(CERT_KEY);
+      if (!stored) {
+        stored = await newCertKey();
+        await this.storage.put(CERT_KEY, stored);
+      }
+      return { sign: await importCertKey(stored.privateJwk), publicKey: stored.publicKey };
+    })().catch((e: unknown) => {
+      this.certKey = null;
+      throw e;
+    });
+    return this.certKey;
+  }
+
+  // What everybody checks a signed name with, published next to the names (publishNameSnapshot in index.ts).
+  async certPublicKey(): Promise<string> {
+    return (await this.loadCertKey()).publicKey;
+  }
+
+  private async certFor(record: NameRecord): Promise<{ cert: NameCert; key: string } | null> {
+    if (!record.chatPubkey) return null;
+    const { sign, publicKey } = await this.loadCertKey();
+    const { name, address, chatPubkey } = record;
+    return { cert: await signNameCert(sign, { name, address, chatPubkey, exp: certExpiry(this.now()) }), key: publicKey };
   }
 
   // Owner-only. `mailboxId` is proven and the key's signature checked by the
@@ -900,8 +951,13 @@ export class NameRegistry {
       // later holds every write a copy started earlier does, so the publisher can
       // tell which of two overlapping publications is the newer one.
       const takenAt = (this.lastSnapshotAt = Math.max(Date.now(), this.lastSnapshotAt + 1));
+      const certKey = await this.core.certPublicKey().catch(() => null);
       return new Response(await this.snapshotBytes(), {
-        headers: { "content-type": NAME_SNAPSHOT_CONTENT_TYPE, [NAME_SNAPSHOT_TAKEN_HEADER]: String(takenAt) },
+        headers: {
+          "content-type": NAME_SNAPSHOT_CONTENT_TYPE,
+          [NAME_SNAPSHOT_TAKEN_HEADER]: String(takenAt),
+          ...(certKey ? { [NAME_CERT_KEY_HEADER]: certKey } : {}),
+        },
       });
     }
     if (path === "/set") {

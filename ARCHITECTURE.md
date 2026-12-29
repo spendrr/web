@@ -61,7 +61,7 @@ The build must stay reproducible (no timestamps or machine values).
 - Worker guard (`wallet.worker.ts` bootstrap, `walletWorkerGuard.ts`) and `public/fetch-guard.js` install
   before any other code. Allowlist: Ark + esplora hosts, same-origin GET/HEAD under `/assets/` only. No
   same-origin write from the worker ever. The main thread is same-origin only, except a FIXED list of exact URLs on
-  `data.spendrr.app`, GET only (the public price, fees, last block, charts and the registered-name hashes: `fetch-guard.js`, `src/lib/publicData.ts`);
+  `data.spendrr.app`, GET only (the public price, fees, last block, charts, the registered-name hashes and the key names are signed with: `fetch-guard.js`, `src/lib/publicData.ts`);
   never widen that to a host or a prefix. One agreed exception: the tip page realm (`/tip*`, `/donate`) may GET
   `data.spendrr.app/paid/<64 hex>` (paid markers, `worker/lnPaid.ts`), decided once at load in `fetch-guard.js`;
   the wallet page never gets it. A request to a host someone else chose belongs in the lnurl worker, never in
@@ -141,6 +141,11 @@ The build must stay reproducible (no timestamps or machine values).
   Never let the relay send pushes or hold push subscriptions. Shards sweep every 15 min, relay up or down (a 1-minute
   fallback made a relay outage cost the whole DO budget); a relay outage alerts via `RELAY_HEALTHCHECK_PING_URL`.
   `worker/mailboxProto.ts` is shared with the relay: no imports.
+- Payer names (`payerNotes.ts`, `chat/payerNote.ts`): who paid a @name travels between the two wallets only. Never let
+  either side ask our server anything because of a payment: the name comes signed by the registry
+  (`nameCert.ts`, lifetime at most `NAME_QUARANTINE_MS`) and is checked on the device. Envelopes use their own
+  connections to relays outside `CHAT_RELAYS`, under a label from the spent coin (`wallet/coinSecret.ts`, whose parser
+  follows bark's VTXO encoding: run `scripts/dev/coin-secret-wasm-check.mjs` on an SDK bump).
 - Chat push (`worker/chatPush.ts`, docs/chat-push-design.md) stores nothing: per-contact tokens sealed with
   `CHAT_PUSH_SEAL_KEY`, revoked only by the recipient rotating its push subscription. Changing that key or
   `TOKEN_AAD` invalidates every token handed out. `public/sw-chat.js` mirrors `src/lib/chat/pushFormat.ts`.

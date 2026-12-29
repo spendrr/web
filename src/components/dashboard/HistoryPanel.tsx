@@ -25,6 +25,8 @@ import { useDesignVersion } from "../../lib/ui/designVersion";
 import { Screen, Sheet, useSheetClose } from "../sheet/PaySheet";
 import { amountScaleClass } from "../../lib/ui/amountScale";
 import { useLnComment, type LnMovement } from "../../lib/names/lnComments";
+import { usePayerNames } from "../../lib/names/usePayerNames";
+import { payerOf } from "../../lib/names/payerNotes";
 import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistory";
 import Avatar from "../Avatar";
 import { rememberedPhoto } from "../../lib/names/photo";
@@ -311,6 +313,9 @@ function rowShortTime(d: Date, t: (cs: string) => string, lang: Lang): string {
 
 // Motion design: the home list staggers in only on the first history read of
 // a page load, not every time Home is shown again.
+// How long a row takes to turn from "Přijato" into a person (design-v2.css, .just-named), and a little over.
+const NAMED_MS = 700;
+
 let homeListStaggered = false;
 
 // The list before its first read: the shape of what is coming. It waits a moment itself (CSS), so a quick read never
@@ -361,6 +366,7 @@ export const HistoryPanel = memo(function HistoryPanel({
   const [selected, setSelected] = useState<Movement | null>(null);
   const { contacts } = useChat();
   const chatPayments = useChatPayments(history);
+  const payers = usePayerNames();
   const [flyingIds, setFlyingIds] = useState<Set<number>>(() => new Set());
   const seenIdsRef = useRef<Set<number>>(new Set());
   const prevHistoryRef = useRef<Movement[]>([]);
@@ -420,6 +426,23 @@ export const HistoryPanel = memo(function HistoryPanel({
       setJustConfirmedIds((prev) => new Set([...prev, ...newlyConfirmed]));
     }
   }, [history]);
+
+  // Who it was can turn out a moment after the row is there (payerNotes.ts, a chat note): the sign then gives way to
+  // the face and the plain word to the name, instead of both jumping. By movement id, with the word that was shown.
+  const [justNamed, setJustNamed] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const shownRef = useRef<ReadonlyMap<number, { title: string; named: boolean }>>(new Map());
+  const shown = new Map<number, { title: string; named: boolean }>();
+  // After every render and before its paint, so the finished row is never seen first.
+  useLayoutEffect(() => {
+    const before = shownRef.current;
+    shownRef.current = shown;
+    const found = [...shown].filter(([id, now]) => now.named && before.get(id)?.named === false);
+    if (found.length === 0) return;
+    setJustNamed((prev) => new Map([...prev, ...found.map(([id]) => [id, before.get(id)!.title] as const)]));
+    window.setTimeout(() => {
+      setJustNamed((prev) => new Map([...prev].filter(([id]) => !found.some(([f]) => f === id))));
+    }, NAMED_MS);
+  });
 
   const motionOn = useMotionOn();
   const [staggering, setStaggering] = useState(false);
@@ -512,7 +535,7 @@ export const HistoryPanel = memo(function HistoryPanel({
     const refresh = isRefreshMovement(m);
     const payment = !refresh && PAYMENT_KINDS.has(kind);
     const chatInfo = payment ? chatPayments.get(m.id) : undefined;
-    const person = payment && !failed && !LIGHTNING_KINDS.has(kind) && !m.lightningInvoice ? paymentPerson(m, chatInfo, contacts) : null;
+    const person = payment && !failed && !LIGHTNING_KINDS.has(kind) && !m.lightningInvoice ? paymentPerson(m, chatInfo, contacts, undefined, payerOf(m, payers)) : null;
     const title = refresh
       ? t("Obnova mincí")
       : failed && payment
@@ -526,6 +549,8 @@ export const HistoryPanel = memo(function HistoryPanel({
               ? t("Přijato")
               : t("Odesláno")
             : historyKindName(kind, t);
+    const wasTitle = justNamed.get(m.id);
+    if (!leavingRow) shown.set(m.id, { title, named: !!person?.seed && !failed });
     const when = dateInHeader
       ? rowTime(createdAt, lang)
       : chatInfo?.note
@@ -563,11 +588,18 @@ export const HistoryPanel = memo(function HistoryPanel({
         }}
       >
         <div
-          className={`history-icon${failed ? " is-failed" : person?.seed ? " is-person" : ""}${statusTone === "pending" ? " is-pending" : ""}${justConfirmed ? " just-confirmed" : ""}`}
+          className={`history-icon${failed ? " is-failed" : person?.seed ? " is-person" : ""}${statusTone === "pending" ? " is-pending" : ""}${justConfirmed ? " just-confirmed" : ""}${wasTitle ? " just-named" : ""}`}
         >
           {statusTone === "pending" && <HistoryIconRing tone={statusTone} disc={!person?.seed} />}
           {person?.seed && !failed ? (
-            <Avatar seed={person.seed} photo={person.handle ? rememberedPhoto(person.handle, person.seed) : undefined} size={40} />
+            <>
+              <Avatar seed={person.seed} photo={person.handle ? rememberedPhoto(person.handle, person.seed) : undefined} size={40} />
+              {wasTitle && (
+                <span className="history-icon-arrow-layer" aria-hidden="true">
+                  {positive ? <HistoryReceiveIcon /> : <HistorySendIcon />}
+                </span>
+              )}
+            </>
           ) : (
             <span className="history-icon-arrow-layer">
               {failed ? <CloseIcon /> : isRefreshMovement(m) ? <HistoryRefreshIcon /> : positive ? <HistoryReceiveIcon /> : <HistorySendIcon />}
@@ -589,7 +621,16 @@ export const HistoryPanel = memo(function HistoryPanel({
           )}
         </div>
         <div className="history-info">
-          <div className="history-kind history-kind--home">{title}</div>
+          <div className="history-kind history-kind--home">
+            {wasTitle ? (
+              <span className="history-name-swap">
+                <span>{title}</span>
+                <span aria-hidden="true">{wasTitle}</span>
+              </span>
+            ) : (
+              title
+            )}
+          </div>
           <div className="muted small history-sub history-sub--home">
             <span className="history-note">{chatInfo?.note ? `${chatInfo.note} · ${when}` : when}</span>
           </div>
@@ -867,7 +908,8 @@ function TxDetailModal({
   const onchainDetail = useOnchainTxDetail(wallet, onchainTxid, isOnchainKind);
   // A payment is titled by its direction (PAYMENT_KINDS).
   const isPayment = PAYMENT_KINDS.has(movementKind(m)) && !isRefreshMovement(m);
-  const person = isPayment && !noAddresses ? paymentPerson(m, chatInfo, contacts) : null;
+  const payers = usePayerNames();
+  const person = isPayment && !noAddresses ? paymentPerson(m, chatInfo, contacts, undefined, payerOf(m, payers)) : null;
   const title =
     isRefreshMovement(m)
       ? t("Obnova mincí")
@@ -1024,6 +1066,16 @@ function TxDetailSheet({
   const lang = useLang();
   const { closing, closeThen } = useSheetClose();
   const faceRef = useRef<HTMLSpanElement>(null);
+  // Found out while the sheet is open: comes in softly over the plain title.
+  const [personAtOpen] = useState(person !== null);
+  const personRef = useRef<HTMLDivElement>(null);
+  const arrived = !personAtOpen && person !== null;
+  // By how much the sheet grows for them, so the close button can ride on its top edge.
+  useLayoutEffect(() => {
+    const el = personRef.current;
+    const was = el?.querySelector<HTMLElement>(".txd-was");
+    if (arrived && el && was) el.closest<HTMLElement>(".txd")?.style.setProperty("--grown", `${el.offsetHeight - was.offsetHeight}px`);
+  }, [arrived]);
   const flight = useRef<FaceFlight | null>(null);
   // Before the first paint, so the avatar is never seen in two places.
   useLayoutEffect(() => {
@@ -1078,11 +1130,16 @@ function TxDetailSheet({
           ? { text: formatFiat(satsToFiat(Math.abs(sats), rate), currency), note: t("dnes") }
           : null;
   return (
-    <Sheet closing={closing} onBackdrop={close} screenKey="tx">
+    <Sheet closing={closing} onBackdrop={close} screenKey="tx" className={arrived ? "txd-grows-up" : undefined}>
       <Screen className="txd">
         <SheetClose onClick={close} />
         {person ? (
-          <div className="txd-person">
+          <div ref={personRef} className={`txd-person${arrived ? " is-arriving" : ""}`}>
+            {arrived && (
+              <span className="txd-was" aria-hidden="true">
+                {title}
+              </span>
+            )}
             {person.seed && (
               <span ref={faceRef} className="txd-face">
                 <Avatar seed={person.seed} photo={person.handle ? rememberedPhoto(person.handle, person.seed) : undefined} size={72} />

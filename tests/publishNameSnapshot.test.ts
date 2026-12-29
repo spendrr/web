@@ -2,29 +2,32 @@
 // app, behind a tag, and never writes a bad or empty copy over a good one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { publishNameSnapshot, publishPublicNames } from "../worker/index";
-import { NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER } from "../worker/nameSnapshot";
+import { NAME_CERT_KEY_HEADER, NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER } from "../worker/nameSnapshot";
+import { newCertKey } from "../src/lib/names/nameCert";
 import { encodeNameSnapshot, unwrapNameFile } from "../src/lib/names/nameHashSet";
 
 type Put = { key: string; value: ArrayBuffer; options: { httpMetadata?: { contentType?: string; cacheControl?: string }; customMetadata?: Record<string, string> } };
 
-// A bucket that keeps one object and honours the etag conditions publishNameSnapshot sends.
+// A bucket that keeps one object of each name and honours the etag conditions publishNameSnapshot sends.
 function fakeBucket() {
   const puts: Put[] = [];
   let etag = 0;
-  let stored: { etag: string; customMetadata?: Record<string, string> } | null = null;
+  const objects = new Map<string, { etag: string; customMetadata?: Record<string, string> }>();
   return {
     puts,
     bucket: {
-      async head() {
-        return stored;
+      async head(key: string) {
+        return objects.get(key) ?? null;
       },
       async put(key: string, value: ArrayBuffer, options: Put["options"] & { onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string } }) {
         const c = options.onlyIf;
+        const stored = objects.get(key);
         if (c?.etagMatches !== undefined && stored?.etag !== c.etagMatches) return null;
         if (c?.etagDoesNotMatch === "*" && stored) return null;
         puts.push({ key, value, options });
-        stored = { etag: String(++etag), customMetadata: options.customMetadata };
-        return stored;
+        const written = { etag: String(++etag), customMetadata: options.customMetadata };
+        objects.set(key, written);
+        return written;
       },
     },
   };
@@ -55,6 +58,21 @@ describe("publishNameSnapshot", () => {
     const snapshot = unwrapNameFile(new Uint8Array(puts[0].value));
     expect(snapshot?.has("goat")).toBe(true);
     expect(snapshot?.has("nobody")).toBe(false);
+  });
+
+  it("writes the key names are signed with, once", async () => {
+    const key = (await newCertKey()).publicKey;
+    const { env, puts } = setup(async () => {
+      const res = snapshotResponse(["alice"]);
+      res.headers.set(NAME_CERT_KEY_HEADER, key);
+      return res;
+    });
+    await publishNameSnapshot(env);
+    await publishNameSnapshot(env);
+    const written = puts.filter((p) => p.key === "name-key.json");
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0].value as unknown as string)).toEqual({ key });
+    expect(puts.filter((p) => p.key === "names.bin")).toHaveLength(2);
   });
 
   it("writes nothing when the registry fails, answers something else, or has no names", async () => {

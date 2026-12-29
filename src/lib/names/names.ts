@@ -8,6 +8,7 @@
 import type { WalletClient } from "../wallet/bark";
 import { checkHandle, isReservedName, normalizeHandle } from "./handle";
 import { currentClientNameSnapshot } from "./nameSnapshotClient";
+import { clearOwnCert, storeOwnCert } from "./ownCert";
 import { isPhotoId, rememberPhoto } from "./photo";
 import { withTimeout } from "../wallet/walletCall";
 
@@ -272,8 +273,12 @@ export function fetchMyName(wallet: WalletClient, opts: { fresh?: boolean } = {}
 
 async function readMyName(wallet: WalletClient): Promise<MyName | null> {
   const { status, json } = await post("/api/names/mine", await mailboxProof(wallet));
-  if (status === 404) return null;
+  if (status === 404) {
+    storeOwnCert(null);
+    return null;
+  }
   const j = json as { name?: unknown; address?: unknown; lnAddress?: unknown; chatPubkey?: unknown; photo?: unknown } | null;
+  if (status === 200) storeOwnCert(json);
   if (status === 200 && typeof j?.name === "string" && typeof j.address === "string") {
     return {
       name: j.name,
@@ -348,6 +353,8 @@ export async function saveName(
     const { status, json } = await post("/api/names/set", { ...(await mailboxProof(wallet)), name, address });
     const j = json as { name?: unknown; address?: unknown; action?: unknown } | null;
     if (status === 200 && typeof j?.name === "string" && typeof j.address === "string") {
+      // It says the old name or address; the next read of the own name brings a new one.
+      if (j.action !== "unchanged") clearOwnCert();
       return { ok: true, name: j.name, address: j.address, action: typeof j.action === "string" ? j.action : "" };
     }
     return { ok: false, error: errorFrom(status, json) };
@@ -359,8 +366,10 @@ export async function saveName(
 export async function releaseMyName(wallet: WalletClient): Promise<{ ok: true } | { ok: false; error: NameError }> {
   try {
     const { status, json } = await post("/api/names/release", await mailboxProof(wallet));
-    if (status === 204) return { ok: true };
-    if (status === 404) return { ok: true };
+    if (status === 204 || status === 404) {
+      clearOwnCert();
+      return { ok: true };
+    }
     return { ok: false, error: errorFrom(status, json) };
   } catch {
     return { ok: false, error: "network" };

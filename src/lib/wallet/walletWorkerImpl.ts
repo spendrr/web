@@ -86,6 +86,7 @@ import { createIdbLimitsStore, deriveLimitsKey } from "./limitsStorage";
 import { RECORD_UNVERIFIED, acceptUnverified, deriveRecordSealKey, listUnverified, recordSeal } from "./recordSeal";
 import type { LimitChange, LimitChangeOutcome } from "./spendLimits";
 import { refreshAndRelease, submitNextRound } from "./refreshSubmit";
+import { paidWithSecrets, spentCoinSecret } from "./coinSecret";
 import { createLockHalt } from "./lockDrain";
 import { createWorkerRole } from "./workerRole";
 import { REFRESH_FEE_TOO_HIGH, REFRESH_FEE_TOO_HIGH_EARLY, refreshFeeCeiling } from "./refreshFeeCeiling";
@@ -357,6 +358,22 @@ async function requireSpendAuth(auth: SpendAuth | undefined): Promise<void> {
   } finally {
     zeroBytes(bytes);
   }
+}
+
+// The coins themselves stay in here: the page gets only what `read` makes of them.
+const MAX_COINS_READ = 100;
+
+async function readCoins<T>(w: Wallet, ids: unknown, read: (encodedHex: string) => T, unreadable: T): Promise<T[]> {
+  if (!Array.isArray(ids) || ids.length > MAX_COINS_READ) throw new Error("Invalid coin ids");
+  const out: T[] = [];
+  for (const id of ids) {
+    try {
+      out.push(read(await w.vtxoEncoded(String(id))));
+    } catch {
+      out.push(unreadable);
+    }
+  }
+  return out;
 }
 
 // Applies exitLocks.ts's plan. The lock goes in one atomic call; if that
@@ -801,6 +818,12 @@ async function runRequest(msg: Request): Promise<unknown> {
       if (msg.target === "wallet") msg.args = sanitizeWalletCallArgs(msg.method, msg.args);
       if (msg.target === "wallet" && msg.method === "syncExitLocks") {
         return await syncExitLocks(currentWallet!);
+      }
+      if (msg.target === "wallet" && msg.method === "spentCoinSecrets") {
+        return await readCoins(currentWallet!, msg.args[0], spentCoinSecret, null);
+      }
+      if (msg.target === "wallet" && msg.method === "receivedCoinSecrets") {
+        return await readCoins(currentWallet!, msg.args[0], paidWithSecrets, []);
       }
       if (msg.target === "wallet" && msg.method === "startExitForCoins") {
         // One coin at a time: bark's start_exit_for_vtxos stops at the first

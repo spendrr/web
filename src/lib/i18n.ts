@@ -2236,6 +2236,7 @@ const DICT: Record<string, string> = {
   "Na nejnovější": "To the newest",
   "Zadává částku": "Entering an amount",
   "Píše…": "Typing…",
+  "Moje jméno u plateb": "My name on payments",
   "Potvrzení o přečtení": "Read receipts",
   "Oznámení o zprávách": "Message notifications",
   "Připomene, než ti vyprší mince. I se zavřenou appkou.": "Reminds you before your coins expire. Even with the app closed.",

@@ -84,7 +84,7 @@ import { isCanonicalBase64, readBodyCapped } from "./requestGuard";
 import { handleBip353 } from "./bip353";
 import { getSliding, putSliding, touchSliding, type SlidingRead } from "./kvSliding";
 import { cachedNameLookup, invalidateNameLookup } from "./nameLookupCache";
-import { NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, currentNameSnapshot, invalidateNameSnapshot } from "./nameSnapshot";
+import { NAME_CERT_KEY_HEADER, NAME_SNAPSHOT_CONTENT_TYPE, NAME_SNAPSHOT_TAKEN_HEADER, currentNameSnapshot, invalidateNameSnapshot } from "./nameSnapshot";
 import { wrapNameFile } from "../src/lib/names/nameHashSet";
 import { feesFromEsplora, recommendedFees, type NetworkFees } from "./feeEstimates";
 import { cachedUpstream, type CachedResult } from "./upstreamCache";
@@ -93,6 +93,7 @@ import { relayConfigured, relayHealthy, verifyHook } from "./pushRelay";
 import { LN_HOOK_MAX_BODY_BYTES, publishPaidMarker, verifyLnHook } from "./lnPaid";
 import { buildStatusReport, sendStatusReport } from "./statusReport";
 import { handleAppRelease } from "./appRelease";
+import { isCertKey } from "../src/lib/names/nameCert";
 import { hasSealKey, isBlob, isSlot, MAX_SLOTS_PER_REQUEST, openToken, parseTarget, sealToken, sendChatPush } from "./chatPush";
 import { paymentsFlagFromBody } from "./pushPayments";
 
@@ -1085,6 +1086,7 @@ async function writeNameSnapshot(env: Env, bucket: R2Bucket): Promise<void> {
   try {
     const res = await nameRegistryStub(env).fetch("https://name-registry.internal/snapshot", { method: "POST", body: "{}" });
     if (!res.ok || res.headers.get("content-type") !== NAME_SNAPSHOT_CONTENT_TYPE) return;
+    await writeNameKey(bucket, res.headers.get(NAME_CERT_KEY_HEADER));
     const takenAt = Number(res.headers.get(NAME_SNAPSHOT_TAKEN_HEADER));
     if (!Number.isFinite(takenAt) || takenAt <= 0) return;
     const hashes = new Uint8Array(await res.arrayBuffer());
@@ -1104,6 +1106,23 @@ async function writeNameSnapshot(env: Env, bucket: R2Bucket): Promise<void> {
     }
   } catch (e) {
     console.error("public name snapshot write failed", e instanceof Error ? e.message : e);
+  }
+}
+
+// The key names are signed with, for every app that checks one (src/lib/names/registryKey.ts). Written once, and again
+// only if it ever changes.
+const PUBLIC_NAME_KEY_KEY = "name-key.json";
+
+async function writeNameKey(bucket: R2Bucket, key: string | null): Promise<void> {
+  if (!key || !isCertKey(key)) return;
+  try {
+    if ((await bucket.head(PUBLIC_NAME_KEY_KEY))?.customMetadata?.key === key) return;
+    await bucket.put(PUBLIC_NAME_KEY_KEY, JSON.stringify({ key }), {
+      httpMetadata: { contentType: "application/json", cacheControl: "public, max-age=3600" },
+      customMetadata: { key },
+    });
+  } catch (e) {
+    console.error("public name key write failed", e);
   }
 }
 

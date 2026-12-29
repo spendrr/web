@@ -25,7 +25,18 @@ export type ChatRequest =
   | { type: "profile"; reqId: number; pubkey: string }
   // Publishes our own kind 0 profile (profile.ts ownProfileContent).
   | { type: "setProfile"; reqId: number; content: string }
+  // Leaves a payer envelope (payerNote.ts) for `to`; resolves to how many relays took it.
+  | { type: "leavePayerNote"; reqId: number; to: string; coinSecret: string; cert: string }
+  // Looks for envelopes to payments we got: per payment, the secrets its coins can have. Resolves to FoundPayers.
+  | { type: "findPayers"; reqId: number; payments: PaymentToFind[]; listenMs: number; keys: string[] }
   | { type: "lock" };
+
+// `secrets`: what the secret of the coin that paid can be. `at`: when it was paid (ms).
+export type PaymentToFind = { secrets: string[]; at: number };
+
+// `payers[i]` belongs to `payments[i]`: who signed the envelope and the name they enclosed, true by one of `keys`.
+// `asked` is how many relays answered; with 0 a missing payer means nothing.
+export type FoundPayers = { asked: number; payers: ({ from: string; cert: string } | null)[] };
 
 export type ChatEvent =
   // storeKey encrypts what the chat keeps on this device (chatStore.ts):

@@ -2288,6 +2288,64 @@ button.qr-torch-a11y {
   height: 72px;
 }
 
+/* The person turned out while the sheet was open: it grows upwards for them (AutoHeight), so the amount and all below
+   stay where they are on the screen, and the name takes the place of the plain title. */
+.txd-grows-up .sht-autoheight {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.txd-grows-up .sht-autoheight > * {
+  flex: none;
+}
+/* In step with the height (AutoHeight's own time and curve). */
+.txd-grows-up .sht-x {
+  animation: txd-x-up 0.42s var(--sht-ease) both;
+}
+.txd-person.is-arriving {
+  position: relative;
+}
+.txd-person.is-arriving > .txd-face {
+  animation: txd-face-in 0.5s var(--ease-spring) 0.08s both;
+}
+.txd-person.is-arriving > .txd-kind,
+.txd-person.is-arriving > .txd-handle {
+  animation: txd-name-in 0.36s var(--ease-out) 0.14s both;
+}
+.txd-was {
+  position: absolute;
+  inset: auto 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-align: center;
+  color: var(--text-h);
+  pointer-events: none;
+  animation: txd-was-out 0.18s ease-in both;
+}
+@keyframes txd-face-in {
+  from { opacity: 0; transform: scale(0.5); }
+  40% { opacity: 1; }
+}
+@keyframes txd-name-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes txd-x-up {
+  from { transform: translateY(var(--grown, 0)); }
+}
+@keyframes txd-was-out {
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .txd-person.is-arriving > *,
+  .txd-grows-up .sht-x {
+    animation: none;
+  }
+  .txd-was {
+    display: none;
+  }
+}
+
 .txd-domain,
 .txd-handle {
   color: var(--text-dim);

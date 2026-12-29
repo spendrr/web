@@ -5,7 +5,10 @@
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import type { ChatEvent, ChatRequest } from "./chatProtocol";
+import type { ChatEvent, ChatRequest, FoundPayers, PaymentToFind } from "./chatProtocol";
+import { openPayerNote, PAYER_RELAYS, payerLabel, sealPayerNote } from "./payerNote";
+import { nameInNote } from "../names/nameCert";
+import { fetchEnvelopes, leaveEnvelope } from "./payerRelays";
 import {
   KIND_CHAT,
   KIND_PHOTO_PART,
@@ -183,7 +186,8 @@ class RelayConnection {
   // addressed to, which some relays require before they serve kind 1059. It
   // signs only the relay URL and its challenge, nothing a message depends on.
   private authenticate(challenge: string): void {
-    if (!secretKey) return;
+    // Where payer envelopes go this wallet's chat key is never shown (payerNote.ts).
+    if (!secretKey || PAYER_RELAYS.includes(this.url)) return;
     const event = signEvent(
       {
         kind: KIND_RELAY_AUTH,
@@ -533,6 +537,49 @@ async function sendControl(to: string, content: string): Promise<unknown> {
   return acks;
 }
 
+async function leavePayerNote(to: string, coinSecret: string, cert: string): Promise<number> {
+  if (!secretKey) throw new Error("locked");
+  if (to === myPubkey) throw new Error("bad recipient");
+  return leaveEnvelope(sealPayerNote(coinSecret, to, cert, secretKey));
+}
+
+const MAX_PAYMENTS_ASKED = 40;
+const MAX_LISTEN_MS = 30_000;
+
+// The first note with a true name is the payer's. Whoever held the spent coin before can leave one under the same label,
+// so a note without one never stands in the way of another, nor ends the search.
+async function findPayers(payments: PaymentToFind[], listenMs: number, keys: string[]): Promise<FoundPayers> {
+  if (!secretKey) throw new Error("locked");
+  if (payments.length > MAX_PAYMENTS_ASKED) throw new Error("too many payments");
+  const owner = new Map<string, number>();
+  payments.forEach(({ secrets }, i) => {
+    for (const s of secrets.slice(0, 60)) owner.set(payerLabel(s, myPubkey), i);
+  });
+  const payers: FoundPayers["payers"] = payments.map(() => null);
+  if (owner.size === 0) return { asked: 0, payers };
+  let missing = payments.filter((p) => p.secrets.length > 0).length;
+  const seen = new Set<string>();
+  const asked = await fetchEnvelopes([...owner.keys()], Math.min(Math.max(0, listenMs), MAX_LISTEN_MS), (event) => {
+    const { id, tags } = (event ?? {}) as { id?: unknown; tags?: unknown };
+    const tag: unknown = Array.isArray(tags) ? tags.find((t) => Array.isArray(t) && t[0] === "p") : undefined;
+    const label = Array.isArray(tag) && typeof tag[1] === "string" ? tag[1] : "";
+    const i = owner.get(label);
+    if (i === undefined || payers[i] || !secretKey || typeof id !== "string" || seen.has(id)) return false;
+    const note = openPayerNote(event, label, secretKey);
+    // Only now: an id is anybody's to write, a signed event is not.
+    if (!note) return false;
+    seen.add(id);
+    return nameInNote(note, payments[i].at, keys, myPubkey).then((cert) => {
+      if (cert && !payers[i]) {
+        payers[i] = note;
+        missing--;
+      }
+      return missing === 0;
+    });
+  });
+  return { asked, payers };
+}
+
 // Only our own chat rumors, intact: the main thread could otherwise get this
 // realm to wrap and sign anything under our name.
 function resend(rumor: unknown): Promise<unknown> {
@@ -661,6 +708,12 @@ export function handleChatRequest(req: ChatRequest): void {
       return;
     case "setProfile":
       settle(req.reqId, typeof req.content === "string" ? setProfile(req.content) : Promise.reject(new Error("bad profile")));
+      return;
+    case "leavePayerNote":
+      settle(req.reqId, leavePayerNote(req.to, req.coinSecret, req.cert));
+      return;
+    case "findPayers":
+      settle(req.reqId, findPayers(req.payments, req.listenMs, req.keys));
       return;
     case "lock":
       secretKey?.fill(0);
