@@ -7,11 +7,6 @@
   text-align: left;
 }
 
-.settings-header {
-  display: flex;
-  margin-bottom: 20px;
-}
-
 .settings-body {
   display: flex;
   flex-direction: column;
@@ -24,11 +19,25 @@
   text-align: center;
 }
 
+/* A card's name stands above it, like "Poslední aktivita" on Home. */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-section-title {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
 .settings-group {
   background: var(--surface);
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--line);
   border-radius: 16px;
-  box-shadow: var(--pop-sm);
   overflow: hidden;
 }
 
@@ -63,36 +72,6 @@
   color: var(--text-h);
 }
 
-.info-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  font-size: 13px;
-  color: var(--text);
-  border-bottom: 2px solid var(--border-soft);
-}
-
-.info-row:last-child {
-  border-bottom: none;
-}
-
-.info-row code {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--text-h);
-  font-weight: 700;
-  word-break: break-all;
-  text-align: right;
-  max-width: 60%;
-}
-
-/* Same fix as Dashboard.css's .confirm-summary/.exit-progress-toast--column
-   .copy-value code: the general .info-row code rule above wraps at any
-   character and caps width at 60%, which breaks the short truncateMiddle()
-   txid in OnchainTxList across two lines for no reason — it easily fits on
-   one. */
 /* A value that links out (the CoinGecko attribution). */
 .info-row-link {
   font-size: 12px;
@@ -101,12 +80,6 @@
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 3px;
-}
-
-.info-row .copy-value code {
-  max-width: none;
-  word-break: normal;
-  white-space: nowrap;
 }
 
 .settings-item {
@@ -120,7 +93,7 @@
   font-weight: 700;
   font-size: 14px;
   border: none;
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
   border-radius: 0;
   box-shadow: none;
 }
@@ -148,38 +121,6 @@ a.settings-item {
   box-shadow: none;
 }
 
-/* Nudged in off the row's 16px padding — the glyph's own right side bearing
-   made it sit visually tighter to the card edge than the labels on the left
-   do. Used to be v2-only (back when SettingsMenuV1's flat layout still
-   existed and V1's rows kept the unnudged spacing) — the segmented layout is
-   now the only one, in both V1 and beta, so the nudge applies unconditionally
-   too; a version-gated selector here would just make the chevron sit in two
-   different places depending on the beta toggle for no reason. */
-.chevron {
-  color: var(--text);
-  font-weight: 400;
-  margin-right: 3px;
-}
-
-/* Used only by the pre-beta flat menu (SettingsMenuV1) — the beta layout
-   uses the .settings-row family below instead. Delete together with it. */
-.theme-toggle-wrap {
-  padding: 0 16px 16px;
-}
-
-.settings-group--inline-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.settings-group--inline-switch > .settings-label {
-  padding: 18px 0 18px 16px;
-}
-.settings-group--inline-switch > .theme-toggle-wrap {
-  padding: 18px 16px 18px 0;
-}
-
 /* One labelled control inside a multi-control card. Cards used to be one
    control each (five consecutive cards for Vzhled/Jazyk/Měna/Barevné
    téma/Haptika, each with its own heading), which is a heading per setting
@@ -191,7 +132,7 @@ a.settings-item {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
 }
 
 .settings-row:last-child {
@@ -257,13 +198,6 @@ a.settings-item {
   color: var(--danger);
 }
 
-/* The signpost row is the exception: it is a warning about where the row
-   leads rather than a description of an action, so the whole row is red. */
-.settings-item--danger-all .settings-item-sub {
-  color: var(--danger);
-  opacity: 0.8;
-}
-
 .settings-item-sub {
   font-size: 12px;
   font-weight: 600;
@@ -271,7 +205,15 @@ a.settings-item {
 }
 
 .about-warning {
-  padding: 14px 16px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.about-warning svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
 /* Colour dots: a ring slides to the chosen one (same motion as the toggles). */
@@ -352,7 +294,7 @@ a.settings-item {
 }
 
 .color-swatch--purple {
-  background: #6d5a9e;
+  background: #5d38a3;
 }
 
 .color-swatch--red {
@@ -367,7 +309,7 @@ a.settings-item {
   background: #2d7f78;
 }
 
-/* Beta: the network card (NetworkFees.tsx). Label and headline are the price
+/* The network card (NetworkFees.tsx). Label and headline are the price
    card's under it (SettingsPriceCard.css). */
 .net-label {
   padding: 14px 16px 0;
@@ -400,6 +342,8 @@ a.settings-item {
   --brick: var(--text-h);
   display: grid;
   column-gap: 5px;
+  /* As tall as a full pile (MAX_BRICKS), also empty: the card keeps its height when the blocks change. */
+  min-height: 84px;
   padding: 4px 16px 12px;
 }
 [data-theme="dark"] .net-bricks {
@@ -450,11 +394,11 @@ a.settings-item {
 }
 /* the break in a pile that is longer than the chart */
 .net-bricks i.cut {
-  background: radial-gradient(circle, var(--brick) 1.1px, transparent 1.4px) center / 7px 5px;
-}
-/* room for the chart, so the card does not grow under the finger */
-.net-bricks.loading {
-  height: 61px;
+  --dot: radial-gradient(circle, var(--brick) 1.1px, transparent 1.4px);
+  background:
+    var(--dot) calc(50% - 7px) 50% / 5px 5px no-repeat,
+    var(--dot) 50% 50% / 5px 5px no-repeat,
+    var(--dot) calc(50% + 7px) 50% / 5px 5px no-repeat;
 }
 .net-bricks.entering {
   animation: net-shift 0.6s var(--ease-out);
@@ -539,210 +483,6 @@ a.settings-item {
   position: absolute;
   transform: translateX(-50%);
 }
-/* "Poplatky v síti": mempool.space-style isometric blocks. The strip is
-   dark in both themes (it reads as the mempool, not as app chrome); the card
-   around it and the footer use the app tokens. --mp-bs is the block's front
-   size, shrunk to fit four blocks on a narrow phone; --mp-d the depth. */
-.mp-strip {
-  --mp-bs: 58px;
-  --mp-d: 12px;
-  container-type: inline-size;
-  margin: 0 10px;
-  padding: 47px 16px 21px;
-  border-radius: 20px;
-  background: radial-gradient(120% 90% at 30% 0%, #1b1f36, #0f111c);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.03);
-}
-@supports (width: 1cqi) {
-  .mp-row {
-    /* four columns of (front + depth), four 6px flex gaps, the divider
-       (2px line + 12px margins) */
-    --mp-bs: min(70px, calc((100cqi - 4 * var(--mp-d) - 4 * 6px - 14px) / 4));
-  }
-}
-.mp-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-}
-.mp-col {
-  position: relative;
-  flex: none;
-}
-/* Centred over the top face (the whole block's width), which is what sits
-   right under it; translate so a label wider than the block (the height)
-   overflows evenly instead of only to the right. */
-.mp-label {
-  position: absolute;
-  bottom: calc(100% + 9px);
-  left: 50%;
-  transform: translateX(-50%);
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: #5aa9ff;
-  white-space: nowrap;
-}
-.mp-col.reco .mp-label {
-  color: #ffb04a;
-}
-.mp-col.mined .mp-label {
-  color: #9aa5c8;
-  font-family: var(--mono);
-}
-.mp-block {
-  position: relative;
-  width: calc(var(--mp-bs) + var(--mp-d));
-  height: calc(var(--mp-bs) + var(--mp-d));
-}
-/* soft elliptical shadow on the "floor" */
-.mp-block::before {
-  content: "";
-  position: absolute;
-  left: calc(var(--mp-d) - 4px);
-  right: -6px;
-  bottom: -11px;
-  height: 14px;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.55), transparent);
-  filter: blur(2px);
-}
-.mp-top,
-.mp-side,
-.mp-front {
-  position: absolute;
-}
-.mp-top {
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: var(--mp-d);
-  background: linear-gradient(90deg, #2a2f47, #353b58);
-  clip-path: polygon(0 0, var(--mp-bs) 0, 100% 100%, var(--mp-d) 100%);
-}
-.mp-side {
-  left: 0;
-  top: 0;
-  width: var(--mp-d);
-  height: 100%;
-  background: linear-gradient(#1c2032, #141725);
-  clip-path: polygon(0 0, 100% var(--mp-d), 100% 100%, 0 var(--mp-bs));
-}
-.mp-front {
-  left: var(--mp-d);
-  top: var(--mp-d);
-  width: var(--mp-bs);
-  height: var(--mp-bs);
-  overflow: hidden;
-  border-radius: 2px;
-  background: linear-gradient(#2d3348 var(--mp-e), #9339f4 var(--mp-e), #105fb0 100%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  color: #fff;
-  text-align: center;
-  line-height: 1.15;
-}
-.mp-front::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 45%);
-  pointer-events: none;
-}
-.mp-col.reco .mp-front {
-  box-shadow:
-    0 0 0 2px #e89540,
-    0 0 16px rgba(232, 149, 64, 0.45);
-  overflow: visible;
-}
-.mp-col.reco .mp-front::after {
-  border-radius: inherit;
-}
-.mp-fee {
-  position: relative;
-  font-size: 17px;
-  font-weight: 500;
-}
-.mp-unit,
-.mp-eta {
-  position: relative;
-  /* scales down with the block on narrow phones */
-  font-size: min(10.5px, calc(var(--mp-bs) * 0.17));
-  opacity: 0.82;
-  white-space: nowrap;
-}
-.mp-col.mined .mp-eta {
-  font-size: min(11px, calc(var(--mp-bs) * 0.18));
-  opacity: 0.95;
-}
-.mp-divider {
-  flex: none;
-  align-self: stretch;
-  width: 0;
-  margin: 2px 7px 0 5px;
-  border-left: 2px dashed rgba(120, 135, 190, 0.4);
-}
-.mp-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 12px 16px 14px;
-  font-size: 12.5px;
-  color: var(--text);
-}
-.mp-foot-cost {
-  margin-left: auto;
-  font-weight: 700;
-  color: var(--text-h);
-  white-space: nowrap;
-}
-
-/* Motion (v2 motion switch, off under prefers-reduced-motion via data-motion) */
-[data-motion="on"] .mp-block {
-  transition: transform 0.25s var(--ease-out, ease-out);
-}
-[data-motion="on"] .mp-block:hover {
-  transform: translateY(-3px);
-}
-[data-motion="on"] .mp-enter {
-  animation: mp-enter 0.7s var(--ease-out, ease-out) both;
-}
-[data-motion="on"] .mp-shift .mp-col:not(.mined) {
-  animation: mp-shift 0.6s var(--ease-out, ease-out) both;
-}
-@keyframes mp-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-60px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes mp-shift {
-  from {
-    transform: translateX(-10px);
-  }
-  to {
-    transform: none;
-  }
-}
-
-.vtxo-card {
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--pop-sm);
-  overflow: hidden;
-}
 
 .vtxo-id {
   font-family: var(--mono);
@@ -781,7 +521,7 @@ a.settings-item {
   flex-direction: column;
   gap: 8px;
   padding-top: 10px;
-  border-top: 2px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 .engine-section .info-row,
 .engine-batch .info-row {
@@ -793,7 +533,7 @@ a.settings-item {
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--line);
   border-radius: 10px;
 }
 .engine-coinlist {
@@ -849,12 +589,6 @@ a.settings-item {
   margin: 4px 16px 0;
 }
 
-.settings-subhead {
-  margin: 0 0 4px;
-  font-size: 13px;
-  color: var(--text);
-}
-
 /* Automatická obnova in a sheet (Detail, Deník, Obnovit teď): the sheet's
    stack is centred, these lists read left to right. */
 .engine-detail {
@@ -905,6 +639,16 @@ a.settings-item {
   padding-left: 0;
   padding-right: 0;
 }
+/* A line of text has no padding of its own, a row does. */
+.engine-card-body > p:first-child {
+  padding-top: 14px;
+}
+/* Inside a card, so flat, like .settings-act. */
+:root .engine-card-body button.small:not(.icon-btn),
+:root .engine-card-body button.small:not(.icon-btn):is(:hover, :active, :disabled) {
+  box-shadow: none;
+  transform: none;
+}
 
 /* Beta coin list (VTXO mince): one line per coin, tap for the id. */
 .coin-list {
@@ -918,7 +662,7 @@ a.settings-item {
   width: 100%;
   padding: 12px 16px;
   border: none;
-  border-top: 2px solid var(--border-soft);
+  border-top: 1px solid var(--line);
   border-radius: 0;
   background: none;
   box-shadow: none;
@@ -938,6 +682,25 @@ a.settings-item {
   justify-content: space-between;
   align-items: baseline;
   gap: 12px;
+}
+.coin-item + .coin-item {
+  border-top: 1px solid var(--line);
+}
+.coin-row-what {
+  display: grid;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.coin-row strong {
+  color: var(--text-h);
+}
+.coin-row strong.coin-row-in {
+  color: var(--success);
+}
+.coin-more {
+  padding-bottom: 6px;
 }
 .coin-row-detail {
   display: flex;
@@ -971,8 +734,6 @@ a.settings-item {
 .engine-batch {
   gap: 12px;
   padding: 12px;
-  border-color: var(--border-soft);
-  border-width: 2px;
 }
 .engine-batch-status {
   display: flex;
@@ -1045,7 +806,7 @@ a.settings-item {
   box-shadow: none;
 }
 .engine-detail.engine-log .engine-log-row {
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
   padding-bottom: 10px;
 }
 .engine-detail.engine-log .engine-log-row:last-child {
@@ -1077,10 +838,9 @@ a.settings-item {
 }
 
 /* Detail sheet colours (2026-09-28 polish): the batch box a mid-tone
-   outline, tiles a flat warm fill. */
+   outline, tiles a flat fill. */
 .engine-detail .engine-batch {
   padding: 14px;
-  border: 2px solid color-mix(in srgb, var(--border) 35%, var(--surface));
   border-radius: 14px;
 }
 .engine-detail .engine-tile {
@@ -1096,42 +856,6 @@ a.settings-item {
   align-items: center;
   gap: 12px;
   padding: 96px 0;
-}
-
-/* Subpage header: a round back button (the same shape as the chat header's)
-   next to the page's own title. */
-.settings-header--sub {
-  align-items: center;
-  gap: 12px;
-}
-
-button.settings-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 42px;
-  height: 42px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-ring);
-  background: transparent;
-  color: var(--text-h);
-  box-shadow: none;
-}
-
-button.settings-back:is(:hover, :active):not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.settings-title {
-  margin: 0;
-  min-width: 0;
-  font-size: 22px;
-  line-height: 1.2;
-  font-weight: 600;
-  color: var(--text-h);
 }
 
 /* "Podpora vývoje": a small accent heart after the label. */
@@ -1155,7 +879,7 @@ button.settings-back:is(:hover, :active):not(:disabled) {
   gap: 10px;
   /* 16px, same as the rows' own top padding, so the gap under a card title is the same everywhere */
   padding: 16px 16px 16px;
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
 }
 
 .theme-tile {
@@ -1179,8 +903,8 @@ button.settings-back:is(:hover, :active):not(:disabled) {
 }
 
 .theme-tile-screen {
-  --tt-bg: #f2ede4;
-  --tt-ink: #16130d;
+  --tt-bg: #f3f3f4;
+  --tt-ink: #111113;
   display: flex;
   height: 64px;
   border-radius: 12px;
@@ -1222,21 +946,21 @@ button.settings-back:is(:hover, :active):not(:disabled) {
 }
 
 .theme-tile-half--dark {
-  --tt-bg: #100e0a;
-  --tt-ink: #f2ede4;
+  --tt-bg: #0c0c0e;
+  --tt-ink: #f2f2f4;
 }
 
 /* Own background, so no hairline of the card shows between border and halves. */
 .theme-tile-screen--system {
-  background: linear-gradient(90deg, #f2ede4 50%, #100e0a 50%);
+  background: linear-gradient(90deg, #f3f3f4 50%, #0c0c0e 50%);
 }
 
 .theme-tile-screen--light {
-  background: #f2ede4;
+  background: #f3f3f4;
 }
 
 .theme-tile-screen--dark {
-  background: #100e0a;
+  background: #0c0c0e;
 }
 
 .theme-tile-screen--light .theme-tile-half--dark,
@@ -1268,7 +992,7 @@ button.settings-back:is(:hover, :active):not(:disabled) {
   gap: 2px;
   width: 176px;
   padding: 3px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--btn-line);
   border-radius: 999px;
   background: var(--surface-2);
 }
@@ -1336,17 +1060,6 @@ button.settings-back:is(:hover, :active):not(:disabled) {
   }
 }
 
-/* Title of a card whose rows carry their own 14px / 700 / full-ink labels:
-   the original small caps, so card title and row label read as two levels. */
-.settings-group > .settings-label--section {
-  padding: 16px 16px 0;
-  font-size: 11.5px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text);
-}
-
 /* Icon in front of a Settings row: line glyph in the row's ink, the label stays
    the only thing that names the row. */
 .settings-lead {
@@ -1356,74 +1069,22 @@ button.settings-back:is(:hover, :active):not(:disabled) {
   min-width: 0;
 }
 
-.settings-icon {
-  flex: none;
-  display: block;
-  width: 22px;
-  height: 22px;
-  color: var(--text-h);
-}
-
-.settings-icon svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 /* Current state of a row that opens a page ("Zapnuto"), before the chevron. */
 .settings-item-end {
   display: flex;
-  /* baseline, not center: the chevron glyph sits low in its line box, so centred
-     boxes left it below the value text */
-  align-items: baseline;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-item-value {
-  margin-right: 8px;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-/* Value rows (.info-row, 10px padding) under a card title: same 16px gap as
-   the other rows get from their own padding. */
-.settings-label--section + .info-row {
-  padding-top: 16px;
-}
-
-/* Warning above the Nebezpečná zóna rows: tinted, red outline, normal ink for the
-   text, so only the icon and the outline carry the alarm. */
-.settings-warn {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  padding: 14px 16px;
-  border: var(--border-w) solid var(--danger);
-  border-radius: 16px;
-  background: var(--danger-bg);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.settings-warn .settings-icon {
-  color: var(--danger);
-  margin-top: 1px;
-}
-
-.settings-warn p {
-  margin: 0;
   font-weight: 500;
-  color: var(--text-h);
+  color: var(--text-dim);
 }
 
-:root[data-theme="dark"] .settings-warn {
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .settings-warn {
-    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  }
+.settings-item-value.is-alert {
+  font-weight: 600;
+  color: var(--danger);
 }
 
 /* A row with an icon: the icon + text block takes the remaining width and wraps,
@@ -1432,8 +1093,96 @@ button.settings-back:is(:hover, :active):not(:disabled) {
   flex: 1 1 auto;
 }
 
-.settings-item > .chevron,
 .settings-item > .settings-item-end {
   flex: none;
   margin-left: 10px;
+}
+
+/* Shaped like a row, leads nowhere. */
+.settings-item.is-static {
+  box-sizing: border-box;
+}
+
+/* A quiet line under a card. */
+.settings-note {
+  margin: -8px 0 0;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+/* What a card's one button does, beside it. */
+.settings-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 14px 16px;
+}
+
+.settings-act p {
+  flex: 1 1 180px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Inside a card, so flat (index.css, --pop). */
+:root .settings-act button,
+:root .settings-act button:is(:hover, :active, :disabled) {
+  min-height: 0;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  box-shadow: none;
+  transform: none;
+  font-size: 13.5px;
+}
+
+.settings-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Wallet log: the call on its own line, when and how long under it. */
+.log-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.log-row:last-child {
+  border-bottom: none;
+}
+
+.log-row code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.log-call {
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+.log-call.is-error,
+.log-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.log-call.is-pending,
+.log-when,
+.log-args {
+  color: var(--text-dim);
+}
+
+.log-more {
+  justify-content: center;
 }

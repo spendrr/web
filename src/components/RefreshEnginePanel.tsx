@@ -3,6 +3,7 @@
 // what is running sit behind "Detail" (RefreshEngineDetailSheet). Everything
 // comes from one read the VTXO screen does for itself (VtxoList in
 // Settings.tsx), so the card never loads on its own.
+import { SettingsGroup } from "./settings/rows";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import type { WalletClient } from "../lib/wallet/bark";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
@@ -23,6 +24,7 @@ import { rawErrorMessage } from "../lib/appErrors";
 import { CoinList, coinsLabel, EngineLogRow, RefreshEngineDetailSheet, Totals, useEngineSummary } from "./RefreshEngineOverview";
 import type { LogEntry } from "../lib/refreshEngine/engine";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
+import "./InfoRow.css";
 
 const OUTCOME_LABEL: Record<TickResult["outcome"], string> = {
   idle: "Nic k obnově",
@@ -71,7 +73,7 @@ export default function RefreshEnginePanel({
   const live = effectiveEngineMode() === "live";
 
   const time = (at: number) =>
-    new Date(at).toLocaleString(locale, { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+    new Date(at).toLocaleString(locale, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
 
   // What "Obnovit teď" shows before anything is sent. Loaded while the
   // Detail sheet stays open (it shows "Načítám…" and any error): the preview
@@ -117,10 +119,7 @@ export default function RefreshEnginePanel({
     : null;
 
   return (
-    <div className="vtxo-card">
-      <div className="info-row">
-        <span>{t("Automatická obnova")}</span>
-      </div>
+    <SettingsGroup title={t("Automatická obnova")}>
       <div className="settings-body engine-card-body">
         {!live ? (
           // Beta switched on mid-session: the open decides (runDaemon).
@@ -131,7 +130,7 @@ export default function RefreshEnginePanel({
         ) : (
           <>
             {overview && <EngineSummaryRow overview={overview} waitUntil={waitUntil} />}
-            {!overview && overviewError && <p className="muted small">{`${t("Plán nedostupný")}: ${overviewError}`}</p>}
+            {!overview && overviewError && <p className="muted small">{`${t("Plán nedostupný")}: ${t(overviewError)}`}</p>}
             {(status?.overCapSats ?? 0) > 0 && (
               <p className="muted small">
                 {t("Mince nad limitem serveru obnovit nejde. Pošli část na svou adresu, rozdělí se na menší.")}
@@ -223,7 +222,7 @@ export default function RefreshEnginePanel({
           onClose={() => setPreview(null)}
         />
       )}
-    </div>
+    </SettingsGroup>
   );
 }
 

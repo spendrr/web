@@ -12,24 +12,23 @@
   padding: 16px;
   margin: 2px 0;
   border-radius: 16px;
-  border: 2.5px solid transparent;
+  border: var(--border-w) solid var(--line);
   /* Always a light QR regardless of theme: a scanner needs the dark-on-light
      contrast, so this tile brings its own white rather than the surface. */
-  background:
-    linear-gradient(white, white) padding-box,
-    linear-gradient(135deg, #e4e4e4, #8a8a8a) border-box;
-  box-shadow: 2px 2px 0 #8a8a8a;
+  background: white;
+  box-shadow: none;
   cursor: pointer;
   color: inherit;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.12s ease;
 }
 
 .shl-qr svg {
   display: block;
 }
 
-.shl-qr:hover {
-  transform: translate(-1px, -1px);
+button.shl-qr:hover:not(:disabled) {
+  box-shadow: none;
+  transform: none;
 }
 
 .shl-qr:active,

@@ -183,7 +183,7 @@ export async function fundAndBoard(page, sats) {
   const incomingBy = Date.now() + 45_000;
   while (Date.now() < incomingBy) {
     await refresh();
-    if (await page.getByText(/Příchozí onchain platba/).count()) break;
+    if (await page.getByText(/Přišlo [\d\s]+ sats/).count()) break;
     await page.waitForTimeout(500);
   }
   trace("incoming seen");

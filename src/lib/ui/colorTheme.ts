@@ -1,7 +1,8 @@
 export type ColorTheme = "orange" | "purple" | "red" | "blue" | "teal";
 
 const STORAGE_KEY = "btc-wallet-color-theme";
-const DEFAULT: ColorTheme = "orange";
+// The logo's purple. Someone who picked a colour keeps it; everyone else follows this.
+const DEFAULT: ColorTheme = "purple";
 const VALID: ColorTheme[] = ["orange", "purple", "red", "blue", "teal"];
 
 export function getColorTheme(): ColorTheme {

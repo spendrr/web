@@ -35,7 +35,7 @@
 }
 
 .clg-entry + .clg-entry {
-  border-top: 2px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 
 .clg-entry:first-child {

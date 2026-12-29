@@ -7,6 +7,7 @@ import { SPEND_WINDOW_MS } from "../lib/wallet/spendLimits";
 import { niceFiat } from "../lib/send/fiatDisplay";
 import { QUICK_BUDGET_MULTIPLES, QUICK_STEPS_FIAT, quickThresholdSats, type QuickPayState } from "../lib/send/quickPay";
 import { VaultDrawing } from "./VaultDrawing";
+import { Chevron } from "./ui/glyphs";
 import "./SpendLimitsPage.css";
 
 interface Props {
@@ -221,14 +222,20 @@ export function SpendLimitsPage(p: Props) {
             <span className="limits-row-label">{t("Částka bez hesla")}</span>
             <span className="limits-row-sub">{t("Od ní se chce heslo")}</span>
           </span>
-          <span className="limits-row-value">{fmt(limits.noPasswordSats)}</span>
+          <span className="limits-row-value">
+            {fmt(limits.noPasswordSats)}
+            <Chevron />
+          </span>
         </button>
         <button className="limits-row" onClick={p.onEditHard}>
           <span className="limits-row-text">
             <span className="limits-row-label">{t("Denní limit")}</span>
             <span className="limits-row-sub">{t("Blokuje i s heslem, uvolnění trvá 24 h")}</span>
           </span>
-          <span className={`limits-row-value${hard === null ? " is-off" : ""}`}>{hard === null ? t("vypnuto") : fmt(hard)}</span>
+          <span className={`limits-row-value${hard === null ? " is-off" : ""}`}>
+            {hard === null ? t("vypnuto") : fmt(hard)}
+            <Chevron />
+          </span>
         </button>
         {pending && (
           <div className="limits-row limits-row--pending">

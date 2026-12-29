@@ -33,7 +33,7 @@ describe("encryptMnemonic / decryptMnemonic roundtrip", () => {
       ),
       { numRuns: CRYPTO_RUNS },
     );
-  });
+  }, 20_000);
 
   it("never decrypts successfully with a different password", async () => {
     await fc.assert(

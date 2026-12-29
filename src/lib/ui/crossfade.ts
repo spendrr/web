@@ -1,5 +1,5 @@
-// A change that restyles or rewrites the whole screen at once (theme, language)
-// crossfades as one view transition. The browser snapshots the
+// A change that restyles the whole screen at once (the theme) crossfades as one
+// view transition. The browser snapshots the
 // page before and after `update` and fades between the two images on the compositor, so the
 // cost does not grow with the page. `update` must leave the DOM in its final state when it
 // returns (wrap React state in flushSync).

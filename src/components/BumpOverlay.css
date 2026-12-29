@@ -174,7 +174,7 @@
   padding: 18px 10px 16px;
   margin: 0;
   border-radius: 20px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-line);
   background: var(--surface-2);
   color: var(--text-h);
   font-size: 16px;
@@ -195,15 +195,13 @@
   pointer-events: none;
 }
 
-/* Orange/outgoing matches the app's accent for a send amount elsewhere,
-   green/incoming matches --success for a received one. */
+/* The accent for money going out, --success for money coming in; the outline
+   is every other button's. */
 .bump-choice-btn--pay {
-  border-color: var(--accent-border);
   background: var(--accent-bg);
 }
 
 .bump-choice-btn--receive {
-  border-color: var(--success);
   background: var(--success-bg);
 }
 
@@ -217,7 +215,7 @@
 }
 
 .bump-choice-btn--pay .bump-choice-glyph {
-  stroke: var(--accent);
+  stroke: var(--accent-text);
 }
 
 .bump-choice-btn--receive .bump-choice-glyph {

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "./SettingsIcons.css";
 
 // Line icons for the Settings rows: 24 grid, 2 px round stroke, same family as
 // BannerIcons. Decorative, so hidden from assistive tech (the row label names it).

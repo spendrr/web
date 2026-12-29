@@ -1,13 +1,5 @@
 import { BTC_PATH } from "../BitcoinMark";
 
-export function BackIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M15 5 8 12l7 7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 // The home row, the "Ovladač" in Dashboard.css: a bare diagonal arrow beside
 // the label, no tile around it. The two mirror each other across
 // the bar, pointing away from the scan button at the ends.
@@ -29,20 +21,12 @@ export function SendArrowIcon() {
   );
 }
 
-// "Comet" direction icons for the history list only — a diagonal arrow with
-// a short fading trail suggesting motion, picked over a plain
-// vertical-arrow-into-a-tray shape after a round of mockups.
-// Trail segments are hand-placed on the exact same diagonal as the main
-// stroke (parametrically, not eyeballed) — an earlier eyeballed attempt put
-// the receive trail visibly off-axis from the arrow it was supposed to
-// extend.
-// `g`: the beta's pastel-tile icon (design-v2.css) — a longer arrow with no
-// trailing dashes, same diagonal.
+// The history row's arrows: the shape of ReceiveArrowIcon and SendArrowIcon, larger and thinner (design-v2.css).
 export function HistoryReceiveIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M7 7L17 17" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
-      <path d="M17 9.5V17H9.5" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17 7L7 17" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M14.5 17H7V9.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -50,8 +34,23 @@ export function HistoryReceiveIcon() {
 export function HistorySendIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M7 17L17 7" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
-      <path d="M9.5 7H17V14.5" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M7 17L17 7" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M9.5 7H17V14.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// A refresh only renews the wallet's own coins: nobody is paid, so it gets no direction.
+export function HistoryRefreshIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path
+        d="M4 12a8 8 0 0 1 13.7-5.6L20 8.6M20 4v4.6h-4.6M20 12a8 8 0 0 1-13.7 5.6L4 15.4M4 20v-4.6h4.6"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -118,23 +117,6 @@ export function ScanIcon() {
   );
 }
 
-// Tabler's "at" glyph (MIT). Reads as "@handle" at a glance, which is what the
-// profile screen it opens is about.
-export function AtIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
-      <path
-        d="M16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-5.5 8.28"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function GearIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -197,51 +179,31 @@ export function StatusCheckIcon() {
   );
 }
 
-// Beta status ring around the round pastel tile (design-v2.css). It follows
-// the tile's silhouette INCLUDING its hard shadow: tile + shadow is two equal
-// circles offset diagonally by the shadow, so the ring is the capsule around
-// them (two half circles joined by straight sides), RING_GAP clear of both
-// everywhere. A plain circle around the pair sat far off the tile on the top
-// left and tight on the shadow on the bottom right. Only the dashes run
-// (stroke-dashoffset over pathLength 100), the shape never turns.
-// Keep TILE / TILE_BORDER / SHADOW in step with design-v2.css.
-const HISTORY_TILE = 44;
-
-const HISTORY_TILE_BORDER = 2;
-
-const HISTORY_TILE_SHADOW = 1.75;
+// Dashed ring of a payment that still waits, RING_GAP clear of the row's round mark (design-v2.css).
+// Only the dashes run (stroke-dashoffset over pathLength 100), the shape never turns.
+// Keep HISTORY_TILE in step with .history-icon in design-v2.css.
+// The disc is drawn here too (`disc`; an avatar needs none): as two boxes the screen rounds each on its own and the
+// ring lands off centre. PAD is whole for the same reason, so the ring's box rounds the way the arrow's does.
+const HISTORY_TILE = 40;
 
 const RING_GAP = 2.5;
 
 const RING_STROKE = 2;
 
-export function HistoryIconRing({ tone }: { tone: string }) {
-  const pad = RING_GAP + RING_STROKE;
-  const box = HISTORY_TILE + HISTORY_TILE_SHADOW + 2 * pad;
-  const r = HISTORY_TILE / 2 + RING_GAP + RING_STROKE / 2;
-  const c1 = pad + HISTORY_TILE / 2;
-  const c2 = c1 + HISTORY_TILE_SHADOW;
-  const k = r / Math.SQRT2;
-  const f = (n: number) => n.toFixed(3);
-  // Clockwise from the top right side: around the shadow circle's bottom
-  // right, up the bottom left side, around the tile circle's top left.
-  const d =
-    `M${f(c1 + k)} ${f(c1 - k)} L${f(c2 + k)} ${f(c2 - k)} ` +
-    `A${r} ${r} 0 0 1 ${f(c2 + k)} ${f(c2 + k)} A${r} ${r} 0 0 1 ${f(c2 - k)} ${f(c2 + k)} ` +
-    `L${f(c1 - k)} ${f(c1 + k)} ` +
-    `A${r} ${r} 0 0 1 ${f(c1 - k)} ${f(c1 - k)} A${r} ${r} 0 0 1 ${f(c1 + k)} ${f(c1 - k)} Z`;
-  // An absolute child is placed from the padding box, i.e. inside the tile's
-  // outline, hence the extra border.
-  const offset = -(pad + HISTORY_TILE_BORDER);
+const PAD = Math.ceil(RING_GAP + RING_STROKE);
+
+export function HistoryIconRing({ tone, disc }: { tone: string; disc: boolean }) {
+  const box = HISTORY_TILE + 2 * PAD;
   return (
     <svg
       className={`history-icon-ring-g history-icon-ring-g--${tone}`}
       viewBox={`0 0 ${box} ${box}`}
-      style={{ left: offset, top: offset, width: box, height: box }}
+      style={{ left: -PAD, top: -PAD, width: box, height: box }}
       fill="none"
       aria-hidden="true"
     >
-      <path d={d} pathLength={100} />
+      {disc && <circle className="history-icon-ring-disc" cx={box / 2} cy={box / 2} r={HISTORY_TILE / 2} />}
+      <circle className="history-icon-ring-dash" cx={box / 2} cy={box / 2} r={HISTORY_TILE / 2 + RING_GAP + RING_STROKE / 2} pathLength={100} />
     </svg>
   );
 }
@@ -257,7 +219,7 @@ export function ConfirmCheckIcon({ onAnimationEnd }: { onAnimationEnd: () => voi
       <path
         d="M6 12.5l4 4 8.5-9"
         stroke="currentColor"
-        strokeWidth="2.9"
+        strokeWidth="2.1"
         strokeLinecap="round"
         strokeLinejoin="round"
         onAnimationEnd={onAnimationEnd}

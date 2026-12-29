@@ -111,24 +111,21 @@
   font-size: 21px;
   font-weight: 700;
   text-transform: none;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
-/* The sender's message: just the words in a quiet box, no label. */
+/* The giver's words, quoted. No box: next to the button a framed line reads as another button. */
 .gft-note {
-  width: 100%;
-  padding: 14px 16px;
-  border-radius: 16px;
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
+  max-width: 300px;
 }
 
 .gft-note-body {
   margin: 0;
   font-size: 16px;
   line-height: 1.4;
+  font-style: italic;
   color: var(--text);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .gft-progress {

@@ -1,6 +1,6 @@
 // The network card's chart: how long each of the latest blocks took, as piles of
 // bricks, and the wait for the next one, still running.
-import type { RecentBlock } from "./fees";
+import type { RecentBlock, TipBlock } from "./fees";
 
 // Minutes one brick stands for. Fixed, so one long wait never flattens the rest;
 // its own pile stops at the top with a break in it instead.
@@ -24,6 +24,15 @@ export interface BrickPile {
   part: number | null;
   // The wait is longer than the chart is tall.
   cut: boolean;
+}
+
+// What the card can say from the last answer this device has. How long a mined block took never changes, so an old
+// answer still draws the chart while a new one loads; the wait running now it does not know (`live` false), and once
+// loading failed it is not shown at all: it would pass for the latest blocks.
+export function cardWaits(tip: TipBlock | null, now: number, failed: boolean): { waits: BlockWait[]; live: boolean } {
+  const live = tip !== null && now - tip.at <= NETWORK_FRESH_MS;
+  if (!tip || (!live && failed)) return { waits: [], live: false };
+  return { waits: blockWaits(tip.recent.length ? tip.recent : [tip], now / 1000), live };
 }
 
 // blocks: newest first. Oldest wait first, the running one last.

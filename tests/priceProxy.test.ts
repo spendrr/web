@@ -21,7 +21,7 @@ function makeCache() {
   };
 }
 
-let upstream: (url: string) => Response;
+let upstream: (url: string) => Response | Promise<Response>;
 let upstreamCalls: string[];
 let limiterBudget: number;
 const env = () => ({
@@ -113,7 +113,7 @@ describe("/api/price/simple", () => {
 });
 
 describe("/api/fees/recommended", () => {
-  const FEES = '{"fastestFee":5,"halfHourFee":3,"hourFee":2}';
+  const FEES = '{"fastestFee":5,"halfHourFee":3,"hourFee":2,"economyFee":1,"minimumFee":1}';
 
   it("one upstream call for many requests", async () => {
     upstream = () => new Response(FEES, { status: 200 });
@@ -128,6 +128,19 @@ describe("/api/fees/recommended", () => {
         : new Response("down", { status: 503 });
     expect(await (await get("/api/fees/recommended")).json()).toEqual({ fastestFee: 7, halfHourFee: 5, hourFee: 2, economyFee: 1, minimumFee: 1 });
     expect(upstreamCalls).toHaveLength(2);
+  });
+
+  it("does not wait for a mempool.space that says nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      upstream = (url) => (url.includes("fee-estimates") ? Response.json({ "1": 6.2, "3": 4.5, "6": 1.07, "144": 0.12, "1008": 0.1 }) : new Promise<Response>(() => {}));
+      const res = get("/api/fees/recommended");
+      await vi.advanceTimersByTimeAsync(1_050);
+      expect((await res).status).toBe(200);
+      expect(upstreamCalls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("serves the last estimate when both hosts fail", async () => {
@@ -167,15 +180,16 @@ describe("/api/fees/tip", () => {
           [900000, 900],
           [899999, 300],
         ],
+        at: expect.any(Number),
       });
     }
     expect(upstreamCalls).toHaveLength(1);
   });
 
-  it("502 when neither host answers usefully, and it is remembered for a moment", async () => {
+  it("502 when no host answers usefully, and it is remembered for a moment", async () => {
     upstream = () => new Response("[]", { status: 200 });
     expect((await get("/api/fees/tip")).status).toBe(502);
     for (let i = 0; i < 20; i++) await get("/api/fees/tip");
-    expect(upstreamCalls).toHaveLength(2); // both hosts, once
+    expect(upstreamCalls).toHaveLength(3); // every host, once
   });
 });

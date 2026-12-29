@@ -1,4 +1,5 @@
 import { useState } from "react";
+import "./PasswordMark.css";
 
 const PW_ASTERISKS = [
   "M5.9,25.03L4.27,24.14l2.04-3.5h-4V18.82h4L4.27,15.36L5.9,14.45l1.96,3.43l1.96-3.43l1.62,0.91L9.41,18.82h4v1.83h-4l2.02,3.5L9.82,25.03L7.86,21.58L5.9,25.03Z",

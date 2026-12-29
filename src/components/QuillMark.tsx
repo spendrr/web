@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import "./QuillMark.css";
 
 // A quill writing on a scroll, once, above the seed words ("write it down on paper"). Same grey as the password mark
 // so the two screens read as one family. The three lines are drawn left to right with the nib riding the very curve

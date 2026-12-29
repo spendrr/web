@@ -129,6 +129,19 @@
      while our own pointer handlers own horizontal drags — without this the
      browser's native scroll/refresh gestures fight the swipe detection. */
   touch-action: pan-y;
+  transition: transform 0.42s var(--ease-out);
+}
+
+/* No line under the balance (homeLine.ts): the balance moves to the middle, half of what the space below it is larger
+   than the one above. The main buttons stay. */
+.balance-card.is-alone {
+  transform: translateY(21px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .balance-card {
+    transition: none;
+  }
 }
 
 .balance-swipe-content {
@@ -333,9 +346,12 @@
   font-size: calc(clamp(56px, 21vw, 92px) * var(--balance-scale));
   font-weight: 800;
   font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
+  /* Space Grotesk's tabular "1" has a foot, which at this size reads as a
+     typewriter. Its kerning pulls "51" into one shape, so that is off too. */
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
   color: var(--text-h);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
   line-height: 1;
 }
 
@@ -347,8 +363,8 @@
 
 .balance-unit {
   font-size: calc(30px * var(--balance-scale));
-  color: var(--accent);
-  font-weight: 800;
+  color: var(--text-dim);
+  font-weight: 700;
   /* Matches .balance-value/.rolling-digits — align-items: flex-end above
      bottom-aligns by each item's line-box edge, and without this the
      default (~1.2) line-height leaves "sats" sitting visibly below the
@@ -393,7 +409,9 @@
 .rd-col {
   display: inline-block;
   height: 1em;
-  overflow: hidden;
+  /* Clipped above and below only: the column is as wide as the arriving digit, and a wider one leaving it must
+     not lose its side. */
+  clip-path: inset(0 -0.3em);
   position: relative;
 }
 
@@ -412,7 +430,7 @@
    correctly-positioned baseline (same font/size/weight as the real
    digits, so it lines up exactly) without being seen or selectable. */
 .rd-col::after {
-  content: "0";
+  content: attr(data-to);
   visibility: hidden;
 }
 
@@ -474,18 +492,17 @@
 /* Sits under the fiat sub-line, deliberately quieter than both: it is a
    footnote explaining why the number above dropped, not a second balance —
    this money is not spendable and won't be for days. */
-.balance-exit-note {
-  margin-top: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+/* The fiat line's place while the balance loads, so nothing below moves when it arrives. */
+.balance-fiat-space {
+  height: 1.5em;
+  font-size: 15px;
 }
 
 .balance-skeleton {
   display: block;
   width: 162px;
-  height: 64px;
+  /* The headline's own height (.balance-main). */
+  height: calc(clamp(56px, 21vw, 92px) * var(--balance-scale));
   border-radius: 10px;
   background: linear-gradient(90deg, var(--surface-2) 25%, var(--border-soft) 37%, var(--surface-2) 63%);
   background-size: 400% 100%;
@@ -515,6 +532,9 @@
   /* Outline and hard shadow. In dark the plain --border cream is lighter than the
      page, so the shadow read as a glowing edge; a step toward the page calms it. */
   --ba-line: var(--border);
+  /* A step above --border-w: next to the hard shadow the shared 1.5px reads as
+     too thin on a phone, where it is rounded down to whole pixels. */
+  --ba-w: 1.75px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -531,7 +551,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 2.5px solid var(--ba-line);
+  border: var(--ba-w) solid var(--ba-line);
   box-shadow: 2px 2px 0 var(--ba-line);
   background: var(--surface);
   color: var(--text-h);
@@ -594,8 +614,7 @@
   box-shadow: 0 0 0 var(--ba-line);
 }
 
-/* The same hard offset shadow every other button casts, so it presses the
-   same way too. */
+/* It stands still under a pointer and a tap: the scanner that opens is the answer. */
 .big-action-scan {
   width: 68px;
   height: 68px;
@@ -604,13 +623,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2.5px solid var(--ba-line);
+  border: var(--ba-w) solid var(--ba-line);
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: 2px 2px 0 var(--ba-line);
-  transition:
-    transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 0.14s ease;
+  transition: none;
 }
 
 .big-action-scan svg {
@@ -623,21 +640,8 @@
   stroke-width: 2.4;
 }
 
-.big-actions .big-action-scan:hover:not(:disabled) {
-  transform: none;
-  box-shadow: 2px 2px 0 var(--ba-line);
-}
-
-@media (hover: hover) {
-  .big-actions .big-action-scan:hover:not(:disabled) {
-    transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--ba-line);
-  }
-}
-
 .big-actions .big-action-scan:active:not(:disabled) {
-  transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--ba-line);
+  transform: none;
 }
 
 /* Dark: a fainter line, and a fill lifted off the page so the button keeps its shape without a bright edge. */
@@ -647,7 +651,7 @@
   }
 
   :root:not([data-theme="light"]) .big-actions .big-action-btn {
-    background: #29241b;
+    background: #232328;
   }
 }
 
@@ -656,19 +660,19 @@
 }
 
 :root[data-theme="dark"] .big-actions .big-action-btn {
-  background: #29241b;
+  background: #232328;
 }
 
 /* The lifted fill would otherwise outrank the pointer hover tint. */
 @media (hover: hover) {
   :root[data-theme="dark"] .big-actions .big-action-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, #29241b 92%, var(--accent));
+    background: color-mix(in srgb, #232328 92%, var(--accent));
   }
 }
 
 @media (hover: hover) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .big-actions .big-action-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, #29241b 92%, var(--accent));
+    background: color-mix(in srgb, #232328 92%, var(--accent));
   }
 }
 
@@ -705,12 +709,10 @@
 }
 
 .recent-activity-header h2 {
-  font-family: var(--mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-h);
   margin: 0;
   /* Not selectable, like the wordmark: on some phones a tap near the header
      selected the heading and offered copy. */
@@ -724,9 +726,9 @@
   border: none;
   box-shadow: none;
   padding: 0;
-  color: var(--accent);
-  font-weight: 700;
-  font-size: 12.5px;
+  color: var(--text-h);
+  font-weight: 600;
+  font-size: 14px;
 }
 
 .link-btn:hover:not(:disabled) {
@@ -743,43 +745,6 @@
 /* The global button:disabled rule is more specific than .link-btn above and
    would draw the pop shadow around a plain text link. */
 .link-btn:disabled {
-  box-shadow: none;
-}
-
-.subview--no-balance {
-  /* Receive has no balance-card above it to push things down (it's
-     deliberately hidden there), so without this the back button and QR sit
-     right under the header — a bit more breathing room reads better. */
-  margin-top: 48px;
-}
-
-.subview-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: none;
-  border: none;
-  box-shadow: none;
-  padding: 4px 2px;
-  margin-bottom: 2px;
-  color: var(--text);
-  font-weight: 700;
-  font-size: 13px;
-}
-
-.subview-back svg {
-  width: 16px;
-  height: 16px;
-}
-
-.subview-back:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-  color: var(--text-h);
-}
-
-.subview-back:active:not(:disabled) {
-  transform: none;
   box-shadow: none;
 }
 
@@ -842,17 +807,19 @@
 .qr-wrap {
   padding: 16px;
   border-radius: 16px;
-  border: 2.5px solid transparent;
-  background:
-    linear-gradient(white, white) padding-box,
-    linear-gradient(135deg, #e4e4e4, #8a8a8a) border-box;
-  /* Matches the gradient's own dark stop instead of --pop-sm's theme
-     border color, which clashed against the gray gradient border above. */
-  box-shadow: 2px 2px 0 #8a8a8a;
+  /* Always white: a scanner needs dark on light, whatever the theme. */
+  background: white;
+  border: var(--border-w) solid var(--line);
+  /* The width the frame always had, so the tile keeps its size. */
+  margin: 1px;
 }
 
-.qr-wrap-button {
+/* A button, but it lies flat like every other card. */
+.qr-wrap-button,
+.qr-wrap-button:is(:hover, :active):not(:disabled) {
   line-height: 0;
+  box-shadow: none;
+  transform: none;
 }
 
 /* Same outer size as the QR (240px inside .qr-wrap's padding and border). */
@@ -1057,19 +1024,60 @@ button.scan-btn:active:not(:disabled) {
   gap: 0;
 }
 
-.history-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 40px 0;
-  color: var(--text);
+.history-skeleton {
+  animation: history-skeleton-in 0.3s ease 0.25s both;
 }
 
-.history-empty svg {
-  width: 28px;
-  height: 28px;
-  opacity: 0.5;
+@keyframes history-skeleton-in {
+  from { opacity: 0; }
+}
+
+.history-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 69px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.history-skeleton-row:last-child {
+  border-bottom: 0;
+}
+
+.history-skeleton-text {
+  display: grid;
+  gap: 8px;
+  flex: 1;
+}
+
+.history-skeleton-face,
+.history-skeleton-text > span,
+.history-skeleton-sum {
+  display: block;
+  height: 11px;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.history-skeleton-face {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+
+.history-skeleton-text > span:first-child {
+  width: 46%;
+}
+
+.history-skeleton-text > span:last-child {
+  width: 30%;
+  height: 9px;
+}
+
+.history-skeleton-sum {
+  width: 72px;
 }
 
 .history-item {
@@ -1079,7 +1087,7 @@ button.scan-btn:active:not(:disabled) {
   width: 100%;
   padding: 14px 0;
   border: none;
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -1142,9 +1150,7 @@ button.scan-btn:active:not(:disabled) {
 .history-day-count {
   font-family: var(--sans);
   font-size: 13px;
-  letter-spacing: 0.025em;
-  color: var(--text);
-  opacity: 0.8;
+  color: var(--text-dim);
   flex-shrink: 0;
 }
 
@@ -1260,7 +1266,7 @@ button.toast-island:hover:not(:disabled) {
 
 .toast-island--in .toast-island-icon,
 .toast-island--success .toast-island-icon {
-  background: #1fa56c;
+  background: #2f7d3a;
 }
 
 .toast-island--out .toast-island-icon {
@@ -1269,7 +1275,7 @@ button.toast-island:hover:not(:disabled) {
 }
 
 .toast-island--danger .toast-island-icon {
-  background: #e2463b;
+  background: #d0362b;
 }
 
 /* Offline turns into "Jsi zase online" in place: same element, the icon
@@ -1279,11 +1285,11 @@ button.toast-island:hover:not(:disabled) {
 }
 
 .toast-island--offline .toast-island-icon {
-  background: #57534a;
+  background: #3a3a3a;
 }
 
 .toast-island--online .toast-island-icon {
-  background: #1fa56c;
+  background: #2f7d3a;
 }
 
 .toast-island-headline {
@@ -1313,7 +1319,7 @@ button.toast-island:hover:not(:disabled) {
 }
 
 .toast-island--in .toast-island-amount {
-  color: #4fe0a0;
+  color: #6fe07a;
 }
 
 .toast-island-fiat {
@@ -1360,136 +1366,6 @@ button.toast-island:hover:not(:disabled) {
   .toast-island--closing {
     animation: none !important;
   }
-}
-
-.onchain-receive-toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  /* More room before the big-actions buttons below (was 12px, felt glued
-     to them) — collapses with .big-actions' own 4px top margin, so this is
-     ~the actual rendered gap, not just a contributor to it. */
-  margin-bottom: 26px;
-  background: var(--neutral-bg);
-  color: var(--neutral);
-  border: var(--border-w) solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--pop-sm);
-  font-weight: 700;
-  font-size: 13px;
-  animation: fade-slide-in 0.2s ease;
-}
-
-.balance-card + .onchain-receive-toast {
-  /* Pulls the first notice up out of .balance-card's own 42px bottom
-     margin (which collapses with this) — was reading as too far detached
-     from the balance it's about. Negative margins collapse by summing with
-     the adjacent positive one, so the rendered gap here is 42 - 24 = 18px. */
-  margin-top: -24px;
-}
-
-.onchain-receive-toast + .onchain-receive-toast {
-  /* Without this, two stacked notices (confirmed + pending) would inherit
-     the same enlarged 26px gap between each other as before the buttons —
-     pulls that back down close to the original spacing. */
-  margin-top: -14px;
-}
-
-.onchain-receive-toast svg {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-}
-
-.onchain-receive-toast--pending {
-  /* No action here (an unconfirmed UTXO can't be boarded), so it reads as
-     purely informational — dashed border + reduced opacity distinguish it
-     at a glance from the confirmed notice above, which needs a tap. */
-  border-style: dashed;
-  opacity: 0.75;
-}
-
-.onchain-receive-toast span {
-  flex: 1;
-}
-
-.onchain-receive-toast button {
-  flex-shrink: 0;
-}
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 0;
-  z-index: 10;
-  animation: modal-backdrop-fade 0.16s ease;
-}
-
-.modal-card {
-  width: 100%;
-  max-width: 380px;
-  max-height: 75svh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-bottom: none;
-  border-radius: 20px 20px 0 0;
-  box-shadow: var(--pop);
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  animation: modal-card-in 0.2s cubic-bezier(0.2, 0.8, 0.4, 1);
-}
-
-@keyframes modal-backdrop-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes modal-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .modal-backdrop,
-  .modal-card {
-    animation: none !important;
-  }
-}
-
-@media (min-width: 480px) {
-  .modal-backdrop {
-    align-items: center;
-    padding: 24px;
-  }
-
-  .modal-card {
-    border-bottom: 2.5px solid var(--border);
-    border-radius: 20px;
-  }
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.modal-header h2 {
-  margin: 0;
-  font-size: 16px;
 }
 
 .qr-scanner-viewport {
@@ -1957,20 +1833,8 @@ button.qr-torch-a11y {
 }
 
 /* Positioning context for the corner close button. */
-.btc-sheet-stack {
-  position: relative;
-}
-
-/* Typing in the converter. The keyboard only covers the page (ConverterRow sets
-   virtualKeyboard.overlaysContent), so the browser scrolls and resizes nothing.
-   When the keyboard shows (data-typing, set by ConverterRow), the sheet moves up
-   by its height and the chart folds away, both on one curve: a single motion.
-   Without that API (iOS) the sheet lifts like any other. */
-.sht-backdrop:has(.btc-sheet) {
-  padding-bottom: calc(12px + max(env(safe-area-inset-bottom), var(--kb, 0px), env(keyboard-inset-height, 0px)));
-  transition: padding-bottom 0.36s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
+/* Typing in the converter: when the keyboard shows (data-typing, set by ConverterRow), the sheet moves up with it as
+   every sheet does (PaySheet.css) and the chart folds away on the same curve: a single motion. */
 /* Not AutoHeight here: it measures and sets the height a frame late, which
    shakes against the folding chart. */
 .sht-sheet.btc-sheet .sht-autoheight {
@@ -2134,7 +1998,7 @@ button.qr-torch-a11y {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-line);
   background: var(--surface-2);
   color: var(--text-h);
   box-shadow: none;
@@ -2165,25 +2029,6 @@ button.qr-torch-a11y {
   align-items: center;
   justify-content: center;
   border: var(--border-w) solid var(--border);
-}
-
-.history-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.history-icon.in {
-  background: var(--history-in-bg);
-  color: var(--history-in);
-}
-
-/* Red, not the neutral --surface-2/--text used before — a clearer green/red
-   "plus/minus" pairing for received vs sent, picked after a round of
-   mockups. --danger is reused as-is (not a dedicated --history-out) since
-   it isn't used for anything else this shouldn't also apply to. */
-.history-icon.out {
-  background: var(--danger-bg);
-  color: var(--danger);
 }
 
 /* A movement that just arrived is revealed by HistoryPanel's revealRow (the row grows out of nothing); the icon does not move. */
@@ -2238,7 +2083,7 @@ button.qr-torch-a11y {
   gap: 4px;
   padding: 4px;
   background: var(--surface-2);
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-line);
   border-radius: 14px;
   width: 100%;
   margin-bottom: 4px;
@@ -2305,9 +2150,8 @@ button.qr-torch-a11y {
 
 .confirm-summary {
   background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--pop-sm);
+  border: var(--border-w) solid var(--line);
+  border-radius: 16px;
   overflow: hidden;
 }
 
@@ -2319,7 +2163,7 @@ button.qr-torch-a11y {
   padding: 12px 16px;
   font-size: 13px;
   color: var(--text);
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
 }
 
 .confirm-summary .info-row:last-child {
@@ -2402,11 +2246,6 @@ button.qr-torch-a11y {
   transform: none;
 }
 
-.history-kind .history-handle {
-  font-weight: 500;
-  opacity: 0.7;
-}
-
 
 /* Payment detail in the shared sheet (TxDetailSheet, v2). Built like the
    home screen: the amount is the headline in the balance's own type, the
@@ -2417,6 +2256,41 @@ button.qr-torch-a11y {
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-h);
+}
+
+/* Who it was: their face, then their name. */
+.txd-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.txd-face {
+  width: 72px;
+  height: 72px;
+}
+
+.txd-domain,
+.txd-handle {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.txd-person .txd-kind {
+  overflow-wrap: anywhere;
+}
+
+.txd-handle,
+.txd-state {
+  margin: -6px 0 0;
+  font-size: 14px;
+}
+
+.txd-state {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .txd-hero {
@@ -2434,23 +2308,26 @@ button.qr-torch-a11y {
   flex-wrap: wrap;
   gap: 0 8px;
   font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
+  /* As the headline balance (.balance-value). */
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
 }
 
 .txd-amount-num {
-  font-size: calc(clamp(44px, 15vw, 64px) * var(--txd-scale, 1));
+  /* A step under the headline balance: here a face and a name share the sheet with it. */
+  font-size: calc(clamp(38px, 12.4vw, 53px) * var(--txd-scale, 1));
   font-weight: 800;
   line-height: 1;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
   color: var(--text-h);
 }
 
 .txd-amount-unit {
   /* Shrinks half as fast as the number, so "sats" keeps its proportion. */
-  font-size: calc(22px * (1 + var(--txd-scale, 1)) / 2);
-  font-weight: 800;
+  font-size: calc(19px * (1 + var(--txd-scale, 1)) / 2);
+  font-weight: 500;
   line-height: 1;
-  color: var(--text-h);
+  color: var(--text-dim);
 }
 
 /* Same steps as .balance-main--scale-* (the headline balance). */
@@ -2483,12 +2360,9 @@ button.qr-torch-a11y {
   overflow-wrap: anywhere;
 }
 
+/* Money out is not an error: red is left for a payment that failed. */
 .txd-amount--in .txd-amount-num {
   color: var(--success);
-}
-
-.txd-amount--out .txd-amount-num {
-  color: var(--danger);
 }
 
 .txd-amount--failed .txd-amount-num {
@@ -2557,7 +2431,7 @@ button.qr-torch-a11y {
   padding: 18px 10px 16px;
   margin: 0;
   border-radius: 20px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-line);
   background: var(--surface);
   color: var(--text-h);
   font-size: 16px;
@@ -2644,7 +2518,7 @@ button.qr-torch-a11y {
   padding: 10px 16px;
   font-size: 13px;
   text-align: left;
-  border-bottom: 2px solid var(--border-soft);
+  border-bottom: 1px solid var(--line);
 }
 
 .sht-sheet .info-row.txd-copy:last-child {
@@ -2837,9 +2711,6 @@ button.qr-torch-a11y {
   border: 0;
   box-shadow: none;
   color: var(--text-h);
-  transition:
-    opacity 0.22s var(--ease-out),
-    transform 0.22s var(--ease-out);
 }
 
 /* The gap and the ring are drawn by the picture itself, so they stay centred on it however the screen
@@ -2849,19 +2720,6 @@ button.qr-torch-a11y {
   box-shadow:
     0 0 0 0.5px var(--bg),
     0 0 0 2px color-mix(in srgb, var(--border) 30%, transparent);
-}
-
-/* On Send and Receive: faded and out of reach (inert in Dashboard.tsx), so it eases in and out with the view. */
-.dashboard-header .header-me--away {
-  opacity: 0;
-  transform: scale(0.9);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dashboard-header .header-me {
-    transition: none;
-  }
 }
 
 .header-me-skeleton {
@@ -2882,23 +2740,167 @@ button.qr-torch-a11y {
   display: block;
 }
 
-/* The unit is a label, not an accent: orange stays for actions. */
-.balance-unit {
-  color: var(--muted);
+.history-unit {
+  color: var(--text-dim);
+  font-weight: 500;
 }
 
-.history-home-bundle .history-unit {
-  color: var(--muted);
-  font-weight: 600;
-}
-
-/* Home rows: name or result as the title, one line each. */
-.history-home-bundle .history-info {
+/* Name or result as the title, one line each. */
+.history-info {
   min-width: 0;
 }
 
-.history-home-bundle .history-kind--home {
+.history-kind--home {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* --- One page at a time, or two columns ------------------------------------ */
+
+/* A phone in Settings: the page brings its own margins. */
+.dashboard.is-settings {
+  max-width: none;
+  padding: 0;
+}
+
+/* A phone: the panes are only a grouping, everything lies in .dashboard itself. */
+.home-pane,
+.page-pane {
+  display: contents;
+}
+
+.dashboard-header[hidden] {
+  display: none;
+}
+
+/* The wallet on the left, the open page on the right, each scrolling by itself. Keep the width in step with
+   src/lib/ui/wide.ts. */
+@media (min-width: 1040px) {
+  .dashboard.is-wide {
+    --page-w: min(600px, 100vw - 372px - 64px - 64px);
+    display: grid;
+    grid-template-columns: 372px var(--page-w);
+    column-gap: 64px;
+    justify-content: center;
+    max-width: none;
+    height: 100dvh;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .is-wide .home-pane {
+    display: block;
+    min-width: 0;
+    /* Room for the hard shadows of what touches the edge. */
+    margin-inline: -4px;
+    padding: 32px 4px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .is-wide .page-pane {
+    display: block;
+    position: relative;
+    min-width: 0;
+    /* The same for the page, plus its own scrollbar. */
+    margin-inline: -20px;
+    height: 100dvh;
+  }
+
+  .is-wide :is(.subview, .settings) {
+    box-sizing: border-box;
+    height: 100dvh;
+    max-width: none;
+    margin: 0;
+    padding: 32px 20px;
+    overflow-y: auto;
+  }
+
+  /* Where the system keeps scrollbars in view: a quiet one, without its track. The standard properties on purpose,
+     ::-webkit-scrollbar would put a bar there for everybody who has none. */
+  .is-wide .page-pane {
+    scrollbar-color: color-mix(in srgb, var(--text) 32%, transparent) transparent;
+  }
+  .is-wide .page-pane :is(.subview, .settings, .cht-inner, .cht-inner *) {
+    scrollbar-width: thin;
+  }
+
+  /* Nothing has to reach a thumb here: the controls follow the content. */
+  .is-wide .snd {
+    height: auto;
+  }
+
+  .is-wide :is(.snd-step, .snd-who) {
+    flex: none;
+  }
+
+  .is-wide .rcv {
+    min-height: 0;
+  }
+
+  .is-wide .rcv-formats {
+    margin-top: 28px;
+  }
+
+  .is-wide .cht-panel {
+    position: absolute;
+  }
+
+  .is-wide .cht-inner {
+    max-width: none;
+    padding: 32px 20px 24px;
+  }
+}
+
+.home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.home-side .home-side-btn,
+.home-side .home-side-btn:is(:hover, :active):not(:disabled) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 0 14px;
+  background: none;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+  transform: none;
+  color: var(--text-h);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .home-side .home-side-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-h) 5%, transparent);
+  }
+}
+
+.home-side .home-side-btn.is-on,
+.home-side .home-side-btn.is-on:is(:hover, :active):not(:disabled) {
+  background: color-mix(in srgb, var(--text-h) 8%, transparent);
+}
+
+.home-side .home-side-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.home-side :is(svg, .settings-icon) {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.home-side .cht-btn-icon {
+  position: relative;
+  display: inline-flex;
 }

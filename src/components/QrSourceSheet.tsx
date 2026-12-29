@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Screen, Sheet, WaitingDots, useSheetClose } from "./sheet/PaySheet";
 import { useT } from "../lib/i18n";
+import { cancelEarlyCamera, startCameraEarly } from "../lib/ui/cameraStart";
 
 // Send's scan button branches here: the camera, or a QR already in the
 // gallery. The decoder (and jsQR with it) loads only once an image is picked.
@@ -42,7 +43,7 @@ export default function QrSourceSheet({
         <h2 className="sht-title">{t("Naskenovat QR kód")}</h2>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPick} />
         <div className="qr-source-actions">
-          <button type="button" className="qr-source-btn" onClick={() => closeThen(onCamera)}>
+          <button type="button" className="qr-source-btn" onPointerDown={startCameraEarly} onPointerCancel={cancelEarlyCamera} onClick={() => closeThen(onCamera)}>
             <CameraIcon />
             <span>{t("Fotoaparát")}</span>
           </button>

@@ -39,8 +39,10 @@ button.set-price:active:not(:disabled) {
 }
 
 .set-price-head {
+  container-type: inline-size;
   display: flex;
   align-items: baseline;
+  align-items: last baseline;
   justify-content: space-between;
   gap: 10px;
   /* Fixed: the number, its placeholder and the change must give one height. */
@@ -50,8 +52,10 @@ button.set-price:active:not(:disabled) {
 }
 
 .set-price-value {
+  flex: none;
   line-height: 34px;
-  font-size: 28px;
+  /* A long price (koruna) shrinks to leave 68px for the change and the gap; --ch is its length, 0.57em a character. */
+  font-size: min(28px, calc((100cqi - 68px) / (var(--ch, 11) * 0.57)));
   font-weight: 700;
   letter-spacing: -0.03em;
   white-space: nowrap;
@@ -77,8 +81,13 @@ button.set-price:active:not(:disabled) {
   }
 }
 
+/* On one line where it fits, else the range goes under the change. */
 .set-price-change {
-  line-height: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 8px;
+  line-height: 18px;
   font-size: 13px;
   font-weight: 700;
   color: var(--trend);
@@ -86,7 +95,6 @@ button.set-price:active:not(:disabled) {
 }
 
 .set-price-range {
-  margin-left: 8px;
   font-weight: 600;
   color: var(--text);
 }

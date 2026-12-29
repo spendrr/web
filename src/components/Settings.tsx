@@ -1,3 +1,6 @@
+import PageHeader from "./PageHeader";
+import { NavRow, SettingsGroup } from "./settings/rows";
+import { isWide } from "../lib/ui/wide";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { FeeEstimate, RoundFlowKind, RoundState, Vtxo, VtxoState, WalletTransaction } from "@secondts/bark";
@@ -41,8 +44,6 @@ import {
 import { useBackLayer } from "../lib/ui/backLayers";
 import { disableShake, enableShake, isShakeEnabled, isShakeSupported } from "../lib/ui/shakeToHide";
 import { getThemePreference, setThemePreference, type ThemePreference } from "../lib/ui/theme";
-import { crossfadeScreen } from "../lib/ui/crossfade";
-import { getBgGlowEnabled, setBgGlowEnabled } from "../lib/ui/bgGlow";
 import { getColorTheme, setColorTheme, type ColorTheme } from "../lib/ui/colorTheme";
 import { getDesignVersion, setDesignVersion, useDesignVersion, type DesignVersion } from "../lib/ui/designVersion";
 import { QUICK_PAY_FOR_ALL, useQuickPay } from "../lib/send/quickPayGate";
@@ -58,6 +59,7 @@ import { getFiatCurrency, setFiatCurrency, type FiatCurrency } from "../lib/curr
 import { getBackupEngineNote, getLastBackupStatus } from "../lib/backup/backup";
 import { isHapticsEnabled, isHapticsSupported, setHapticsEnabled } from "../lib/ui/haptics";
 import { withViewTransition } from "../lib/ui/motion";
+import EmptyNote from "./ui/EmptyNote";
 import {
   setChatEnabled,
   setChatPushSettings,
@@ -71,6 +73,7 @@ import { applyNostrApps } from "../lib/chat/chatClient";
 import { isBumpPayEnabled, isBumpPayKillSwitchActive, isBumpPaySupported, setBumpPayEnabled, requestMotionPermission } from "../lib/bump/bump";
 import { isAutoLockEnabled, setAutoLockEnabled } from "../lib/vault/autoLock";
 import NotificationsSheet from "./NotificationsSheet";
+import { CURRENCY_SYMBOLS, Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import { getLang, localeFor, setLang, tf, useLang, useT, type Lang } from "../lib/i18n";
 import { isPasswordStrong, passwordProblem } from "../lib/vault/password";
 import ChangelogSheet from "./ChangelogSheet";
@@ -128,6 +131,7 @@ import {
   TrashIcon,
 } from "./SettingsIcons";
 import { computeOverview, engineSnapshot, subscribeEngine, type EngineOverview } from "../lib/refreshEngine/runner";
+import "./InfoRow.css";
 
 // Two levels now. The root ("menu") is a signpost: fee widget, four section
 // rows, and the About card. The four section pages hold the actual settings,
@@ -182,11 +186,11 @@ const SECTION_TITLE: Record<SectionPage, string> = {
 const LEAF_TITLE: Record<Exclude<Section, SectionPage>, string> = {
   password: "Změnit heslo",
   biometric: "Odemykání otiskem",
-  limits: "Limity výdajů (beta)",
+  limits: "Limity výdajů",
   seed: "Zobrazit seed phrase",
   nsec: "Nostr klíč (nsec)",
-  vtxos: "VTXO mince",
-  "onchain-txs": "Onchain transakce",
+  vtxos: "Mince",
+  "onchain-txs": "On-chain transakce",
   gifts: "Odeslané dárky",
   "call-log": "Log peněženky",
   "chat-settings": "Nastavení zpráv",
@@ -251,10 +255,13 @@ export default function Settings({
   // Null at first, so opening Settings itself (it replaces the home page, whose
   // scroll it would inherit) also starts at the top.
   const shownSection = useRef<Section | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (shownSection.current === section) return;
     shownSection.current = section;
     window.scrollTo(0, 0);
+    // Beside the wallet the page scrolls inside its own column.
+    if (rootRef.current) rootRef.current.scrollTop = 0;
   }, [section]);
   useEffect(() => {
     void probePlatformAuthenticator();
@@ -263,6 +270,11 @@ export default function Settings({
   // Page changes slide like the dashboard's screen changes (motion.css, nav-dir):
   // deeper is forward, shallower is back.
   const go = (next: Section) => {
+    // Beside the wallet on a big screen only this pane changes: a transition would slide the whole page.
+    if (isWide()) {
+      setSection(next);
+      return;
+    }
     const dir = depthOf(next) < depthOf(section) ? "back" : "forward";
     withViewTransition(() => flushSync(() => setSection(next)), { "nav-dir": dir, "settings-nav": "" });
   };
@@ -278,20 +290,12 @@ export default function Settings({
   });
 
   return (
-    <div className="settings">
-      <header className="settings-header settings-header--sub">
-        <button
-          type="button"
-          className="settings-back"
-          onClick={section === "menu" ? onClose : () => go(parentOf(section))}
-          aria-label={t(section === "menu" ? "Zpět do peněženky" : "Zpět")}
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        <h1 className="settings-title">{t(section === "menu" ? "Nastavení" : sectionTitle(section))}</h1>
-      </header>
+    <div className="settings" ref={rootRef}>
+      <PageHeader
+        title={t(section === "menu" ? "Nastavení" : sectionTitle(section))}
+        onBack={section === "menu" ? onClose : () => go(parentOf(section))}
+        backLabel={t(section === "menu" ? "Zpět do peněženky" : "Zpět")}
+      />
 
       {section === "menu" && <SettingsMenu onNavigate={go} />}
       {section === "security" && <SecuritySection onNavigate={go} />}
@@ -330,7 +334,7 @@ function computeBackupDisplayStatus(): {
   return { lastSuccessAt, isStale, lastError, restoreError };
 }
 
-function BackupStatusWidget({ variant = "rows" }: { variant?: "rows" | "card" }) {
+function BackupStatusRows() {
   const t = useT();
   const lang = useLang();
   const [{ lastSuccessAt, isStale, lastError, restoreError }, setStatus] = useState(computeBackupDisplayStatus);
@@ -340,16 +344,12 @@ function BackupStatusWidget({ variant = "rows" }: { variant?: "rows" | "card" })
     return () => clearInterval(interval);
   }, []);
 
-  // In the beta layout these rows sit in the "Trvalé úložiště" card with no
-  // heading of their own ("Poslední záloha" already names them); V1 keeps the
-  // standalone card. Either way the failure banners stay exactly as visible
-  // as before (see ARCHITECTURE.md: this is the only place the backup feature is
-  // ever surfaced).
-  const rows = (
+  // The failure banners show here and as a word on the root's row; nowhere else.
+  return (
     <>
       <div className="info-row">
         <span>{t("Poslední záloha")}</span>
-        <code>{lastSuccessAt ? formatBuildDate(new Date(lastSuccessAt).toISOString(), lang) : t("zatím žádná")}</code>
+        <strong>{lastSuccessAt ? formatBuildDate(new Date(lastSuccessAt).toISOString(), lang) : t("zatím žádná")}</strong>
       </div>
       {restoreError !== null && (
         // Shown unconditionally, not behind the staleness window below: this
@@ -383,16 +383,6 @@ function BackupStatusWidget({ variant = "rows" }: { variant?: "rows" | "card" })
       )}
     </>
   );
-
-  if (variant === "card") {
-    return (
-      <div className="settings-group">
-        <div className="settings-label">{t("Záloha peněženky")}</div>
-        {rows}
-      </div>
-    );
-  }
-  return rows;
 }
 
 // v2 beta. Whether the browser has agreed to keep this origin's storage (the
@@ -435,35 +425,32 @@ function StorageProtectionCard({ onShowSeed }: { onShowSeed: () => void }) {
           : t("nepodporováno");
 
   return (
-    <div className="settings-group">
-      <div className="settings-label settings-label--section">{t("Záloha")}</div>
+    <SettingsGroup title={t("Záloha")}>
       <div className="info-row">
         <span>{t("Trvalé úložiště")}</span>
-        <code>{value}</code>
+        <strong>{value}</strong>
       </div>
       {/* Both say whether this wallet's data is safe: kept by the browser,
           and copied to the cloud (its failure banners come along). */}
-      <BackupStatusWidget />
+      <BackupStatusRows />
       {iosTab ? (
-        <button className="settings-item settings-item--stacked" onClick={() => setSheet(true)}>
-          <span className="settings-item-text">
-            <span>{t("Přidat appku na plochu")}</span>
-            <span className="settings-item-sub">{t("V prohlížeči iOS smaže data webu, který týden neotevřeš.")}</span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
+        <NavRow
+          label={t("Přidat appku na plochu")}
+          sub={t("V prohlížeči iOS smaže data webu, který týden neotevřeš.")}
+          onClick={() => setSheet(true)}
+        />
       ) : (
         status === "best-effort" && (
-          <button className="settings-item settings-item--stacked" disabled={asking} onClick={() => void ask()}>
-            <span className="settings-item-text">
-              <span>{t("Požádat o trvalé úložiště")}</span>
-              <span className="settings-item-sub">
-                {refused
-                  ? t("Prohlížeč zatím nevyhověl. Pomůže nainstalovat appku nebo zapnout oznámení.")
-                  : t("Bez něj může prohlížeč data peněženky smazat, když v zařízení dojde místo.")}
-              </span>
-            </span>
-          </button>
+          <NavRow
+            label={t("Požádat o trvalé úložiště")}
+            sub={
+              refused
+                ? t("Prohlížeč zatím nevyhověl. Pomůže nainstalovat appku nebo zapnout oznámení.")
+                : t("Bez něj může prohlížeč data peněženky smazat, když v zařízení dojde místo.")
+            }
+            disabled={asking}
+            onClick={() => void ask()}
+          />
         )
       )}
       {sheet && (
@@ -477,71 +464,44 @@ function StorageProtectionCard({ onShowSeed }: { onShowSeed: () => void }) {
           onClose={() => setSheet(false)}
         />
       )}
-    </div>
+    </SettingsGroup>
   );
 }
 
-// The root of Settings: a signpost, not a settings page. Fee widget on top
-// (a live readout people open Settings to glance at — burying it a level down
-// would kill it), then the card with the price and the guide row, the four section rows and the About card.
+// The root of Settings: a signpost, not a settings page. The section rows first, each with the state of what is
+// behind it, then the two live cards people open Settings to glance at (price, network fees; both stay on the root,
+// a level down would kill them), the till and the About card.
 function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
   const t = useT();
   const [showChangelog, setShowChangelog] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [guideRead, setGuideRead] = useState(isGuideRead);
   const [showPrice, setShowPrice] = useState(false);
-  // Hidden toggle: triple-click "Verze" to flip the background glow on/off
-  // (src/lib/ui/bgGlow.ts) — always keeps a way back to the plain flat
-  // background without needing a code change.
-  const versionClickRef = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
-  const handleVersionClick = useCallback(() => {
-    const now = Date.now();
-    const ref = versionClickRef.current;
-    if (now - ref.last > 600) ref.count = 0;
-    ref.count += 1;
-    ref.last = now;
-    if (ref.count >= 3) {
-      ref.count = 0;
-      setBgGlowEnabled(!getBgGlowEnabled());
-    }
-  }, []);
+  // Read once per visit: whatever changes them is a page away, and coming back mounts this again.
+  const [security] = useState(() =>
+    loadVault() === null && hasDeviceVault() ? t("Bez hesla") : hasBiometricUnlock() ? t("Heslo, otisk") : t("Heslo"),
+  );
+  const [backup] = useState(() => backupSummary(t, getLang()));
+  const [look] = useState(
+    () => `${t(THEME_OPTIONS.find((o) => o.value === getThemePreference())?.label ?? "")}, ${CURRENCY_SYMBOLS[getFiatCurrency()]}`,
+  );
 
   return (
     <div className="settings-body">
-      <NetworkFeesWidget />
+      <div className="settings-group">
+        <NavRow label={t("Zabezpečení")} value={security} onClick={() => onNavigate("security")} />
+        <NavRow label={t("Peněženka")} value={backup?.text} alert={backup?.alert} onClick={() => onNavigate("wallet")} />
+        <NavRow label={t("Vzhled a chování")} value={look} onClick={() => onNavigate("appearance")} />
+        <NavRow danger label={t("Nebezpečná zóna")} onClick={() => onNavigate("danger")} />
+      </div>
 
       <SettingsPriceCard key={getFiatCurrency()} currency={getFiatCurrency()} onOpen={() => setShowPrice(true)}>
         {!guideRead && (
-          <button className="settings-item" onClick={() => setShowGuide(true)}>
-            <span>{t("Poznej Spendrr")}</span>
-            <span className="chevron">›</span>
-          </button>
+          <NavRow label={t("Poznej Spendrr")} onClick={() => setShowGuide(true)} />
         )}
       </SettingsPriceCard>
 
-      <div className="settings-group">
-        <NavRow
-          label={t("Zabezpečení")}
-          sub={t("Heslo, otisk, uzamčení, seed phrase")}
-          onClick={() => onNavigate("security")}
-        />
-        <NavRow
-          label={t("Peněženka")}
-          sub={t("Záloha, VTXO mince, onchain transakce")}
-          onClick={() => onNavigate("wallet")}
-        />
-        <NavRow
-          label={t("Vzhled a chování")}
-          sub={t("Motiv, jazyk, měna, oznámení")}
-          onClick={() => onNavigate("appearance")}
-        />
-        <NavRow
-          danger="all"
-          label={t("Nebezpečná zóna")}
-          sub={t("Nouzový exit, smazání peněženky")}
-          onClick={() => onNavigate("danger")}
-        />
-      </div>
+      <NetworkFeesWidget />
 
       {/* The till is a site of its own, without the wallet: a plain link out. */}
       <div className="settings-group">
@@ -557,15 +517,14 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
         </a>
       </div>
 
-      <div className="settings-group">
-        <div className="settings-label">{t("O peněžence")}</div>
-        <div className="info-row" onClick={handleVersionClick}>
+      <SettingsGroup title={t("O peněžence")}>
+        <div className="info-row">
           <span>{t("Verze")}</span>
-          <code>v{__APP_VERSION__}</code>
+          <strong>v{__APP_VERSION__}</strong>
         </div>
         <div className="info-row">
           <span>{t("Sestaveno")}</span>
-          <code>{formatBuildDate(__APP_COMMIT_DATE__, getLang())}</code>
+          <strong>{formatBuildDate(__APP_COMMIT_DATE__, getLang())}</strong>
         </div>
         {/* Own row rather than appended to "Sestaveno" — as a suffix it broke
             across two lines mid-hash (.info-row code wraps at any character). */}
@@ -621,23 +580,20 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
             {t("Přispět")}
           </a>
         </div>
-        <button className="settings-item" onClick={() => setShowChangelog(true)}>
-          <span>{t("Zobrazit changelog")}</span>
-          <span className="chevron">›</span>
-        </button>
+        <NavRow label={t("Zobrazit changelog")} onClick={() => setShowChangelog(true)} />
         {/* About the whole app, not the beta switch below it, so it sits above it and
             says nothing about "beta". Always shown. */}
-        <div className="about-warning">
-          <div className="banner banner-warning">
+        <div className="settings-item is-static about-warning">
+          <span className="settings-lead">
             <WarningIcon />
             <span>{t("Zatím bez nezávislého auditu. Začni menší částkou.")}</span>
-          </div>
+          </span>
         </div>
         <div className="settings-row settings-row--inline">
           <div className="settings-row-label">{t("Vyzkoušet beta verzi")}</div>
           <DesignVersionToggle />
         </div>
-      </div>
+      </SettingsGroup>
       {showGuide && (
         <GuideSheet
           onClose={() => setShowGuide(false)}
@@ -654,43 +610,18 @@ function SettingsMenu({ onNavigate }: { onNavigate: (s: Section) => void }) {
   );
 }
 
-// A row on the root signpost. The subtitle is what makes the root readable
-// without opening anything — it names what is inside instead of making the
-// user guess from a one-word heading.
-function NavRow({
-  label,
-  sub,
-  danger,
-  icon,
-  onClick,
-}: {
-  label: string;
-  sub: string;
-  icon?: ReactNode;
-  // "all" paints the subtitle red too — used on the signpost row, where the
-  // whole row is a warning about where it leads. "title" is for rows already
-  // inside Nebezpečná zóna, where every subtitle turning red made the page
-  // read as one solid block of red.
-  danger?: "title" | "all";
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className={`settings-item settings-item--stacked${danger ? " settings-item--danger" : ""}${
-        danger === "all" ? " settings-item--danger-all" : ""
-      }`}
-      onClick={onClick}
-    >
-      <span className="settings-lead">
-        {icon}
-        <span className="settings-item-text">
-          <span>{label}</span>
-          <span className="settings-item-sub">{sub}</span>
-        </span>
-      </span>
-      <span className="chevron">›</span>
-    </button>
-  );
+// The cloud backup in two or three words, for the root's row; the whole story is on the page behind it.
+function backupSummary(t: (cs: string) => string, lang: Lang): { text: string; alert: boolean } | null {
+  const { lastSuccessAt, isStale, restoreError } = computeBackupDisplayStatus();
+  if (restoreError !== null) return { text: t("Záloha je vypnutá"), alert: true };
+  if (isStale) return { text: t("Záloha se nedaří"), alert: true };
+  if (lastSuccessAt === null) return null;
+  const d = new Date(lastSuccessAt);
+  const today = d.toDateString() === new Date().toDateString();
+  const when = today
+    ? d.toLocaleTimeString(localeFor(lang), { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString(localeFor(lang), { day: "numeric", month: "numeric" });
+  return { text: tf(t("Záloha {when}"), { when }), alert: false };
 }
 
 function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
@@ -718,81 +649,42 @@ function SecuritySection({ onNavigate }: { onNavigate: (s: Section) => void }) {
 
   return (
     <div className="settings-body">
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Přihlášení")}</div>
-        <button
-          className="settings-item"
+      <SettingsGroup title={t("Přihlášení")}>
+        <NavRow
+          icon={<LockIcon />}
+          label={passwordless ? t("Nastavit heslo") : t("Změnit heslo")}
           onClick={() => (passwordless ? requestPasswordSetup("settings") : onNavigate("password"))}
-        >
-          <span className="settings-lead">
-            <LockIcon />
-            <span>{passwordless ? t("Nastavit heslo") : t("Změnit heslo")}</span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
+        />
         {bioAvailable && (
-          <button className="settings-item" onClick={() => onNavigate("biometric")}>
-            <span className="settings-lead">
-              <FingerprintIcon />
-              <span>{t("Odemykání otiskem")}</span>
-            </span>
-            <span className="settings-item-end">
-              <span className="settings-item-value">{hasBiometricUnlock() ? t("Zapnuto") : t("Vypnuto")}</span>
-              <span className="chevron">›</span>
-            </span>
-          </button>
+          <NavRow
+            icon={<FingerprintIcon />}
+            label={t("Odemykání otiskem")}
+            value={hasBiometricUnlock() ? t("Zapnuto") : t("Vypnuto")}
+            onClick={() => onNavigate("biometric")}
+          />
         )}
-      </div>
-
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Uzamčení")}</div>
         <AutoLockSetting icon={<TimerIcon />} />
         {isShakeSupported() && <ShakeSetting icon={<ShakeIcon />} />}
-      </div>
+      </SettingsGroup>
 
       {limitsOn && (
-        <div className="settings-group">
-          <div className="settings-label settings-label--section">{t("Platby")}</div>
-          <button className="settings-item settings-item--stacked" onClick={() => onNavigate("limits")}>
-            <span className="settings-lead">
-              <ShieldIcon />
-              <span className="settings-item-text">
-                <span>{QUICK_PAY_FOR_ALL ? t("Limity výdajů") : t("Limity výdajů (beta)")}</span>
-                <span className="settings-item-sub">{t("Heslo, denní limit, rychlá platba")}</span>
-              </span>
-            </span>
-            <span className="chevron">›</span>
-          </button>
-        </div>
+        <SettingsGroup title={t("Platby")}>
+          <NavRow
+            icon={<ShieldIcon />}
+            label={QUICK_PAY_FOR_ALL ? t("Limity výdajů") : t("Limity výdajů (beta)")}
+            onClick={() => onNavigate("limits")}
+          />
+        </SettingsGroup>
       )}
 
       {/* Its own card, below everything else: the rest of this page locks
-          things down, this one puts the seed phrase on screen. */}
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">Seed phrase</div>
-        <button className="settings-item settings-item--stacked" onClick={() => onNavigate("seed")}>
-          <span className="settings-lead">
-            <SeedEyeIcon />
-            <span className="settings-item-text">
-              <span>{t("Zobrazit seed phrase")}</span>
-              <span className="settings-item-sub">{t("Odhalí slova na obrazovce")}</span>
-            </span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
+          things down, this one puts secrets on screen. */}
+      <SettingsGroup title={t("Tajné klíče")}>
+        <NavRow icon={<SeedEyeIcon />} label={t("Zobrazit seed phrase")} onClick={() => onNavigate("seed")} />
         {chatOn && (
-          <button className="settings-item settings-item--stacked" onClick={() => onNavigate("nsec")}>
-            <span className="settings-lead">
-              <NostrIdentityIcon />
-              <span className="settings-item-text">
-                <span>{t("Nostr klíč (nsec)")}</span>
-                <span className="settings-item-sub">{t("Tajný klíč zpráv")}</span>
-              </span>
-            </span>
-            <span className="chevron">›</span>
-          </button>
+          <NavRow icon={<NostrIdentityIcon />} label={t("Nostr klíč (nsec)")} sub={t("Tajný klíč zpráv")} onClick={() => onNavigate("nsec")} />
         )}
-      </div>
+      </SettingsGroup>
     </div>
   );
 }
@@ -801,78 +693,36 @@ function WalletSection({ wallet, onNavigate }: { wallet: WalletClient; onNavigat
   const t = useT();
   return (
     <div className="settings-body">
-      <div className="settings-group">
-        {/* Which server and which wallet this is: the context for everything
-            below it, so it reads first rather than sitting in "O peněžence"
-            next to the build number. */}
-        <div className="settings-label settings-label--section">{t("Peněženka")}</div>
+      <SettingsGroup title={t("Prostředky")}>
+        <NavRow icon={<CoinsIcon />} label={t("Mince")} sub={t("Mince, ze kterých je zůstatek")} onClick={() => onNavigate("vtxos")} />
+        <NavRow
+          icon={<BlockIcon />}
+          label={t("On-chain transakce")}
+          sub={t("Vklady a výběry na blockchainu")}
+          onClick={() => onNavigate("onchain-txs")}
+        />
+        <NavRow icon={<GiftIcon />} label={t("Odeslané dárky")} onClick={() => onNavigate("gifts")} />
+      </SettingsGroup>
+
+      <StorageProtectionCard onShowSeed={() => onNavigate("seed")} />
+
+      {/* Which server and which wallet this is, and the log: what support asks for. The log is for everyone, not just
+          the beta: it lets someone report a stuck payment or a hung call with actual detail from their phone. */}
+      <SettingsGroup title={t("Pro podporu")}>
         <div className="info-row">
           <span>Ark server</span>
           <code>{new URL(ARK_CONFIG.serverAddress).host}</code>
         </div>
         <div className="info-row">
           <span>{t("Síť")}</span>
-          <code>{NETWORK_LABEL}</code>
+          <strong>{NETWORK_LABEL}</strong>
         </div>
         <div className="info-row">
           <span>Fingerprint</span>
           <code>{wallet.fingerprint}</code>
         </div>
-      </div>
-
-      <StorageProtectionCard onShowSeed={() => onNavigate("seed")} />
-
-      {/* Rows that lead somewhere; each says in a few words what it holds, since
-          "VTXO mince" alone means nothing to most people. */}
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Prostředky")}</div>
-        <button className="settings-item settings-item--stacked" onClick={() => onNavigate("vtxos")}>
-          <span className="settings-lead">
-            <CoinsIcon />
-            <span className="settings-item-text">
-              <span>{t("VTXO mince")}</span>
-              <span className="settings-item-sub">{t("Mince, ze kterých je zůstatek")}</span>
-            </span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-        <button className="settings-item settings-item--stacked" onClick={() => onNavigate("onchain-txs")}>
-          <span className="settings-lead">
-            <BlockIcon />
-            <span className="settings-item-text">
-              <span>{t("Onchain transakce")}</span>
-              <span className="settings-item-sub">{t("Vklady a výběry na blockchainu")}</span>
-            </span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-        <button className="settings-item settings-item--stacked" onClick={() => onNavigate("gifts")}>
-          <span className="settings-lead">
-            <GiftIcon />
-            <span className="settings-item-text">
-              <span>{t("Odeslané dárky")}</span>
-              <span className="settings-item-sub">{t("Odkazy, které jsi poslal")}</span>
-            </span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-      </div>
-
-      {/* For everyone, not just the beta: it's what lets someone report a
-          stuck payment or a hung call with actual detail from their phone. */}
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Diagnostika")}</div>
-        <button className="settings-item settings-item--stacked" onClick={() => onNavigate("call-log")}>
-          <span className="settings-lead">
-            <LogIcon />
-            <span className="settings-item-text">
-              <span>{t("Log peněženky")}</span>
-              <span className="settings-item-sub">{t("Pro podporu")}</span>
-            </span>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-      </div>
+        <NavRow icon={<LogIcon />} label={t("Log peněženky")} onClick={() => onNavigate("call-log")} />
+      </SettingsGroup>
     </div>
   );
 }
@@ -883,17 +733,15 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
   const chatOn = useChatEnabled();
   return (
     <div className="settings-body">
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Vzhled")}</div>
+      <SettingsGroup title={t("Vzhled")}>
         <ThemeToggle />
         <div className="settings-row settings-row--inline">
           <div className="settings-row-label">{t("Barva")}</div>
           <ColorThemeToggle />
         </div>
-      </div>
+      </SettingsGroup>
 
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Jazyk a měna")}</div>
+      <SettingsGroup title={t("Jazyk a měna")}>
         <div className="settings-row settings-row--inline">
           <div className="settings-row-label">{t("Jazyk")}</div>
           <LanguageToggle />
@@ -902,18 +750,16 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
           <div className="settings-row-label">{t("Měna")}</div>
           <CurrencyToggle />
         </div>
-      </div>
+      </SettingsGroup>
 
       {isNotificationSupported() && (
-        <div className="settings-group">
-          <div className="settings-label settings-label--section">{t("Oznámení")}</div>
+        <SettingsGroup title={t("Oznámení")}>
           <NotificationChannels wallet={wallet} />
           {chatOn && <ChatPushSwitch />}
-        </div>
+        </SettingsGroup>
       )}
 
-      <div className="settings-group">
-        <div className="settings-label settings-label--section">{t("Chování")}</div>
+      <SettingsGroup title={t("Chování")}>
         {isHapticsSupported() && (
           <div className="settings-row settings-row--inline">
             <div className="settings-row-label">{t("Haptická odezva")}</div>
@@ -931,12 +777,9 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
           <ChatToggle />
         </div>
         {chatOn && (
-          <button className="settings-item" onClick={() => onNavigate("chat-settings")}>
-            <span>{t("Nastavení zpráv")}</span>
-            <span className="chevron">›</span>
-          </button>
+          <NavRow label={t("Nastavení zpráv")} onClick={() => onNavigate("chat-settings")} />
         )}
-      </div>
+      </SettingsGroup>
     </div>
   );
 }
@@ -950,32 +793,23 @@ function DangerSection({ onOpenExit, onReset }: { onOpenExit: () => void; onRese
   const t = useT();
   return (
     <div className="settings-body">
-      <div className="settings-warn">
-        <span className="settings-icon">
-          <WarningIcon />
-        </span>
-        <p>
-          {t(
-            "Obě akce níž mají vážné a těžko vratné důsledky. Než se cokoli stane, ukáže se ještě obrazovka s vysvětlením a potvrzením.",
-          )}
-        </p>
-      </div>
       <div className="settings-group">
         <NavRow
-          danger="title"
+          danger
           icon={<ExitIcon />}
           label={t("Nouzový exit z Ark")}
           sub={t("Převede prostředky on-chain bez součinnosti Ark serveru")}
           onClick={onOpenExit}
         />
         <NavRow
-          danger="title"
+          danger
           icon={<TrashIcon />}
           label={t("Smazat peněženku z prohlížeče")}
           sub={t("Odstraní zašifrovanou peněženku z tohoto zařízení")}
           onClick={onReset}
         />
       </div>
+      <p className="settings-note">{t("Těžko vratné. Před provedením se ukáže vysvětlení a potvrzení.")}</p>
     </div>
   );
 }
@@ -1050,12 +884,8 @@ function LanguageToggle() {
   const [lang, setLangState] = useState<Lang>(getLang());
 
   const choose = useCallback((value: Lang) => {
-    const update = () =>
-      flushSync(() => {
-        setLang(value);
-        setLangState(value);
-      });
-    if (!crossfadeScreen(update)) update();
+    setLang(value);
+    setLangState(value);
   }, []);
 
   return (
@@ -1070,8 +900,8 @@ function LanguageToggle() {
 }
 
 const COLOR_THEME_OPTIONS: { value: ColorTheme; label: string }[] = [
-  { value: "orange", label: "Oranžová" },
   { value: "purple", label: "Fialová" },
+  { value: "orange", label: "Oranžová" },
   { value: "red", label: "Červená" },
   { value: "blue", label: "Modrá" },
   { value: "teal", label: "Petrolejová" },
@@ -1331,7 +1161,7 @@ function ChatToggle() {
 // autoLock.ts's file comment for why this exists on top of the app's
 // existing per-operation deferrals (in-flight send/exit, a focused input
 // field).
-function AutoLockSetting({ variant = "row", icon }: { variant?: "row" | "card"; icon?: ReactNode }) {
+function AutoLockSetting({ icon }: { icon?: ReactNode }) {
   const t = useT();
   const [enabled, setEnabled] = useState(isAutoLockEnabled());
 
@@ -1340,28 +1170,13 @@ function AutoLockSetting({ variant = "row", icon }: { variant?: "row" | "card"; 
     setEnabled(value);
   }, []);
 
-  const control = <BooleanSwitch checked={enabled} onChange={choose} label={t("Automatické uzamčení")} />;
-
-  // "card" is the pre-beta look (its own card in the flat menu); "row" is a
-  // line inside the beta Zabezpečení page.
-  if (variant === "card") {
-    return (
-      <div className="settings-group">
-        <div className="settings-group--inline-switch">
-          <div className="settings-label">{t("Automatické uzamčení")}</div>
-          <div className="theme-toggle-wrap">{control}</div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="settings-row settings-row--inline">
       <div className="settings-lead">
         {icon}
         <div className="settings-row-label">{t("Automatické uzamčení")}</div>
       </div>
-      {control}
+      <BooleanSwitch checked={enabled} onChange={choose} label={t("Automatické uzamčení")} />
     </div>
   );
 }
@@ -1540,7 +1355,7 @@ function PendingRoundsPanel({
         <DelegatedRoundNote key={r.id} round={r} tipHeight={tipHeight ?? null} />
       ))}
       {(error || cancelable.length > 0) && (
-        <div className="vtxo-card">
+        <div className="settings-group">
           <div className="info-row">
             <span>{t("Aktivní kola serveru")}</span>
             {cancelable.length > 1 && (
@@ -1594,15 +1409,16 @@ function DelegatedRoundNote({ round, tipHeight }: { round: RoundState; tipHeight
       ? tf(t("Blok {height}, čas je odhad."), { height: at.toLocaleString(localeFor(lang)) })
       : t("Mince se obnoví samy.");
   return (
-    <div className="settings-warn">
-      <span className="settings-icon">
-        <RefreshIcon />
-      </span>
-      <p>
-        {title}
-        <br />
-        <span style={{ fontWeight: 400, opacity: 0.7 }}>{sub}</span>
-      </p>
+    <div className="settings-group">
+      <div className="settings-item is-static">
+        <span className="settings-lead">
+          <RefreshIcon />
+          <span className="settings-item-text">
+            <span>{title}</span>
+            <span className="settings-item-sub">{sub}</span>
+          </span>
+        </span>
+      </div>
     </div>
   );
 }
@@ -1774,7 +1590,7 @@ function VtxoList({
       )}
       {error && <div className="error">{error}</div>}
 
-      {vtxos?.length === 0 && <p className="muted">{t("Žádné VTXO.")}</p>}
+      {vtxos?.length === 0 && <EmptyNote icon={<CoinsIcon />}>{t("Žádné mince.")}</EmptyNote>}
       {vtxos && vtxos.length > 0 && <CoinList vtxos={vtxos} tipHeight={overview?.forecast.tipHeight ?? null} />}
     </div>
   );
@@ -1794,11 +1610,7 @@ function CoinList({ vtxos, tipHeight }: { vtxos: readonly Vtxo[]; tipHeight: num
   const [open, setOpen] = useState<string | null>(null);
   const sorted = [...vtxos].sort((a, b) => a.expiryHeight - b.expiryHeight);
   return (
-    <div className="vtxo-card">
-      <div className="info-row">
-        <span>{t("Mince")}</span>
-        <code>{sorted.length}</code>
-      </div>
+    <SettingsGroup title={sorted.length > 1 ? tf(t("Mince: {n}"), { n: sorted.length }) : undefined}>
       <div className="coin-list">
         {sorted.map((v) => (
           <button key={v.id} type="button" className="coin-row" onClick={() => setOpen((o) => (o === v.id ? null : v.id))}>
@@ -1823,7 +1635,7 @@ function CoinList({ vtxos, tipHeight }: { vtxos: readonly Vtxo[]; tipHeight: num
           </button>
         ))}
       </div>
-    </div>
+    </SettingsGroup>
   );
 }
 
@@ -1857,6 +1669,7 @@ function VtxoConsolidate({
   const lang = useLang();
   const [pending, setPending] = useState<PendingVtxoRefresh | null>(() => getPendingVtxoRefresh());
   const [showConfirm, setShowConfirm] = useState(false);
+  const { closing, closeThen } = useSheetClose();
   const [feeEstimate, setFeeEstimate] = useState<FeeEstimate | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1975,7 +1788,7 @@ function VtxoConsolidate({
       const record: PendingVtxoRefresh = { roundId: state.id, vtxoIds, startedAt: Date.now() };
       setPendingVtxoRefresh(record);
       setPending(record);
-      setShowConfirm(false);
+      closeThen(() => setShowConfirm(false));
       setStatusMessage(null);
     } catch (e) {
       surfaceError(e, setError, rawErrorMessage(e) || t("Neznámá chyba"));
@@ -2008,61 +1821,54 @@ function VtxoConsolidate({
   }, [wallet, pending, t]);
 
   return (
-    <div className="vtxo-card">
-      <div className="info-row">
-        <span>{t("Obnovit všechna VTXO")}</span>
-      </div>
+    <SettingsGroup title={t("Obnova")}>
       {pending ? (
-        <div className="settings-body" style={{ padding: "14px 16px 16px" }}>
-          <p className="muted small">{t("Čeká na kolo serveru, do ~1 hodiny.")}</p>
-          {error && <p className="error">{error}</p>}
-          <button className="secondary danger small" disabled={busy} onClick={cancelPending}>
+        <div className="settings-act">
+          <p>{t("Čeká na kolo serveru, do ~1 hodiny.")}</p>
+          <button className="secondary danger" disabled={busy} onClick={cancelPending}>
             {busy ? t("Ruším…") : t("Zrušit")}
           </button>
+          {error && <p className="error">{error}</p>}
         </div>
       ) : canRegisterNew ? (
-        <div className="settings-body" style={{ padding: "14px 16px 16px" }}>
-          <p className="muted small">{t("Appka je obnovuje sama před expirací. Tady to spustíš hned.")}</p>
-          {statusMessage && <p className="muted small">{statusMessage}</p>}
-          {error && <p className="error">{error}</p>}
-          <button className="secondary small" disabled={busy || vtxoIds.length === 0} onClick={openConfirm}>
+        <div className="settings-act">
+          <p>{t("Appka je obnovuje sama před expirací. Tady to spustíš hned.")}</p>
+          <button className="secondary" disabled={busy || vtxoIds.length === 0} onClick={openConfirm}>
             {busy ? t("Načítám…") : t("Obnovit")}
           </button>
+          {statusMessage && <p>{statusMessage}</p>}
+          {error && <p className="error">{error}</p>}
         </div>
       ) : null}
       {showConfirm && feeEstimate && (
-        <div className="modal-backdrop" onClick={busy ? undefined : () => setShowConfirm(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>{t("Obnovit všechna VTXO")}</h2>
-            </div>
-            <p className="muted small">{t("Proběhne v příštím kole serveru, do ~1 hodiny. Do té doby jde zrušit.")}</p>
-            <div className="info-row">
-              <span>{t("Počet VTXO")}</span>
-              <strong>{vtxoIds.length}</strong>
-            </div>
-            <div className="info-row">
-              <span>{t("Poplatek")}</span>
-              <strong>{feeEstimate.feeSats.toLocaleString(localeFor(lang))} sats</strong>
-            </div>
-            {error && (
-              <div className="banner banner-danger">
-                <ErrorCircleIcon />
-                <span>{error}</span>
+        <Sheet closing={closing} onBackdrop={busy ? undefined : () => closeThen(() => setShowConfirm(false))} screenKey="refresh-all">
+          <Screen>
+            <h2 className="sht-title">{t("Obnovit mince")}</h2>
+            <p className="sht-sub">{t("Proběhne v příštím kole serveru, do ~1 hodiny. Do té doby jde zrušit.")}</p>
+            <div className="confirm-summary">
+              <div className="info-row">
+                <span>{t("Počet mincí")}</span>
+                <strong>{vtxoIds.length}</strong>
               </div>
-            )}
-            <div className="stack">
-              <button disabled={busy} onClick={confirmRefresh}>
-                {busy ? t("Zahajuji…") : t("Potvrdit")}
-              </button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => setShowConfirm(false)}>
+              <div className="info-row">
+                <span>{t("Poplatek")}</span>
+                <strong>{feeEstimate.feeSats.toLocaleString(localeFor(lang))} sats</strong>
+              </div>
+            </div>
+            {error && <p className="sht-error">{error}</p>}
+            <div className="sht-actions">
+              <button type="button" className="secondary" disabled={busy} onClick={() => closeThen(() => setShowConfirm(false))}>
                 {t("Zpět")}
               </button>
+              {/* closing too: a second Enter while the sheet leaves would register the round again. */}
+              <button type="button" className="primary" disabled={busy || closing} onClick={confirmRefresh}>
+                {busy ? t("Zahajuji…") : t("Potvrdit")}
+              </button>
             </div>
-          </div>
-        </div>
+          </Screen>
+        </Sheet>
       )}
-    </div>
+    </SettingsGroup>
   );
 }
 
@@ -2133,7 +1939,15 @@ function OnchainTxList({ wallet }: { wallet: WalletClient }) {
       });
   };
 
-  if (error) return <div className="settings-body error">{error}</div>;
+  if (error && !txs)
+    return (
+      <div className="settings-body">
+        <EmptyNote icon={<BlockIcon />}>{error}</EmptyNote>
+        <button className="secondary" onClick={handleSync} disabled={syncing}>
+          {syncing ? t("Synchronizuji (může trvat déle)…") : t("Zkusit znovu")}
+        </button>
+      </div>
+    );
   if (!txs) {
     return (
       <div className="settings-body">
@@ -2147,45 +1961,69 @@ function OnchainTxList({ wallet }: { wallet: WalletClient }) {
 
   return (
     <div className="settings-body">
-      <button className="secondary small" onClick={handleSync} disabled={syncing}>
+      {txs.length === 0 && <EmptyNote icon={<BlockIcon />}>{t("Žádné on-chain transakce.")}</EmptyNote>}
+      {txs.length > 0 && <OnchainTxRows txs={txs} tipHeight={tipHeight} />}
+      {error && <p className="error">{error}</p>}
+      <button className="secondary" onClick={handleSync} disabled={syncing}>
         {syncing ? t("Synchronizuji (může trvat déle)…") : t("Synchronizovat")}
       </button>
-      {txs.length === 0 && <p className="muted">{t("Žádné onchain transakce.")}</p>}
-      {txs.map((tx) => (
-        <div key={tx.txid} className="vtxo-card">
-          <div className="info-row">
-            <span>{t("Změna zůstatku")}</span>
-            <strong>
-              {tx.balanceChangeSats > 0 ? "+" : ""}
-              {tx.balanceChangeSats.toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")} sats
-            </strong>
-          </div>
-          <div className="info-row">
-            <span>{t("Stav")}</span>
-            <code>{tx.confirmation ? tf(t("Potvrzeno v bloku {block}"), { block: tx.confirmation.height }) : t("V mempoolu (nepotvrzeno)")}</code>
-          </div>
-          {tx.confirmation && tipHeight !== null && (
-            <div className="info-row">
-              <span>{t("Potvrzení")}</span>
-              <code>{Math.max(1, tipHeight - tx.confirmation.height + 1).toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")}</code>
-            </div>
-          )}
-          {tx.onchainFeeSats !== undefined && (
-            <div className="info-row">
-              <span>{t("Poplatek")}</span>
-              <code>{tx.onchainFeeSats.toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")} sats</code>
-            </div>
-          )}
-          {tx.isCpfp && (
-            <div className="info-row">
-              <span>CPFP</span>
-              <code>{t("Ano")}</code>
-            </div>
-          )}
-          <CopyRow label="Txid" value={tx.txid} />
-        </div>
-      ))}
     </div>
+  );
+}
+
+// One line a transaction, like the history: which way, how much, where it stands. A tap opens the rest.
+function OnchainTxRows({ txs, tipHeight }: { txs: readonly WalletTransaction[]; tipHeight: number | null }) {
+  const t = useT();
+  const lang = useLang();
+  const [open, setOpen] = useState<string | null>(null);
+  const num = (n: number) => n.toLocaleString(localeFor(lang));
+  return (
+    <SettingsGroup>
+      <div className="coin-list">
+        {txs.map((tx) => {
+          const block = tx.confirmation?.height;
+          const state =
+            block === undefined
+              ? t("Nepotvrzeno")
+              : tipHeight === null
+                ? tf(t("Potvrzeno v bloku {block}"), { block })
+                : tf(t("Potvrzení: {n}"), { n: num(Math.max(1, tipHeight - block + 1)) });
+          return (
+            <div key={tx.txid} className="coin-item">
+              <button type="button" className="coin-row" aria-expanded={open === tx.txid} onClick={() => setOpen((o) => (o === tx.txid ? null : tx.txid))}>
+                <span className="coin-row-main">
+                  <span className="coin-row-what">
+                    {tx.balanceChangeSats >= 0 ? t("Přijato") : tx.isCpfp ? t("Poplatky exitu") : t("Odesláno")}
+                    <span className="muted small">{state}</span>
+                  </span>
+                  <strong className={tx.balanceChangeSats > 0 ? "coin-row-in" : undefined}>
+                    {tx.balanceChangeSats > 0 ? "+" : tx.balanceChangeSats < 0 ? "\u2212" : ""}
+                    {num(Math.abs(tx.balanceChangeSats))} sats
+                  </strong>
+                </span>
+              </button>
+              {open === tx.txid && (
+                <div className="coin-more">
+                  {block !== undefined && (
+                    <div className="info-row">
+                      <span>{t("Blok")}</span>
+                      <strong>{block}</strong>
+                    </div>
+                  )}
+                  {tx.onchainFeeSats !== undefined && (
+                    <div className="info-row">
+                      <span>{t("Poplatek")}</span>
+                      <strong>{num(tx.onchainFeeSats)} sats</strong>
+                    </div>
+                  )}
+                  <CopyRow label="Txid" value={tx.txid} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </SettingsGroup>
   );
 }
 
@@ -2282,11 +2120,8 @@ function CallLogPage() {
   const [shownCount, setShownCount] = useState(LOG_INITIAL_COUNT);
   const visibleCount = Math.min(shownCount, entries.length);
 
-  const statusColor = (e: CallLogEntry): string => {
-    if (e.status === "pending") return "var(--muted, #888)";
-    if (e.status === "error") return "var(--danger)";
-    return "var(--success)";
-  };
+  const lang = useLang();
+  const when = (at: number) => new Date(at).toLocaleString(localeFor(lang), { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 
   const handleExport = () => {
     setExporting(true);
@@ -2295,7 +2130,7 @@ function CallLogPage() {
 
   return (
     <div className="settings-body">
-      <div className="vtxo-card">
+      <div className="settings-group">
         <div className="info-row">
           <span>{t("Počet záznamů")}</span>
           <strong>{entries.length}</strong>
@@ -2303,74 +2138,51 @@ function CallLogPage() {
         {entries.length > 0 && (
           <div className="info-row">
             <span>{t("Nejstarší záznam")}</span>
-            <code>{new Date(entries[0].time).toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")}</code>
+            <strong>{when(entries[0].time)}</strong>
           </div>
         )}
         {errorCount > 0 && (
           <div className="info-row">
             <span>{t("Chyby")}</span>
-            <strong className="error">{errorCount}</strong>
+            <strong className="log-error">{errorCount}</strong>
           </div>
         )}
-        <div style={{ display: "flex", gap: 8, padding: "12px 16px" }}>
-          <button className="secondary small" disabled={entries.length === 0 || exporting} onClick={handleExport}>
-            {exporting ? t("Exportuji…") : t("Exportovat")}
-          </button>
-          <button className="secondary danger small" disabled={entries.length === 0} onClick={clearCallLog}>
-            {t("Vymazat")}
-          </button>
-        </div>
       </div>
-      <div className="vtxo-card">
-        {entries.length === 0 && (
-          <p className="muted small" style={{ padding: "10px 16px", margin: 0 }}>
-            {t("Zatím žádná volání.")}
-          </p>
-        )}
-        {[...entries]
-          .reverse()
-          .slice(0, visibleCount)
-          .map((e) => (
-            <div
-              key={e.id}
-              className="info-row"
-              style={{ flexDirection: "column", alignItems: "stretch", gap: 4, padding: "10px 16px" }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-                <code style={{ color: statusColor(e), textAlign: "left", maxWidth: "none" }}>{e.label}</code>
-                <span className="muted small" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-                  {new Date(e.time).toLocaleString(getLang() === "en" ? "en-US" : "cs-CZ")}
-                  {e.durationMs !== undefined ? ` · ${e.durationMs}ms` : ` · ${t("čeká…")}`}
-                  {e.durationMs !== undefined && e.queueMs !== undefined && e.queueMs > 0
-                    ? ` (${t("fronta")} ${e.queueMs}ms)`
-                    : ""}
+      <div className="settings-pair">
+        <button className="secondary" disabled={entries.length === 0 || exporting} onClick={handleExport}>
+          {exporting ? t("Exportuji…") : t("Exportovat")}
+        </button>
+        <button className="secondary danger" disabled={entries.length === 0} onClick={clearCallLog}>
+          {t("Vymazat")}
+        </button>
+      </div>
+      {entries.length === 0 && <EmptyNote icon={<LogIcon />}>{t("Zatím žádná volání.")}</EmptyNote>}
+      {entries.length > 0 && (
+        <div className="settings-group">
+          {[...entries]
+            .reverse()
+            .slice(0, visibleCount)
+            .map((e) => (
+              <div key={e.id} className="log-row">
+                <code className={`log-call is-${e.status}`}>{e.label}</code>
+                <span className="log-when">
+                  {when(e.time)}
+                  {e.durationMs !== undefined ? ` · ${e.durationMs} ms` : ` · ${t("čeká…")}`}
                 </span>
+                {e.args !== undefined && e.args.length > 0 && <code className="log-args">{JSON.stringify(e.args)}</code>}
+                {e.error && <span className="log-error">{t(e.error)}</span>}
               </div>
-              {e.args !== undefined && e.args.length > 0 && (
-                <code className="muted small" style={{ wordBreak: "break-all", textAlign: "left", maxWidth: "none" }}>
-                  {JSON.stringify(e.args)}
-                </code>
-              )}
-              {e.error && (
-                <span className="error small" style={{ wordBreak: "break-all", textAlign: "left" }}>
-                  {t(e.error)}
-                </span>
-              )}
-            </div>
-          ))}
-        {visibleCount < entries.length && (
-          <button
-            className="secondary small"
-            style={{ margin: "12px 16px" }}
-            onClick={() => setShownCount((c) => c + LOG_PAGE_SIZE)}
-          >
-            {tf(t("Zobrazit další ({shown}/{total})"), {
-              shown: Math.min(visibleCount + LOG_PAGE_SIZE, entries.length),
-              total: entries.length,
-            })}
-          </button>
-        )}
-      </div>
+            ))}
+          {visibleCount < entries.length && (
+            <button className="settings-item log-more" onClick={() => setShownCount((c) => c + LOG_PAGE_SIZE)}>
+              {tf(t("Zobrazit další ({shown}/{total})"), {
+                shown: Math.min(visibleCount + LOG_PAGE_SIZE, entries.length),
+                total: entries.length,
+              })}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -2446,6 +2258,7 @@ function SeedReveal() {
           <input
             type="password"
             placeholder={t("Heslo")}
+            aria-label={t("Heslo")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && reveal()}

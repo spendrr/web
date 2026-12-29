@@ -14,7 +14,7 @@ try {
   await w.context.route("**/api/fees/recommended", (r) => (fees++, r.fulfill({ json: { fastestFee: 3, halfHourFee: 2, economyFee: 1 } })));
   await w.context.route("**/api/fees/tip", (r) => (tip++, r.fulfill({ json: { height: 100, timestamp: Math.floor(Date.now() / 1000), tx_count: 10, weight: 1000 } })));
   await p.getByRole("button", { name: /^Nastavení$/ }).click();
-  await p.getByText("Poplatky v síti").first().waitFor({ timeout: 15_000 });
+  await p.getByText("On-chain poplatek").first().waitFor({ timeout: 15_000 });
   await p.waitForTimeout(2_000);
   log(`opened: fees ${fees}, tip ${tip} (expect 1, 1)`);
   await p.waitForTimeout(40_000);

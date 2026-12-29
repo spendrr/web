@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { offerPasswordToManager } from "../lib/vault/credentialStore";
 import { useT } from "../lib/i18n";
+import { PasswordMark } from "./PasswordMark";
+import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
 import "./GiftPasswordModal.css";
 
 // Shown a few seconds after a gift-link recipient's brand-new wallet opens.
@@ -10,6 +12,8 @@ import "./GiftPasswordModal.css";
 // that can't be opened on any other device.
 export default function GiftPasswordModal({ password, onDone }: { password: string; onDone: () => void }) {
   const t = useT();
+  const { closing, closeThen } = useSheetClose();
+  const markRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   // The password sits in a real login-shaped form and "save" submits it,
   // which is what makes iOS Safari / Chrome offer to store it in their
@@ -38,16 +42,11 @@ export default function GiftPasswordModal({ password, onDone }: { password: stri
   };
 
   return (
-    <div className="modal-backdrop gpw-backdrop">
-      <div className="modal-card gpw-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>{t("Ulož si heslo k peněžence")}</h2>
-        </div>
-        <p className="muted gpw-sub">
-          {t(
-            "Peněženka ti vznikla přes dárkový odkaz, heslo jsme ti vytvořili automaticky. Bez něj se do ní nedostaneš na jiném zařízení ani nezobrazíš seed frázi. Ulož si ho do správce hesel.",
-          )}
-        </p>
+    <Sheet closing={closing} screenKey="gift-password">
+      <Screen>
+        <PasswordMark level={3} bad={false} done={false} markRef={markRef} />
+        <h2 className="sht-title">{t("Ulož si heslo k peněžence")}</h2>
+        <p className="sht-sub">{t("Vytvořili jsme ti ho k dárku. Bez něj peněženku jinde neotevřeš ani nezobrazíš seed frázi.")}</p>
 
         <form onSubmit={submitToManager} className="gpw-form">
           {/* Off-screen rather than display:none: managers skip hidden
@@ -63,37 +62,36 @@ export default function GiftPasswordModal({ password, onDone }: { password: stri
             aria-hidden="true"
             className="gpw-offscreen"
           />
-          <div className="gpw-value-row">
-            <input
-              type={revealed ? "text" : "password"}
-              name="password"
-              autoComplete="new-password"
-              value={password}
-              readOnly
-              aria-label={t("Heslo k peněžence")}
-              className="gpw-value gpw-value-input"
-            />
-            <button type="button" className="secondary gpw-reveal" onClick={() => setRevealed((r) => !r)}>
+          <input
+            type={revealed ? "text" : "password"}
+            name="password"
+            autoComplete="new-password"
+            value={password}
+            readOnly
+            aria-label={t("Heslo k peněžence")}
+            className="sht-field gpw-value"
+          />
+          <div className="gpw-links">
+            <button type="button" className="sht-link" onClick={() => setRevealed((r) => !r)}>
               {revealed ? t("Skrýt") : t("Zobrazit")}
             </button>
-          </div>
-          <p className="gpw-hint">{t("Heslo zadávej přesně i s pomlčkami.")}</p>
-          {offered && (
-            <p className="gpw-hint">{t("Pokud prohlížeč nabídl uložení hesla, potvrď ho. Jinak si heslo zkopíruj.")}</p>
-          )}
-          <div className="gpw-actions">
-            <button type="submit" className="gpw-primary">
-              {t("Uložit do správce hesel")}
-            </button>
-            <button type="button" className="secondary" onClick={() => void copy()}>
-              {copied ? t("Zkopírováno") : t("Zkopírovat heslo")}
-            </button>
-            <button type="button" className="secondary" onClick={onDone}>
-              {t("Uložil/a jsem si ho")}
+            <button type="button" className="sht-link" onClick={() => void copy()}>
+              {copied ? t("Zkopírováno") : t("Kopírovat")}
             </button>
           </div>
+          <p className="gpw-hint">
+            {offered
+              ? t("Pokud prohlížeč nabídl uložení hesla, potvrď ho. Jinak si heslo zkopíruj.")
+              : t("Heslo zadávej přesně i s pomlčkami.")}
+          </p>
+          <button type="submit" className="primary sht-wide">
+            {t("Uložit do správce hesel")}
+          </button>
+          <button type="button" className="secondary sht-wide" onClick={() => closeThen(onDone)}>
+            {t("Uložil/a jsem si ho")}
+          </button>
         </form>
-      </div>
-    </div>
+      </Screen>
+    </Sheet>
   );
 }

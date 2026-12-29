@@ -1,0 +1,35 @@
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  margin-bottom: 20px;
+}
+
+button.page-back,
+button.page-back:is(:hover, :active):not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-ring);
+  background: transparent;
+  color: var(--text-h);
+  box-shadow: none;
+  transform: none;
+}
+
+.page-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-h);
+}

@@ -28,8 +28,9 @@
   justify-content: center;
   /* --kb: the on-screen keyboard's height (useKeyboardInset), so the sheet
      sits above the keys instead of under them. */
-  padding: 12px 12px calc(12px + max(env(safe-area-inset-bottom), var(--kb, 0px)));
-  transition: padding-bottom 0.25s var(--sht-ease);
+  padding: 12px 12px calc(12px + max(env(safe-area-inset-bottom), var(--kb, 0px), env(keyboard-inset-height, 0px)));
+  --kb-move: 0.36s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: padding var(--kb-move);
 }
 
 .sht-backdrop::before {
@@ -61,7 +62,7 @@
   max-width: 420px;
   background: var(--surface);
   color: var(--text);
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--line);
   border-radius: 28px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
   /* With the keyboard up there may not be room for all of it: scroll inside
@@ -142,6 +143,20 @@
   to { opacity: 1; transform: none; filter: none; }
 }
 
+/* The keyboard, the sheet over it and its tighter spacing are one motion (useSheetKeyboard). */
+.sht-backdrop[data-kb-moving] .sht-autoheight {
+  height: auto !important;
+  transition: none;
+}
+
+.sht-backdrop[data-kb-moving] .sht-screen {
+  transition: padding var(--kb-move);
+}
+
+.sht-backdrop[data-kb-moving] .sht-stack {
+  transition: gap var(--kb-move);
+}
+
 /* Keyboard up: tighter spacing so the amount step fits above it whole. */
 .sht-backdrop.has-keyboard {
   padding-top: 8px;
@@ -153,6 +168,11 @@
 
 .sht-backdrop.has-keyboard .sht-stack {
   gap: 9px;
+}
+
+/* A field scrolled into view keeps clear of the sheet's edge. */
+.sht-backdrop.has-keyboard :is(input, textarea) {
+  scroll-margin-block: 18px;
 }
 
 .sht-stack {
@@ -246,10 +266,6 @@
   padding: 6px 0 2px;
 }
 
-.sht-amount-row {
-  width: 100%;
-}
-
 .sht-amount-input {
   display: block;
   width: 100%;
@@ -290,40 +306,6 @@
   color: var(--danger);
 }
 
-.sht-unit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
-  color: var(--text-h);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  /* A small toggle, not an action: none of the global button's offset
-     shadow or hover lift, only its own press scale. */
-  box-shadow: none;
-  transition: transform 0.16s var(--sht-ease);
-}
-
-.sht-unit:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.sht-unit:active:not(:disabled) {
-  transform: scale(0.94);
-  box-shadow: none;
-}
-
-.sht-unit:disabled {
-  cursor: default;
-  box-shadow: none;
-}
-
 .sht-unit-glyph {
   width: 14px;
   height: 14px;
@@ -334,7 +316,7 @@
   stroke-linejoin: round;
 }
 
-/* V2 amount (AmountLine): the unit right after the digits, the other unit
+/* The amount (AmountLine): the unit right after the digits, the other unit
    under them as the switch. */
 .sht-amount-line {
   display: flex;
@@ -436,7 +418,7 @@
 .sht-swap .sht-unit-glyph {
   width: 17px;
   height: 17px;
-  color: var(--accent);
+  color: var(--accent-text);
   stroke-width: 2.1;
 }
 
@@ -444,14 +426,6 @@
   cursor: default;
   background: none;
   color: var(--text-dim);
-}
-
-.sht-secondary {
-  margin: 0;
-  min-height: 1.3em;
-  font-size: 14px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
 }
 
 .sht-balance {
@@ -532,7 +506,7 @@
   padding: 6px 12px 6px 14px;
   border-radius: 999px;
   background: var(--surface-2);
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-line);
   font-size: 13px;
   font-weight: 600;
   color: var(--text-dim);
@@ -818,4 +792,26 @@
 .sht-sheet .sht-link:active:not(:disabled) {
   transform: none;
   box-shadow: none;
+}
+
+/* Close, in the sheet's own corner, when the bottom belongs to what can be done. */
+button.sht-x,
+button.sht-x:is(:hover, :active):not(:disabled) {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-ring);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  color: var(--text-dim);
 }

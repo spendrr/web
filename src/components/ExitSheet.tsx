@@ -36,7 +36,7 @@ import { EXIT_EXPIRY_WARN_BLOCKS, type ExitOverview } from "../lib/exit/exitMode
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { ExitTracker } from "../lib/exit/useExitTracker";
 import { ONCHAIN_SYNC_TIMEOUT_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../lib/wallet/walletCall";
-import { Collapse, Screen, Sheet, StatusMark, WaitingDots, useSheetClose } from "./sheet/PaySheet";
+import { BigAmount, Collapse, Screen, Sheet, StatusMark, WaitingDots, useSheetClose } from "./sheet/PaySheet";
 import ExitJourney, { journeyStepFor } from "./ExitJourney";
 import { blocksToApproxDuration } from "../lib/ui/blocks";
 import {
@@ -48,6 +48,7 @@ import {
   formatSats,
   txProgress,
 } from "./exitCopy";
+import CheckRow from "./ui/CheckRow";
 import "./ExitSheet.css";
 
 type T = (s: string) => string;
@@ -122,7 +123,7 @@ function PasswordInput({
   onEnter?: () => void;
   t: T;
 }) {
-  if (usePasswordless()) return <SetPasswordPrompt />;
+  if (usePasswordless()) return <SetPasswordPrompt className="secondary sht-wide" />;
   return (
     <input
       className="sht-field"
@@ -294,10 +295,9 @@ function InRoundChoice({
           ? tf(t("Ark server neodpovídá, takže obnova mincí nedoběhne. {amount} z ní jde do exitu taky."), { amount })
           : tf(t("{amount} je právě v obnově mincí. Do exitu je přidáš, až obnova skončí, obvykle do hodiny."), { amount })}
       </p>
-      <label className="ex-check">
-        <input type="checkbox" checked={include} onChange={(e) => onChange(e.target.checked)} />
+      <CheckRow danger checked={include} onChange={onChange}>
         {arkDown ? t("Přidat i mince z obnovy") : t("Přidat je hned")}
-      </label>
+      </CheckRow>
       {include && !arkDown && (
         <p className="ex-inround-warn">
           {t("Jen když server nefunguje. Pokud obnovu dokončí, exit těchto mincí skončí a poplatky za ně propadnou.")}
@@ -450,7 +450,7 @@ function StartScreen({
       <h2 className="sht-title">{t("Nouzový exit z Ark")}</h2>
       {info && info.exitableCount > 0 && (
         <div className="ex-amount">
-          <strong>{formatSats(startSats, lang)}</strong>
+          <BigAmount sats={startSats} fmt={(n) => n.toLocaleString(localeFor(lang))} />
           <span>{t("na tvou bitcoinovou adresu, bez Ark serveru")}</span>
         </div>
       )}
@@ -605,10 +605,9 @@ function StartScreen({
                   })
                 : t("Na poplatky nemáš dost on-chain. Pošli si pár tisíc sats přes Přijmout → On-chain.")}
               {!noOnchainForFees && (
-                <label className="ex-check">
-                  <input type="checkbox" checked={ackFees} onChange={(e) => setAckFees(e.target.checked)} />
+                <CheckRow danger checked={ackFees} onChange={setAckFees}>
                   {t("Spustit i tak, počká na doplnění")}
-                </label>
+                </CheckRow>
               )}
             </div>
           )}
@@ -1072,7 +1071,7 @@ function ProgressScreen({
   const canChangeAddress = o.coins.some((c) => c.phase !== "claim-sent" && c.phase !== "claiming" && c.phase !== "claimed");
   const timeLabel = tracker.checkedAt
     ? new Date(tracker.checkedAt).toLocaleTimeString(localeFor(lang), {
-        hour: "2-digit",
+        hour: "numeric",
         minute: "2-digit",
       })
     : null;
@@ -1083,7 +1082,7 @@ function ProgressScreen({
       <h2 className="sht-title">{tracker.feesMissing ? t("Exit stojí") : stageTitle(o, t)}</h2>
       {o.stage !== "ready" && (
         <div className="ex-amount">
-          <strong>{formatSats(o.liveSats, lang)}</strong>
+          <BigAmount sats={o.liveSats} fmt={(n) => n.toLocaleString(localeFor(lang))} />
         </div>
       )}
       <p className="sht-sub">{stageSub(o, t, lang)}</p>
@@ -1231,7 +1230,7 @@ function ProgressScreen({
       {tracker.progressBackoffUntil !== null && (
         <p className="ex-note">
           {tf(t("Posun exitu minule nedoběhl, další pokus v {time}. Hned ho spustí „Zkontrolovat teď“."), {
-            time: new Date(tracker.progressBackoffUntil).toLocaleTimeString(localeFor(lang), { hour: "2-digit", minute: "2-digit" }),
+            time: new Date(tracker.progressBackoffUntil).toLocaleTimeString(localeFor(lang), { hour: "numeric", minute: "2-digit" }),
           })}
         </p>
       )}

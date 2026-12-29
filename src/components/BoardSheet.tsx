@@ -8,6 +8,7 @@
 // still needs fees; after that (timelock, claim) boarding is allowed, but only
 // past a warning: in Ark the exit can't use the money any more, and an exit is
 // usually done because Ark can't be relied on.
+import CheckRow from "./ui/CheckRow";
 import { useEffect, useState } from "react";
 import type { FeeEstimate } from "@secondts/bark";
 import type { WalletClient } from "../lib/wallet/bark";
@@ -96,7 +97,7 @@ export default function BoardSheet({
     <Sheet closing={closing} onBackdrop={close} screenKey="board">
       <Screen>
         <StatusMark state="incoming" />
-        <h2 className="sht-title">{exitLive ? t("Přijmout do zůstatku") : t("Přijmout onchain platbu")}</h2>
+        <h2 className="sht-title">{exitLive ? t("Přijmout do zůstatku") : t("Přijmout on-chain platbu")}</h2>
         <div className="ex-facts">
           <div className="ex-fact">
             <span>{t("Částka")}</span>
@@ -122,10 +123,9 @@ export default function BoardSheet({
         {exitLive && (
           <div className="ex-alert">
             {t("Běží nouzový exit a tyhle peníze můžou být potřeba na jeho poplatky. Po přesunu je exit nepoužije.")}
-            <label className="ex-check">
-              <input type="checkbox" checked={ack} disabled={busy} onChange={(e) => setAck(e.target.checked)} />
+            <CheckRow danger checked={ack} disabled={busy} onChange={setAck}>
               {t("Rozumím, přesto přesunout")}
-            </label>
+            </CheckRow>
           </div>
         )}
         {error && <p className="sht-error">{error}</p>}

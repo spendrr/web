@@ -83,10 +83,9 @@ const BumpOverlay = lazyReady(() => import("./BumpOverlay"));
 import { lazyReady } from "../lib/ui/lazyReady";
 import { shouldShowWhatsNew, markWhatsNewSeen } from "../lib/whatsNew";
 import { onchainPollDelay } from "../lib/onchainPollCadence";
-import { WarningIcon } from "./BannerIcons";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { readLastRates, storeLastRates } from "../lib/ui/lastRates";
-import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
+import { getFiatCurrency, subscribeFiatCurrency, type FiatCurrency } from "../lib/currency";
 import { notifyPayment, PUSH_SUBSCRIPTION_EVENT, refreshPushAuthorization, reportExpiryIfMoved } from "../lib/notifications";
 import { hapticNotify, hapticTap } from "../lib/ui/haptics";
 import { isTillSale } from "../lib/pos/tillSale";
@@ -101,8 +100,16 @@ import {
   isInitialOnchainScanDone,
 } from "../lib/wallet/onchainReceiveAddress";
 import { useExitTracker } from "../lib/exit/useExitTracker";
-import { exitMayBeLive } from "../lib/exit/emergencyExit";
-import ExitHomeCard from "./ExitHomeCard";
+import { completionArrivedSats, exitMayBeLive } from "../lib/exit/emergencyExit";
+import HomeStatus from "./HomeStatus";
+import { exitHomeLine } from "./exitCopy";
+import { EXIT_DUST_SATS } from "../lib/exit/exitLocks";
+import { LockIcon } from "./SettingsIcons";
+import { useHomeLine } from "../lib/home/homeLine";
+import { cancelEarlyCamera, prepareCamera, startCameraEarly } from "../lib/ui/cameraStart";
+import { rememberLockFace } from "../lib/ui/lockFace";
+import { homeStatus } from "../lib/home/homeStatus";
+import { setupHomeRow, setupProgress } from "../lib/setup/setupSteps";
 import { exitNotificationHint, exitPushWatchHeight, writeExitNotificationHint } from "../lib/exit/exitNudge";
 // Static on purpose: the emergency exit has to open when the server cannot be
 // reached, so it must not depend on downloading a chunk.
@@ -127,18 +134,21 @@ import { describeError, onErrorToast, rawErrorMessage, surfaceError } from "../l
 import { isOffline, netState, reportNetworkTrouble, useNetState } from "../lib/connectivity/connectivity";
 import { isStandalone } from "../lib/vault/storageProtection";
 import { RecordSealSheet } from "./RecordSealSheet";
-import { RefreshFeeWarning } from "./RefreshFeeWarning";
+import { useRefreshFeeBlocked } from "../lib/wallet/useRefreshFeeBlocked";
+import { refreshFeeWarningText } from "../lib/wallet/refreshFeeWarningText";
+import PageHeader from "./PageHeader";
+import { isWide, useWide } from "../lib/ui/wide";
 import { LnurlAuthSheet } from "./LnurlAuthSheet";
 import { parseLnurlAuth, type LnurlAuthRequest } from "../lib/auth/lnurlAuthRequest";
 import { checkRecordSeal, clearRecordSeal } from "../lib/wallet/recordSealClient";
 import { useBackLayer } from "../lib/ui/backLayers";
-import { SetupRow } from "./setup/SetupSheet";
 import { useSetupSteps } from "../lib/setup/useSetupSteps";
 import { setupWorthAutoOpen } from "../lib/setup/setupSteps";
 import { markSetupAfterOnboarding, markSetupAutoOpened, setupAutoOpenDue } from "../lib/setup/setupAutoOpen";
 import ReceiveScreen, { type ReceiveFormat } from "./ReceiveScreen";
 import { ChatButton } from "./chat/ChatButton";
 import { startChat, stopChat } from "../lib/chat/chatClient";
+import { warmNetworkCard } from "../lib/send/fees";
 import { installChatPush, whenSlotPeer } from "../lib/chat/chatPush";
 import { takePendingOpen, takePendingSchedule } from "../lib/chat/pushSlots";
 import { startReminderSync } from "../lib/chat/reminderSync";
@@ -158,19 +168,18 @@ import { isBumpPayEnabled } from "../lib/bump/bump";
 import { isBumpReceiving, isPaymentPriority } from "../lib/wallet/paymentPriority";
 import { headlineSats } from "../lib/wallet/headlineBalance";
 import {
-  BackIcon,
   ReceiveArrowIcon,
   SendArrowIcon,
   GiftIcon,
   RequestIcon,
   ScanIcon,
   GearIcon,
-  OnchainIcon,
+  HistoryIcon,
 } from "./dashboard/icons";
 import { BigActionButton } from "./dashboard/BigActionButton";
 import { type ToastDetail, type NetIsland, NET_ISLAND_COPY, toastTone, ToastIslandIcon, ToastCopyButton } from "./dashboard/toastIsland";
 import { SendPanel } from "./dashboard/SendPanel";
-import { HistoryPanel, ChatTxDetail } from "./dashboard/HistoryPanel";
+import { HistoryPanel, HistorySkeleton, ChatTxDetail } from "./dashboard/HistoryPanel";
 import "./Dashboard.css";
 import "../motion.css";
 
@@ -214,6 +223,14 @@ function setPersistedLastSeenMovementId(id: number): void {
 // resetLocalState.ts, so a different wallet's balance never leaks in as a
 // false "before" value.
 const LAST_SEEN_BALANCE_KEY = "btc-wallet-last-seen-balance";
+
+// The headline's size step by the number of digits (Dashboard.css, .balance-main--scale-*).
+function balanceScale(sats: number | undefined): string {
+  if (sats === undefined || sats < 100_000) return "";
+  if (sats >= 100_000_000) return " balance-main--scale-100m";
+  if (sats >= 10_000_000) return " balance-main--scale-10m";
+  return sats >= 1_000_000 ? " balance-main--scale-1m" : " balance-main--scale-100k";
+}
 
 function getPersistedLastSeenBalance(): number | null {
   const raw = localStorage.getItem(LAST_SEEN_BALANCE_KEY);
@@ -325,9 +342,7 @@ const NET_BACK_ONLINE_MS = 2_500;
 const TOAST_EXIT_MS = 250;
 
 // Motion design: the element tapped on Home and the one it grows into, per
-// morph (must match motion.css's nav-morph selectors). The QR's frame is a
-// gradient drawn with background layers, which computed style can't report,
-// so its skin is given: white fill, the gradient's dark stop as outline.
+// morph (must match motion.css's nav-morph selectors).
 // History is deliberately not here: its transition was tried and dropped.
 // Send lands on the destination field, just under the balance: morphing into
 // the form's button at the bottom flew across the whole screen (rejected).
@@ -336,7 +351,6 @@ const NAV_MORPH_ENDS: Record<NavMorph, readonly [string, string]> = {
   send: [".big-action-btn--send", ".subview .destination-row input"],
   receive: [".big-action-btn--receive", ".subview .qr-wrap"],
 };
-const QR_WRAP_SKIN = { background: "rgb(255, 255, 255)", borderColor: "rgb(138, 138, 138)" };
 
 // Lives in Dashboard (not the Receive sub-components) so a pending receive
 // keeps being watched even if the user switches to another view (home, send,
@@ -454,6 +468,8 @@ export default function Dashboard({
   // this.
   const [refreshing, setRefreshing] = useState<RefreshingSplit>(NO_REFRESHING);
   const [showSettings, setShowSettings] = useState(false);
+  // Two columns: the wallet stays on the left, what is opened shows on the right.
+  const wide = useWide();
   // Opens only once the chunk is in: showSettings swaps the whole dashboard
   // for <Settings>, so flipping it before the chunk arrives left a blank
   // screen (the Suspense fallback is null) for as long as the download took.
@@ -464,9 +480,14 @@ export default function Dashboard({
       () => setShowSettings(true),
     );
   }, []);
-  // Non-null → Settings opens straight to that section (the gift-recipient
-  // seed-backup banner jumps to "seed"). Reset on close.
-  const [settingsInitialSection, setSettingsInitialSection] = useState<"seed" | "vtxos" | undefined>(undefined);
+  // Non-null → Settings opens straight to that section. Reset on close.
+  const [settingsAt, setSettingsAt] = useState<{ section: "vtxos"; nonce: number } | null>(null);
+  // Beside the wallet Settings can be open already, on another page, or lie under the chat.
+  const openCoins = () => {
+    setChatOpen(false);
+    setSettingsAt((prev) => ({ section: "vtxos", nonce: (prev?.nonce ?? 0) + 1 }));
+    openSettings();
+  };
   // Beta, refresh engine live: the island only when something needs the
   // user (agreed): the safety stop halted refresh while a coin is under 144
   // blocks, or a refresh has been stuck for over 24 h.
@@ -551,6 +572,7 @@ export default function Dashboard({
     const prefetch = () => {
       void Settings.preload().catch(() => {});
       void QrScannerModal.preload().catch(() => {});
+      void prepareCamera();
       // Fetched now so that opening them later needs no network: a failed
       // chunk load reloads the page, which locks the wallet.
       for (const screen of [
@@ -566,6 +588,7 @@ export default function Dashboard({
       ]) {
         void screen.preload().catch(() => {});
       }
+      void warmNetworkCard();
     };
     // typeof, not `"requestIdleCallback" in window` — lib.dom.d.ts declares
     // it unconditionally present, which makes TS narrow the `in` check's
@@ -643,11 +666,16 @@ export default function Dashboard({
   // Transition: `morph` picks the element that grows into the next screen
   // (motion.css). Otherwise, or without the API, this is plain setView.
   const navigate = useCallback((next: View, morph?: NavMorph) => {
+    // Beside the wallet only one column changes: a transition would slide the whole page, wallet included.
+    if (isWide()) {
+      setView(next);
+      return;
+    }
     const ends = morph ? NAV_MORPH_ENDS[morph] : null;
     const [fromSel, toSel] = ends ? (next === "home" ? [ends[1], ends[0]] : ends) : [null, null];
     const find = (selector: string | null) => () => {
       const el = selector ? document.querySelector(selector) : null;
-      return el ? { el, override: el.matches(".qr-wrap") ? QR_WRAP_SKIN : undefined } : null;
+      return el ? { el } : null;
     };
     withViewTransition(
       () => flushSync(() => setView(next)),
@@ -677,6 +705,16 @@ export default function Dashboard({
   const [setupOpen, setSetupOpen] = useState(false);
   const setup = useSetupSteps(wallet, address, { sheetOpen: setupOpen });
   const reloadSetup = setup.reload;
+  // Settings closes in more ways than its back button: a scan, a link, or the wallet's own buttons beside it.
+  const settingsWereOpen = useRef(false);
+  useEffect(() => {
+    if (settingsWereOpen.current && !showSettings) {
+      setSettingsAt(null);
+      // Revealing the seed in Settings clears the gift-recipient flag.
+      reloadSetup();
+    }
+    settingsWereOpen.current = showSettings;
+  }, [showSettings, reloadSetup]);
   // Any open counts as the one the sheet would have made by itself, so it never comes back on its own after.
   const openSetup = useCallback(() => {
     markSetupAutoOpened(isStandalone());
@@ -738,12 +776,20 @@ export default function Dashboard({
   }, [wallet, chatOn]);
   // A gift link someone sent in the chat, being claimed into this wallet.
   const [chatGift, setChatGift] = useState<GiftLinkParams | null>(null);
+  // Opens a page for something that came from outside it (a scan, a link, a shortcut, a person). Settings and the chat
+  // go first: under them the form would not be mounted or not be seen, and a scanned payment that quick pay may send
+  // by itself would wait there until they close.
+  const showPage = useCallback((next: View) => {
+    setShowSettings(false);
+    setChatOpen(false);
+    setView(next);
+  }, []);
   // A payment-request link this session should pay: the Send form opens with
   // the destination and amount already filled in. Cleared the moment the
   // Send view is left, so coming back later is a blank form rather than a
   // stale one. The nonce remounts SendPanel (whose initial* props are read
   // once at mount) when a second request arrives while Send is already open.
-  const [sendPrefill, setSendPrefill] = useState<{ destination: string; amountSats?: number; nonce: number } | null>(
+  const [sendPrefill, setSendPrefill] = useState<{ destination?: string; amountSats?: number; nonce: number } | null>(
     null,
   );
   const prefillNonceRef = useRef(0);
@@ -752,15 +798,15 @@ export default function Dashboard({
     prefillNonceRef.current += 1;
     setSendPrefill({ ...payRequest, nonce: prefillNonceRef.current });
     setScanner(null);
-    setView("send");
+    showPage("send");
     onPayRequestConsumed?.();
-  }, [payRequest, onPayRequestConsumed]);
+  }, [payRequest, onPayRequestConsumed, showPage]);
   useEffect(() => {
     if (!shortcut) return;
     if (shortcut === "scan") setScanner("camera");
-    else setView(shortcut === "pay" ? "send" : "receive");
+    else showPage(shortcut === "pay" ? "send" : "receive");
     onShortcutConsumed?.();
-  }, [shortcut, onShortcutConsumed]);
+  }, [shortcut, onShortcutConsumed, showPage]);
   // Leaving Send drops the prefill, so returning to it later is a blank
   // form rather than one still holding somebody else's request.
   useEffect(() => {
@@ -769,6 +815,23 @@ export default function Dashboard({
       setScanned(null);
     }
   }, [view]);
+  // The ordinary Send form, prefilled: it checks the destination and shows its frozen confirm screen like for any
+  // other payment. From a chat link, a person's payment or their profile.
+  const payTo = useCallback((target: { destination: string; amountSats?: number }) => {
+    prefillNonceRef.current += 1;
+    setSendPrefill({ ...target, nonce: prefillNonceRef.current });
+    setScanner(null);
+    showPage("send");
+  }, [showPage]);
+  const openPeerChat = useCallback(
+    (peer: string) => {
+      markChatUsed();
+      void startChat(wallet);
+      setChatPeer(peer);
+      setChatOpen(true);
+    },
+    [wallet],
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   // The friendly copy in loadError itself is deliberately generic (see
   // reportLoadError's own comment) — every refresh() failure collapses to
@@ -942,7 +1005,7 @@ export default function Dashboard({
     window.addEventListener(PUSH_SUBSCRIPTION_EVENT, follow);
     return () => window.removeEventListener(PUSH_SUBSCRIPTION_EVENT, follow);
   }, [wallet]);
-  const [currency, setCurrency] = useState<FiatCurrency>(getFiatCurrency());
+  const currency = useSyncExternalStore(subscribeFiatCurrency, getFiatCurrency);
   const [pendingReceive, setPendingReceive] = useState<PendingReceive | null>(null);
   const [toast, setToast] = useState<{
     message: string;
@@ -1125,7 +1188,7 @@ export default function Dashboard({
         // The fragment holds the gift's mnemonic: decoded here, never stored or logged.
         if (!gift.ok) showToast(t("Odkaz na dárek nejde přečíst."), "danger", undefined, { quiet: true });
         else {
-          setView("home");
+          showPage("home");
           if (hasClaimedGift(gift.gift.id)) showToast(t("Tenhle dárek už je vyzvednutý"), "neutral");
           else setChatGift(gift.gift);
         }
@@ -1141,8 +1204,8 @@ export default function Dashboard({
     }
     scannedNonceRef.current += 1;
     setScanned({ raw, nonce: scannedNonceRef.current });
-    setView("send");
-  }, [showToast, t]);
+    showPage("send");
+  }, [showToast, showPage, t]);
 
   // Some of bark's chain requests for the exit went to Second's esplora
   // because the independent one didn't answer (walletWorkerGuard.ts,
@@ -1619,6 +1682,12 @@ export default function Dashboard({
     activeRunRef.current = run;
     return run;
   }, [wallet, fetchBalanceAndHistory, t, reportLoadError]);
+  // Paid, or possibly paid: the form is blank now and has to stay blank when it is mounted again (Settings takes its
+  // place). The nonce stays, a new one would remount it under the message it is showing.
+  const onSentFromForm = useCallback(() => {
+    setSendPrefill((p) => p && { nonce: p.nonce });
+    return refresh();
+  }, [refresh]);
 
   // The receive watchers below fire refresh() (sync+maintenance, real
   // network round-trips) every RECEIVE_WATCH_INTERVAL_MS regardless of which
@@ -1808,6 +1877,7 @@ export default function Dashboard({
     return () => window.clearTimeout(id);
   }, [balanceKnown, onchainPollReady]);
 
+  const refreshFee = useRefreshFeeBlocked(wallet);
   // Why the on-chain poll below runs at its fast gap: an exit or a board is running, on-chain money is there to
   // watch, or the Receive screen is open.
   const onchainWaiting =
@@ -1961,7 +2031,7 @@ export default function Dashboard({
     // boardAll() would then sweep the exit's on-chain fee budget into Ark and
     // strand it.
     if (exitNeedsOnchainFees) {
-      setBoardError(t("Probíhá nouzový exit — tyhle on-chain sats se drží na jeho poplatky a nejde je teď přesunout."));
+      setBoardError(t("Probíhá nouzový exit. Tyhle on-chain sats se drží na jeho poplatky a nejde je teď přesunout."));
       return false;
     }
     setBoarding(true);
@@ -2222,7 +2292,11 @@ export default function Dashboard({
   // closing the sheet after registering or releasing a name updates it.
   const headerName = address ? getCachedName(address) : null;
   const headerAvatarSeed = address ? (headerName?.address ?? address) : null;
-  const avatarShown = view === "home" || view === "history";
+  const headerPhoto = headerName?.photo;
+  // The unlock screen shows the same face, and has no wallet to ask.
+  useEffect(() => {
+    if (headerAvatarSeed) rememberLockFace({ seed: headerAvatarSeed, photo: headerPhoto });
+  }, [headerAvatarSeed, headerPhoto]);
   useEffect(() => {
     if (view !== "receive" || profileOpen || !address) return;
     const cached = getCachedName(address);
@@ -2418,8 +2492,8 @@ export default function Dashboard({
   // bumpBalance) so a payment-confirmed call site anywhere in this
   // component always sees the current value, not whatever it was when that
   // particular callback closure was created.
-  // The V2 Send page has no balance card either.
-  const balanceOnScreen = view !== "receive" && !(view === "send" && sendPage) && !showSettings && tabVisible;
+  // Neither do the Send page and the full history; on a big screen the wallet's column is always there.
+  const balanceOnScreen = (wide || ((view === "home" || (view === "send" && !sendPage)) && !showSettings)) && tabVisible;
   balanceOnScreenRef.current = balanceOnScreen;
   // The moment the user comes back to a screen showing the balance, reveal
   // whatever payment requestBalanceBump held back while they couldn't see
@@ -2561,13 +2635,6 @@ export default function Dashboard({
   useEffect(() => {
     if (revealedSpendable !== undefined) setPersistedLastSeenBalance(revealedSpendable);
   }, [revealedSpendable]);
-  // Money in a running unilateral exit that hasn't reached the destination
-  // yet. From the exit tracker, not balance.pendingExitSats: that one only
-  // counts coins whose exit already confirmed, and reads 0 whenever bark's
-  // exit lock is busy (try_pending_total). Coins still getting on-chain are
-  // locked by the exit (exitLocks.ts), so they are out of the headline too,
-  // and this is where they show up.
-  const exitingSats = exitOverview.liveSats;
   // Funds registered into a VTXO refresh round (manual, the V2 delegated
   // maintenance, or the SDK daemon opportunistically joining any round it
   // sees start). Neither number is added into the headline below, and one of
@@ -2603,16 +2670,9 @@ export default function Dashboard({
   // own) — step the font size down as the sats balance crosses these
   // thresholds, regardless of whether sats or fiat is the primary display
   // (a large sats balance tends to produce a similarly long fiat number).
-  const balanceScaleClass =
-    displayBalance !== undefined && displayBalance >= 100_000_000
-      ? " balance-main--scale-100m"
-      : displayBalance !== undefined && displayBalance >= 10_000_000
-        ? " balance-main--scale-10m"
-        : displayBalance !== undefined && displayBalance >= 1_000_000
-          ? " balance-main--scale-1m"
-          : displayBalance !== undefined && displayBalance >= 100_000
-            ? " balance-main--scale-100k"
-            : "";
+  const balanceScaleClass = balanceScale(displayBalance);
+  // The balance this device last showed, so the skeleton already has the headline's size.
+  const [lastSeenScaleClass] = useState(() => balanceScale(getPersistedLastSeenBalance() ?? undefined));
   const effectivePrimary = rates !== null ? balancePrimary : "sats";
   // For the small line under the balance only; everything that converts an amount keeps to `rates`.
   const lineRates = rates ?? readLastRates();
@@ -2790,548 +2850,546 @@ export default function Dashboard({
     </BodyPortal>
   ) : null;
 
-  if (showSettings) {
-    return (
-      <>
-      <Suspense fallback={null}>
-        <Settings
-          wallet={wallet}
-          initialSection={settingsInitialSection}
-          onClose={() => {
-            setShowSettings(false);
-            setSettingsInitialSection(undefined);
-            // The currency preference can only change while Settings is open;
-            // re-read it on the way back out rather than plumbing a live
-            // subscription through for something that changes this rarely.
-            setCurrency(getFiatCurrency());
-            // Revealing the seed in Settings clears the gift-recipient flag.
-            setup.reload();
-          }}
-          onReset={onResetWallet}
-          onOpenExit={() => setShowExitSheet(true)}
-          onWaitForIdleRefresh={waitForIdleRefresh}
-          giftEncryptionKey={giftEncryptionKey}
-        />
-      </Suspense>
-      {exitSheet}
-      {toastIsland}
-      </>
-    );
-  }
+  const settingsPage = showSettings ? (
+    <Suspense fallback={null}>
+      <Settings
+        wallet={wallet}
+        key={settingsAt?.nonce ?? 0}
+        initialSection={settingsAt?.section}
+        onClose={() => setShowSettings(false)}
+        onReset={onResetWallet}
+        onOpenExit={() => setShowExitSheet(true)}
+        onWaitForIdleRefresh={waitForIdleRefresh}
+        giftEncryptionKey={giftEncryptionKey}
+      />
+    </Suspense>
+  ) : null;
+
+  // On a phone Settings takes the whole screen: the wallet under it is not rendered, but the tree stays the same one,
+  // so Settings, an open sheet and a running payment survive the window crossing the two-column width.
+  const homeShown = wide || !showSettings;
+
+  // --- The line under the balance: everything that waits, most urgent first (homeStatus.ts). ---
+  const exitLine = exitHomeLine(exitTracker, t, lang, balanceHidden);
+  const exitCompletion = exitTracker.completion;
+  const setupRow = setup.steps ? setupHomeRow(setup.steps) : null;
+  const setupCount = setup.steps ? setupProgress(setup.steps) : { done: 0, total: 0 };
+  const engineLive = effectiveEngineMode() === "live";
+  const statusItems = homeStatus({
+    hold: giftRevealHold,
+    exit: {
+      live: exitLive,
+      known: exitTracker.loaded,
+      alert: exitLine.alert,
+      ready: exitLine.ready,
+      done: exitCompletion !== null && !exitCompletion.dismissed,
+      arrivedSats: exitCompletion ? completionArrivedSats(exitCompletion) : null,
+    },
+    refreshFeeBlocked: refreshFee.blocked,
+    unrefreshableSats: engineLive ? (engineSnap.status?.unrefreshableSats ?? 0) : 0,
+    spendableSats: balance?.spendableSats ?? 0,
+    onchain: onchainBalance,
+    boardMinSats,
+    exitDustSats: EXIT_DUST_SATS,
+    inRoundSats: balance?.pendingInRoundSats ?? 0,
+    needsRefreshSats: balance?.needsRefreshSats ?? 0,
+    // The engine locks the inputs of its rounds, so those are inRoundSats already.
+    scheduledSats: engineLive ? 0 : refreshingInHeadlineSats,
+    fallbackSource: !!usingFallbackChainSource,
+    setup: setupRow?.kind ?? null,
+  });
+  const homeLine = useHomeLine(
+    statusItems.length > 0,
+    !giftRevealHold && setup.steps !== null && balance !== null && onchainBalance !== null && exitTracker.loaded,
+  );
+
+  // A page that is not Home; on a big screen the right column shows the activity when nothing else is open.
+  const page: View = view === "home" ? "history" : view;
+  const activityOpen = page === "history" && !showSettings && !chatOpen;
+  const openPane = (then: () => void) => () => {
+    setChatOpen(false);
+    setShowSettings(false);
+    then();
+  };
 
   return (
-    <div className={`dashboard${view === "home" ? " has-bottom-bar" : ""}`}>
+    <div
+      className={`dashboard${wide ? " is-wide" : showSettings ? " is-settings" : view === "home" ? " has-bottom-bar" : ""}`}
+    >
       {toastIsland}
-      <header className="dashboard-header">
-        {/* The 3D mark replaces the wordmark. Two renders, one per theme
-            (dark ink on light, cream on dark); Dashboard.css shows the right one. */}
-        <span className="header-mark" onClick={handleWordmarkClick}>
-          <img className="header-mark-img header-mark-ink" src={headerMarkInk} width={47} height={37} alt="Spendrr" draggable={false} />
-          <img className="header-mark-img header-mark-cream" src={headerMarkCream} width={47} height={36} alt="" aria-hidden="true" draggable={false} />
-        </span>
-        {/* Profile as the user's own avatar, top right: the account entry people look for there. Stays on History
-            (its back button is below the header); kept mounted and faded out on Send and Receive. */}
-        <button
-          type="button"
-          className={`header-me${avatarShown ? "" : " header-me--away"}`}
-          onClick={() => setProfileOpen(true)}
-          aria-label={t("Profil")}
-          aria-haspopup="dialog"
-          inert={!avatarShown}
-        >
-          {/* The seed needs the wallet's address: until then the same skeleton as the balance. */}
-          {headerAvatarSeed ? <Avatar seed={headerAvatarSeed} photo={headerName?.photo} size={40} /> : <span className="header-me-skeleton" aria-hidden="true" />}
-        </button>
-      </header>
-      {view === "home" && (
-        <BodyPortal>
-          {/* Two actions, icon and label side by side, so the dock reads as buttons and not as tabs.
-              Home only: History has its own back button. */}
-          <div className="bottom-bar-wrap">
-            <div className="bottom-dock" role="toolbar" aria-label={t("Nabídka")}>
-              <div className="bottom-bar">
-                {chatOn && (
-                  <ChatButton
-                    className="bottom-bar-btn"
-                    caption={<span className="bottom-bar-label">{t("Zprávy")}</span>}
-                    onOpen={() => {
-                      markChatUsed();
-                      void startChat(wallet);
-                      setChatOpen(true);
-                    }}
-                    label={t("Zprávy")}
-                  />
-                )}
-                {chatOn && <span className="bottom-bar-sep" aria-hidden="true" />}
-                <button className="bottom-bar-btn bottom-bar-gear" onClick={openSettings} aria-haspopup="dialog">
-                  <span className="cht-btn-icon">
-                    <GearIcon />
-                  </span>
-                  <span className="bottom-bar-label">{t("Nastavení")}</span>
-                </button>
-              </div>
-              {/* Beside the pill, not in it: the pill goes somewhere, this does something. */}
-              <button className="bottom-lock" onClick={onLock} aria-label={t("Zamknout")} title={t("Zamknout")}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
-                  <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </BodyPortal>
-      )}
-
-      {usingFallbackChainSource && (
-        <div className="banner banner-warning">
-          <WarningIcon />
-          <span>
-            {t(
-              "ark.second.tech byl při odemykání nedosažitelný — appka teď pro tuhle relaci používá záložní zdroj dat mempool.space. Příště se zkusí připojit normálně.",
-            )}
-          </span>
-        </div>
-      )}
-
-      {view !== "receive" && !(view === "send" && sendPage) && (
-        <div
-          className="balance-card"
-          onPointerDown={handleBalancePointerDown}
-          onPointerUp={handleBalancePointerUp}
-        >
-          <div key={balanceHidden ? "hidden" : "visible"} className={`balance-swipe-content balance-slide-${swipeDir}`}>
-            {displayBalance !== undefined && !waitingForFiatRate ? (
-              <>
-                <div
-                  key={`primary-${effectivePrimary}`}
-                  className={`balance-main${showBalanceEnter ? " balance-enter" : showBalanceSwap ? " balance-primary-swap" : ""}${showBalanceBump ? " balance-bump" : ""}${balanceScaleClass}`}
-                >
-                  {balanceHidden ? (
-                    <span className="balance-value balance-dots" aria-label={t("Zůstatek skrytý, přejeď pro zobrazení")}>
-                      • • • • • • •
-                    </span>
-                  ) : effectivePrimary === "fiat" && rates !== null ? (
-                    <span className="balance-value">
-                      <RollingDigits
-                        text={formatFiat(satsToFiat(displayBalance, rates[currency]), currency)}
-                        animate={showBalanceBump}
-                        direction={bumpDirection}
-                      />
-                    </span>
-                  ) : (
-                    <>
-                      <span className="balance-value">
-                        <RollingDigits
-                          text={displayBalance.toLocaleString(localeFor(lang))}
-                          animate={showBalanceBump}
-                          direction={bumpDirection}
-                        />
-                      </span>
-                      <span className="balance-unit">sats</span>
-                    </>
-                  )}
-                </div>
-                {lineRates !== null && (
-                  <div
-                    key={`secondary-${effectivePrimary}`}
-                    className={`balance-fiat${showBalanceEnter ? " balance-enter-fiat" : showBalanceSwap ? " balance-secondary-swap" : ""}${showBalanceBump ? " balance-bump" : ""}`}
-                  >
-                    {balanceHidden ? (
-                      "• • •"
-                    ) : (
-                      <RollingDigits
-                        text={
-                          effectivePrimary === "fiat"
-                            ? `${displayBalance.toLocaleString(localeFor(lang))} sats`
-                            : `≈ ${formatFiat(satsToFiat(displayBalance, lineRates[currency]), currency)}`
-                        }
-                        animate={showBalanceBump}
-                        direction={bumpDirection}
+      {/* The wallet itself. On a phone both columns are display: contents, one page at a time. */}
+      <div className="home-pane">
+        {homeShown && (
+          <>
+          {/* Home's own header; every page under it has PageHeader. Hidden, not unmounted, so the avatar does not load again. */}
+          <header className="dashboard-header" hidden={!wide && view !== "home"}>
+            {/* The 3D mark replaces the wordmark. Two renders, one per theme
+                (dark ink on light, cream on dark); Dashboard.css shows the right one. */}
+            <span className="header-mark" onClick={handleWordmarkClick}>
+              <img className="header-mark-img header-mark-ink" src={headerMarkInk} width={47} height={37} alt="Spendrr" draggable={false} />
+              <img className="header-mark-img header-mark-cream" src={headerMarkCream} width={47} height={36} alt="" aria-hidden="true" draggable={false} />
+            </span>
+            {/* Profile as the user's own avatar, top right: the account entry people look for there. */}
+            <button
+              type="button"
+              className="header-me"
+              onClick={() => setProfileOpen(true)}
+              aria-label={t("Profil")}
+              aria-haspopup="dialog"
+            >
+              {/* The seed needs the wallet's address: until then the same skeleton as the balance. */}
+              {headerAvatarSeed ? <Avatar seed={headerAvatarSeed} photo={headerPhoto} size={40} /> : <span className="header-me-skeleton" aria-hidden="true" />}
+            </button>
+          </header>
+          {view === "home" && !wide && (
+            <BodyPortal>
+              {/* Two actions, icon and label side by side, so the dock reads as buttons and not as tabs.
+                  Home only: History has its own back button. */}
+              <div className="bottom-bar-wrap">
+                <div className="bottom-dock" role="toolbar" aria-label={t("Nabídka")}>
+                  <div className="bottom-bar">
+                    {chatOn && (
+                      <ChatButton
+                        className="bottom-bar-btn"
+                        caption={<span className="bottom-bar-label">{t("Zprávy")}</span>}
+                        onOpen={() => {
+                          markChatUsed();
+                          void startChat(wallet);
+                          setChatOpen(true);
+                        }}
+                        label={t("Zprávy")}
                       />
                     )}
+                    {chatOn && <span className="bottom-bar-sep" aria-hidden="true" />}
+                    <button className="bottom-bar-btn bottom-bar-gear" onClick={openSettings} aria-haspopup="dialog">
+                      <span className="cht-btn-icon">
+                        <GearIcon />
+                      </span>
+                      <span className="bottom-bar-label">{t("Nastavení")}</span>
+                    </button>
                   </div>
-                )}
-                {/* displayBalance excludes exitingSats (see its own comment
-                    above), so funds moved into a unilateral exit simply
-                    vanish from the headline number — and an exit runs for
-                    days or weeks, during which the wallet truthfully but
-                    alarmingly reads near zero. The exit toast further down
-                    says an exit is running, but only while `view` is home
-                    and only as a separate notice; the number itself needs
-                    to account for its own drop. */}
-                {!balanceHidden && exitingSats > 0 && (
-                  <div className="balance-exit-note">
-                    {tf(t("+ {amount} sats v nouzovém exitu"), {
-                      amount: exitingSats.toLocaleString(localeFor(lang)),
-                    })}
-                  </div>
-                )}
-                {/* The locked inputs of a refresh round ARE in the headline
-                    (headlineSats: bark 0.8 counts them once, in
-                    pendingInRoundSats), so the number does not drop for the
-                    round. They cannot be paid with until it ends, which is
-                    what this says. */}
-                {!balanceHidden && (balance?.pendingInRoundSats ?? 0) > 0 && (
-                  <div className="balance-exit-note">
-                    {tf(t("z toho {amount} sats v obnově"), {
-                      amount: (balance?.pendingInRoundSats ?? 0).toLocaleString(localeFor(lang)),
-                    })}
-                  </div>
-                )}
-                {/* bark 0.8 keeps expired coins and coins at the server's max
-                    exit depth out of spendableSats (needsRefreshSats): they
-                    cannot be sent out-of-round until a refresh, but are still
-                    the user's, so they are named here instead of vanishing
-                    from the headline. Disjoint from every other field. */}
-                {!balanceHidden && (balance?.needsRefreshSats ?? 0) > 0 && (
-                  <div className="balance-exit-note">
-                    {tf(t("+ {amount} sats čeká na obnovu"), {
-                      amount: (balance?.needsRefreshSats ?? 0).toLocaleString(localeFor(lang)),
-                    })}
-                  </div>
-                )}
-                {/* Beta, refresh engine live: coins the engine keeps out of
-                    every refresh (quarantine, or over the server's max
-                    amount). An "unknown" quarantined one and an over-cap one
-                    are still in the number above; a "spent" one is not.
-                    Either way the user should know, not find out at expiry
-                    (audit 2026-09-26). Details in Settings → VTXO mince. */}
-                {!balanceHidden && effectiveEngineMode() === "live" && (engineSnap.status?.unrefreshableSats ?? 0) > 0 && (
-                  <div className="balance-exit-note">
-                    {tf(t("{amount} sats nejde obnovit"), {
-                      amount: (engineSnap.status?.unrefreshableSats ?? 0).toLocaleString(localeFor(lang)),
-                    })}
-                  </div>
-                )}
-                {/* The delegated half: these coins ARE inside the number
-                    above (their VTXOs are still Spendable), so this says
-                    "of which", never "+". Still worth showing, because a
-                    refresh round will consume them and a send competing
-                    with it can fail. Not with the engine live: its locked
-                    inputs are the note above. */}
-                {!balanceHidden && effectiveEngineMode() !== "live" && refreshingInHeadlineSats > 0 && (
-                  <div className="balance-exit-note">
-                    {tf(t("z toho {amount} sats je v obnově VTXO"), {
-                      amount: refreshingInHeadlineSats.toLocaleString(localeFor(lang)),
-                    })}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="balance-main">
-                <span className="balance-skeleton" aria-label={t("Načítám zůstatek")} />
+                  {/* Beside the pill, not in it: the pill goes somewhere, this does something. */}
+                  <button className="bottom-lock" onClick={onLock} aria-label={t("Zamknout")} title={t("Zamknout")}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+                      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+                    </svg>
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
-      )}
+            </BodyPortal>
+          )}
 
-      {/* Not while paying or receiving: the V2 Send page is a task of its own, like Receive. */}
-      {setup.steps && !giftRevealHold && view !== "receive" && !(view === "send" && sendPage) && (
-        <SetupRow steps={setup.steps} onOpen={openSetup} onBackup={startSeedBackup} />
-      )}
-      {netIsland && !toast && (
-        <BodyPortal>
-          <div className="toast-island-wrap">
+          {(wide || view === "home" || (view === "send" && !sendPage)) && (
             <div
-              className={`toast-island toast-island--net toast-island--${NET_ISLAND_COPY[netIsland.kind].tone === "online" ? "online" : "offline"}${netIsland.closing ? " toast-island--closing" : ""}`}
-              role="status"
-              {...swipeAway(() => {
-                netTimersRef.current.forEach((id) => window.clearTimeout(id));
-                netTimersRef.current = [];
-                setNetIsland(null);
-              })}
+              className={`balance-card${homeLine || !(wide || view === "home") ? "" : " is-alone"}`}
+              onPointerDown={handleBalancePointerDown}
+              onPointerUp={handleBalancePointerUp}
             >
-              <span className="toast-island-icon" aria-hidden="true">
-                <ToastIslandIcon tone={NET_ISLAND_COPY[netIsland.kind].tone} />
-              </span>
-              {/* Keyed so the text fades in again when offline turns into
-                  online, instead of just swapping in place. */}
-              <span className="toast-island-text" key={netIsland.kind}>
-                <span className="toast-island-headline">{t(NET_ISLAND_COPY[netIsland.kind].headline)}</span>
-                <span className="toast-island-title">{t(NET_ISLAND_COPY[netIsland.kind].title)}</span>
-              </span>
+              <div key={balanceHidden ? "hidden" : "visible"} className={`balance-swipe-content balance-slide-${swipeDir}`}>
+                {displayBalance !== undefined && !waitingForFiatRate ? (
+                  <>
+                    <div
+                      key={`primary-${effectivePrimary}`}
+                      className={`balance-main${showBalanceEnter ? " balance-enter" : showBalanceSwap ? " balance-primary-swap" : ""}${showBalanceBump ? " balance-bump" : ""}${balanceScaleClass}`}
+                    >
+                      {balanceHidden ? (
+                        <span className="balance-value balance-dots" aria-label={t("Zůstatek skrytý, přejeď pro zobrazení")}>
+                          • • • • • • •
+                        </span>
+                      ) : effectivePrimary === "fiat" && rates !== null ? (
+                        <span className="balance-value">
+                          <RollingDigits
+                            // Another currency is another number, not a roll from the last one.
+                            key={currency}
+                            text={formatFiat(satsToFiat(displayBalance, rates[currency]), currency)}
+                            animate={showBalanceBump}
+                            direction={bumpDirection}
+                          />
+                        </span>
+                      ) : (
+                        <>
+                          <span className="balance-value">
+                            <RollingDigits
+                              text={displayBalance.toLocaleString(localeFor(lang))}
+                              animate={showBalanceBump}
+                              direction={bumpDirection}
+                            />
+                          </span>
+                          <span className="balance-unit">sats</span>
+                        </>
+                      )}
+                    </div>
+                    {/* Its place is kept while there is no price, so nothing below moves when one arrives. */}
+                    {lineRates === null && <div className="balance-fiat-space" aria-hidden="true" />}
+                    {lineRates !== null && (
+                      <div
+                        key={`secondary-${effectivePrimary}`}
+                        className={`balance-fiat${showBalanceEnter ? " balance-enter-fiat" : showBalanceSwap ? " balance-secondary-swap" : ""}${showBalanceBump ? " balance-bump" : ""}`}
+                      >
+                        {balanceHidden ? (
+                          "• • •"
+                        ) : (
+                          <RollingDigits
+                            key={currency}
+                            text={
+                              effectivePrimary === "fiat"
+                                ? `${displayBalance.toLocaleString(localeFor(lang))} sats`
+                                : `≈ ${formatFiat(satsToFiat(displayBalance, lineRates[currency]), currency)}`
+                            }
+                            animate={showBalanceBump}
+                            direction={bumpDirection}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className={`balance-main${lastSeenScaleClass}`}>
+                      <span className="balance-skeleton" aria-label={t("Načítám zůstatek")} />
+                    </div>
+                    <div className="balance-fiat-space" aria-hidden="true" />
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        </BodyPortal>
-      )}
-      {engineAttention && !toast && !netIsland && !loadError && view === "home" && (
-        <BodyPortal>
-          <div className="toast-island-wrap">
-            <button
-              type="button"
-              className="toast-island toast-island--danger"
-              onClick={() => {
-                setSettingsInitialSection("vtxos");
-                openSettings();
+          )}
+
+          {(wide || view === "home") && (
+            <HomeStatus
+              items={statusItems}
+              copy={{
+                exitLine: exitLine.line,
+            exitSide: exitLine.side,
+                exitReady: exitLine.ready,
+                exitNeedsFees: exitNeedsOnchainFees,
+                refreshFeeLine: refreshFeeWarningText(refreshFee.expiresInBlocks, lang, t),
+                boardMinSats,
+                setupDone: setupCount.done,
+                setupTotal: setupCount.total,
               }}
-            >
-              <span className="toast-island-icon" aria-hidden="true">
-                <ToastIslandIcon tone="danger" />
-              </span>
-              <span className="toast-island-message">
-                {engineAttention === "stuck"
-                  ? t("Obnova mincí trvá přes 24 hodin. Klepni pro podrobnosti.")
-                  : engineAttention === "unrefreshable-urgent"
-                    ? t("Část mincí nejde obnovit a brzy vyprší. Klepni pro podrobnosti.")
-                    : t("Obnova mincí se zastavila a mince brzy vyprší. Klepni pro podrobnosti.")}
-              </span>
-            </button>
-          </div>
-        </BodyPortal>
-      )}
-      {loadError && !toast && !netIsland && (
-        <BodyPortal>
-          <div className="toast-island-wrap">
-            <div
-              className="toast-island toast-island--danger"
-              role="status"
-              {...swipeAway(() => {
-                setLoadError(null);
-                setLoadErrorDetail(null);
-              })}
-            >
-              <span className="toast-island-icon" aria-hidden="true">
-                <ToastIslandIcon tone="danger" />
-              </span>
-              <span className="toast-island-message">{loadError}</span>
-              {loadErrorDetail && (
-                <ToastCopyButton raw={loadErrorDetail} copied={toastRawCopied} onCopy={copyToastRaw} />
-              )}
-            </div>
-          </div>
-        </BodyPortal>
-      )}
-
-      {/* Deliberately not a toast (fixed, in the same top spot the transient
-          success/error toasts use) — this one is sticky,
-          not auto-dismissing, and needs room for a button, so it's laid out
-          inline instead of floating: stacking two fixed-position toasts at
-          the same coordinates would just overlap. Stays up for as long as
-          there's boardable onchain balance, since the whole point is that
-          this money is otherwise invisible/unspendable until the user
-          explicitly acts on it. Home-only, by explicit request — it used to
-          show regardless of `view`, but on Send/History/Receive it just sat
-          above unrelated content (and on Receive's Onchain tab duplicated
-          that tab's own one-time info banner). */}
-      {/* While an unilateral exit runs, neither notice shows: the exit card
-          below carries the on-chain amount as one line (agreed with the user
-          2026-09-28, two stacked cards looked bad), and moving the money into
-          Ark is offered only from the exit sheet, behind a warning
-          (BoardSheet). While the exit still needs fees it isn't offered at all:
-          boardAll() moves *all* confirmed on-chain funds and would strand it. */}
-      {/* Before the tracker's first read the card can't show yet (it needs
-          bark's view): if the last session's hint says an exit runs, the
-          amount shows here meanwhile, without the button. */}
-      {view === "home" && !exitTracker.loaded && exitLive && onchainBalance && onchainBalance.confirmedSats > 0 && (
-        <div className="onchain-receive-toast onchain-receive-toast--pending" role="status">
-          <OnchainIcon />
-          <span>
-            {tf(t("On-chain na poplatky: {amount}"), {
-              amount: `${onchainBalance.confirmedSats.toLocaleString(localeFor(lang))} sats`,
-            })}
-          </span>
-        </div>
-      )}
-      {view === "home" &&
-        !exitLive &&
-        onchainBalance &&
-        onchainBalance.confirmedSats > 0 &&
-        (boardMinSats === null || onchainBalance.confirmedSats >= boardMinSats ? (
-          <div className="onchain-receive-toast" role="status">
-            <OnchainIcon />
-            <span>
-              {tf(t("Příchozí onchain platba: {amount} sats"), {
-                amount: onchainBalance.confirmedSats.toLocaleString(localeFor(lang)),
-              })}
-            </span>
-            <button type="button" className="small" onClick={() => setShowBoardConfirm(true)}>
-              {t("Přijmout")}
-            </button>
-          </div>
-        ) : (
-          <div className="onchain-receive-toast onchain-receive-toast--pending" role="status">
-            <OnchainIcon />
-            <span>
-              {tf(t("Příchozí onchain platba: {amount} sats · pod minimem pro přesun ({min} sats), čeká se na doplnění"), {
-                amount: onchainBalance.confirmedSats.toLocaleString(localeFor(lang)),
-                min: boardMinSats.toLocaleString(localeFor(lang)),
-              })}
-            </span>
-          </div>
-        ))}
-      {/* Informational only, no action — an unconfirmed UTXO can't be
-          boarded (boardAll() only moves confirmed funds), so unlike the
-          notice above this one never gets a button. Stacks independently
-          of it: a wallet can have both confirmed funds still waiting to be
-          boarded *and* a newer, still-unconfirmed payment at the same
-          time — they're different money. Also Home-only, see above. */}
-      {view === "home" && !exitLive && onchainBalance && onchainBalance.pendingSats > 0 && (
-        <div className="onchain-receive-toast onchain-receive-toast--pending" role="status">
-          <OnchainIcon />
-          <span>
-            {tf(t("Nepotvrzená onchain platba: {amount} sats · čeká na potvrzení"), {
-              amount: onchainBalance.pendingSats.toLocaleString(localeFor(lang)),
-            })}
-          </span>
-        </div>
-      )}
-
-      {view === "home" && <RefreshFeeWarning wallet={wallet} onExit={() => setShowExitSheet(true)} />}
-
-      {view === "home" && (
-        <ExitHomeCard
-          tracker={exitTracker}
-          outsideSats={balance ? balance.spendableSats : 0}
-          onchain={onchainBalance}
-          onOpen={() => setShowExitSheet(true)}
-        />
-      )}
-
-      {view === "home" ? (
-        <>
-          <nav className="big-actions">
-            <BigActionButton
-              kind="receive"
-              label={t("Přijmout")}
-              icon={<ReceiveArrowIcon />}
-              onClick={() => navigate("receive", "receive")}
-              menu={receiveMenu}
+              actions={{
+                onExit: () => setShowExitSheet(true),
+                onBoard: () => setShowBoardConfirm(true),
+                onBackup: startSeedBackup,
+                onSetup: openSetup,
+                onCoins: openCoins,
+              }}
+              hidden={balanceHidden}
             />
-            <button
-              type="button"
-              className="big-action-scan"
-              // The sheet opens over Home in the same render; no Send form behind it.
-              onClick={() => setScanner("camera")}
-              aria-label={t("Naskenovat QR kód")}
-            >
-              <ScanIcon />
-            </button>
-            <BigActionButton
-              kind="send"
-              label={t("Odeslat")}
-              icon={<SendArrowIcon />}
-              // The V2 page has no destination field to grow into: a morph with no
-              // target is dropped whole, so it slides like Receive instead.
-              onClick={() => navigate("send", sendPage ? undefined : "send")}
-              menu={sendMenu}
-            />
-          </nav>
-
-          {/* Passive "tap two phones together to pay" — only while Home is
-              actually showing (per its own design: it should never listen
-              from Settings, History, etc.), and only once both the v2 beta
-              toggle and this feature's own Settings switch are on. Reads
-              isBumpPayEnabled() directly rather than via a reactive hook —
-              the only place that value changes is Settings, and returning
-              from Settings back to Home already re-renders Dashboard, so a
-              plain read here is enough to pick that up. */}
-          {designVersion === "v2" && isBumpPayEnabled() && address && (
-            <Suspense fallback={null}>
-              <BumpOverlay
-                wallet={wallet}
-                myAddress={address}
-                spendable={spendable}
-                rates={rates}
-                currency={currency}
-                onSent={refresh}
-                onSentBump={requestBalanceBump}
-                onCriticalOpChange={onCriticalOpChange}
-                paused={chatOpen}
-              />
-            </Suspense>
           )}
-
-          <div className="recent-activity">
-            <div className="recent-activity-header">
-              <h2>{t("Nedávná aktivita")}</h2>
-              {!giftRevealHold && visibleHistory.length > RECENT_HISTORY_LIMIT && (
-                <button type="button" className="link-btn" onClick={() => setView("history")}>
-                  {t("Zobrazit vše")}
+          {netIsland && !toast && (
+            <BodyPortal>
+              <div className="toast-island-wrap">
+                <div
+                  className={`toast-island toast-island--net toast-island--${NET_ISLAND_COPY[netIsland.kind].tone === "online" ? "online" : "offline"}${netIsland.closing ? " toast-island--closing" : ""}`}
+                  role="status"
+                  {...swipeAway(() => {
+                    netTimersRef.current.forEach((id) => window.clearTimeout(id));
+                    netTimersRef.current = [];
+                    setNetIsland(null);
+                  })}
+                >
+                  <span className="toast-island-icon" aria-hidden="true">
+                    <ToastIslandIcon tone={NET_ISLAND_COPY[netIsland.kind].tone} />
+                  </span>
+                  {/* Keyed so the text fades in again when offline turns into
+                      online, instead of just swapping in place. */}
+                  <span className="toast-island-text" key={netIsland.kind}>
+                    <span className="toast-island-headline">{t(NET_ISLAND_COPY[netIsland.kind].headline)}</span>
+                    <span className="toast-island-title">{t(NET_ISLAND_COPY[netIsland.kind].title)}</span>
+                  </span>
+                </div>
+              </div>
+            </BodyPortal>
+          )}
+          {engineAttention && !toast && !netIsland && !loadError && view === "home" && (
+            <BodyPortal>
+              <div className="toast-island-wrap">
+                <button
+                  type="button"
+                  className="toast-island toast-island--danger"
+                  onClick={openCoins}
+                >
+                  <span className="toast-island-icon" aria-hidden="true">
+                    <ToastIslandIcon tone="danger" />
+                  </span>
+                  <span className="toast-island-message">
+                    {engineAttention === "stuck"
+                      ? t("Obnova mincí trvá přes 24 hodin. Klepni pro podrobnosti.")
+                      : engineAttention === "unrefreshable-urgent"
+                        ? t("Část mincí nejde obnovit a brzy vyprší. Klepni pro podrobnosti.")
+                        : t("Obnova mincí se zastavila a mince brzy vyprší. Klepni pro podrobnosti.")}
+                  </span>
                 </button>
-              )}
-            </div>
-            <HistoryPanel
-              history={giftRevealHold ? [] : visibleHistory.slice(0, RECENT_HISTORY_LIMIT)}
-              currency={currency}
-              balanceHidden={balanceHidden}
-              wallet={wallet}
-              stagger="first-load"
-            />
-          </div>
-
-        </>
-      ) : (
-        <div
-          className={`subview${view === "receive" || (view === "send" && sendPage) ? " subview--no-balance" : ""}${receiveDissolving ? " subview--dissolving" : ""}`}
-        >
-          {/* The V2 Send page has its own back link: its amount step goes back a step first. */}
-          {!(view === "send" && sendPage) && (
-            <button
-              type="button"
-              className="subview-back"
-              // History opens and closes without a transition (tried, dropped).
-              onClick={() => (view === "history" ? setView("home") : navigate("home", view))}
-            >
-              <BackIcon />
-              {t("Zpět")}
-            </button>
+              </div>
+            </BodyPortal>
           )}
-          <div key={`${view}:${sendPrefill?.nonce ?? 0}`} className="panel-transition">
-            {view === "receive" && (
-              <ReceiveScreen
-                wallet={wallet}
-                format={receiveMode}
-                onFormatChange={setReceiveMode}
-                lnName={myName?.lnAddress ? myName.name : null}
-                lnServiceOk={lnServiceOk}
-                onSetupAddress={() => setProfileOpen(true)}
-                address={address}
-                addressError={addressError !== null ? describeError(new Error(addressError), t, lang).text : null}
-                onchainAddress={onchainAddress}
-                onRequestOnchainAddress={requestOnchainAddress}
-                invoice={pendingReceive?.kind === "lightning" ? pendingReceive : null}
-                onInvoiceCreated={startLightningWatch}
-                onCancelInvoice={cancelLightningWatch}
-                rates={rates}
-                currency={currency}
-                onQrCopied={() => showToast(t("Zkopírováno do schránky"), "neutral")}
-                dissolving={receiveDissolving}
-              />
-            )}
-            {view === "send" && (
-              <SendPanel
-                wallet={wallet}
-                onSent={refresh}
-                spendable={spendable}
-                inRoundSats={balance?.pendingInRoundSats ?? 0}
-                rates={rates}
-                currency={currency}
-                onSentToast={showToast}
-                onSentBump={requestBalanceBump}
-                onOpenScanner={() => setScanner("source")}
-                scanned={scanned}
-                onScannedConsumed={() => setScanned(null)}
-                onSendComplete={motionOn ? () => navigate("home") : undefined}
-                onCriticalOpChange={onCriticalOpChange}
-                initialDestination={sendPrefill?.destination}
-                initialAmountSats={sendPrefill?.amountSats}
-                onLnurlAuth={setLnurlAuth}
-                onExit={() => navigate("home")}
-              />
-            )}
-            {view === "history" && (
-              <HistoryPanel
-                history={visibleHistory}
-                currency={currency}
-                balanceHidden={balanceHidden}
-                wallet={wallet}
-                groupByDate
-              />
-            )}
-          </div>
-        </div>
-      )}
+          {loadError && !toast && !netIsland && (
+            <BodyPortal>
+              <div className="toast-island-wrap">
+                <div
+                  className="toast-island toast-island--danger"
+                  role="status"
+                  {...swipeAway(() => {
+                    setLoadError(null);
+                    setLoadErrorDetail(null);
+                  })}
+                >
+                  <span className="toast-island-icon" aria-hidden="true">
+                    <ToastIslandIcon tone="danger" />
+                  </span>
+                  <span className="toast-island-message">{loadError}</span>
+                  {loadErrorDetail && (
+                    <ToastCopyButton raw={loadErrorDetail} copied={toastRawCopied} onCopy={copyToastRaw} />
+                  )}
+                </div>
+              </div>
+            </BodyPortal>
+          )}
+
+          {(wide || view === "home") && (
+            <>
+              <nav className="big-actions">
+                <BigActionButton
+                  kind="receive"
+                  label={t("Přijmout")}
+                  icon={<ReceiveArrowIcon />}
+                  onClick={openPane(() => navigate("receive", "receive"))}
+                  menu={receiveMenu}
+                />
+                <button
+                  type="button"
+                  className="big-action-scan"
+                  // The sheet opens over Home in the same render; no Send form behind it.
+                  onPointerDown={startCameraEarly}
+                  onPointerCancel={cancelEarlyCamera}
+                  onClick={() => setScanner("camera")}
+                  aria-label={t("Naskenovat QR kód")}
+                >
+                  <ScanIcon />
+                </button>
+                <BigActionButton
+                  kind="send"
+                  label={t("Odeslat")}
+                  icon={<SendArrowIcon />}
+                  // The V2 page has no destination field to grow into: a morph with no
+                  // target is dropped whole, so it slides like Receive instead.
+                  onClick={openPane(() => navigate("send", sendPage ? undefined : "send"))}
+                  menu={sendMenu}
+                />
+              </nav>
+
+              {/* Passive "tap two phones together to pay" — only while Home is
+                  actually showing (per its own design: it should never listen
+                  from Settings, History, etc.), and only once both the v2 beta
+                  toggle and this feature's own Settings switch are on. Reads
+                  isBumpPayEnabled() directly rather than via a reactive hook —
+                  the only place that value changes is Settings, and returning
+                  from Settings back to Home already re-renders Dashboard, so a
+                  plain read here is enough to pick that up. */}
+              {designVersion === "v2" && isBumpPayEnabled() && address && (
+                <Suspense fallback={null}>
+                  <BumpOverlay
+                    wallet={wallet}
+                    myAddress={address}
+                    spendable={spendable}
+                    rates={rates}
+                    currency={currency}
+                    onSent={refresh}
+                    onSentBump={requestBalanceBump}
+                    onCriticalOpChange={onCriticalOpChange}
+                    // On a big screen the wallet stays beside what is open: it only listens while nothing is.
+                paused={chatOpen || showSettings || view !== "home"}
+                  />
+                </Suspense>
+              )}
+
+              {wide ? (
+                <nav className="home-side" aria-label={t("Nabídka")}>
+                  <button
+                    type="button"
+                    className={`home-side-btn${activityOpen ? " is-on" : ""}`}
+                    aria-current={activityOpen ? "page" : undefined}
+                    onClick={openPane(() => setView("home"))}
+                  >
+                    <HistoryIcon />
+                    <span>{t("Aktivita")}</span>
+                  </button>
+                  {chatOn && (
+                    <ChatButton
+                      className={`home-side-btn${chatOpen ? " is-on" : ""}`}
+                      current={chatOpen}
+                      caption={<span>{t("Zprávy")}</span>}
+                      onOpen={() => {
+                        markChatUsed();
+                        void startChat(wallet);
+                        setChatPeer(null);
+                        setChatOpen(true);
+                      }}
+                      label={t("Zprávy")}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className={`home-side-btn${showSettings && !chatOpen ? " is-on" : ""}`}
+                    aria-current={showSettings && !chatOpen ? "page" : undefined}
+                    onClick={() => {
+                      setChatOpen(false);
+                      openSettings();
+                    }}
+                  >
+                    <GearIcon />
+                    <span>{t("Nastavení")}</span>
+                  </button>
+                  <button type="button" className="home-side-btn" onClick={onLock}>
+                    <LockIcon />
+                    <span>{t("Zamknout")}</span>
+                  </button>
+                </nav>
+              ) : (
+                <div className="recent-activity">
+                  <div className="recent-activity-header">
+                    <h2>{t("Nedávná aktivita")}</h2>
+                    {!giftRevealHold && visibleHistory.length > RECENT_HISTORY_LIMIT && (
+                      <button type="button" className="link-btn" onClick={() => setView("history")}>
+                        {t("Zobrazit vše")}
+                      </button>
+                    )}
+                  </div>
+                  {/* Before the first read an empty list would say "nothing yet" about a wallet that has a history. */}
+                  {!historyLoaded && <HistorySkeleton />}
+                  {historyLoaded && <HistoryPanel
+                    history={giftRevealHold ? [] : visibleHistory.slice(0, RECENT_HISTORY_LIMIT)}
+                    currency={currency}
+                    balanceHidden={balanceHidden}
+                    wallet={wallet}
+                    stagger="first-load"
+                    onMessage={chatOn ? openPeerChat : undefined}
+                    onPay={payTo}
+                  />}
+                </div>
+              )}
+            </>
+          )}
+          </>
+        )}
+      </div>
+      {/* Always there, so what is open in it survives the window changing size. */}
+      <div className="page-pane">
+        {(wide || showSettings || view !== "home") &&
+          (settingsPage ?? (
+            // Keyed: on a big screen this is what scrolls, and a page starts at its top.
+            <div key={page} className={`subview${receiveDissolving ? " subview--dissolving" : ""}`}>
+              {/* The Send page has its own header: its amount step goes back a step first. */}
+              {!(view === "send" && sendPage) && (
+                <PageHeader
+                  title={page === "send" ? t("Odeslat") : page === "receive" ? t("Přijmout") : t("Aktivita")}
+                  // History opens and closes without a transition (tried, dropped).
+                  onBack={view === "home" ? undefined : () => (view === "history" ? setView("home") : navigate("home", view))}
+                />
+              )}
+              <div key={`${page}:${sendPrefill?.nonce ?? 0}`} className="panel-transition">
+                {page === "receive" && (
+                  <ReceiveScreen
+                    wallet={wallet}
+                    format={receiveMode}
+                    onFormatChange={setReceiveMode}
+                    lnName={myName?.lnAddress ? myName.name : null}
+                    lnServiceOk={lnServiceOk}
+                    onSetupAddress={() => setProfileOpen(true)}
+                    address={address}
+                    addressError={addressError !== null ? describeError(new Error(addressError), t, lang).text : null}
+                    onchainAddress={onchainAddress}
+                    onRequestOnchainAddress={requestOnchainAddress}
+                    invoice={pendingReceive?.kind === "lightning" ? pendingReceive : null}
+                    onInvoiceCreated={startLightningWatch}
+                    onCancelInvoice={cancelLightningWatch}
+                    rates={rates}
+                    currency={currency}
+                    onQrCopied={() => showToast(t("Zkopírováno do schránky"), "neutral")}
+                    dissolving={receiveDissolving}
+                  />
+                )}
+                {view === "send" && (
+                  <SendPanel
+                    wallet={wallet}
+                    onSent={onSentFromForm}
+                    spendable={spendable}
+                    inRoundSats={balance?.pendingInRoundSats ?? 0}
+                    rates={rates}
+                    currency={currency}
+                    onSentToast={showToast}
+                    onSentBump={requestBalanceBump}
+                    onOpenScanner={() => setScanner("source")}
+                    scanned={scanned}
+                    onScannedConsumed={() => setScanned(null)}
+                    onSendComplete={motionOn ? () => navigate("home") : undefined}
+                    onCriticalOpChange={onCriticalOpChange}
+                    initialDestination={sendPrefill?.destination}
+                    initialAmountSats={sendPrefill?.amountSats}
+                    onLnurlAuth={setLnurlAuth}
+                    onExit={() => navigate("home")}
+                  />
+                )}
+                {page === "history" && !historyLoaded && <HistorySkeleton />}
+                {page === "history" && historyLoaded && (
+                  <HistoryPanel
+                    history={giftRevealHold ? [] : visibleHistory}
+                    currency={currency}
+                    balanceHidden={balanceHidden}
+                    wallet={wallet}
+                    groupByDate
+                    onMessage={chatOn ? openPeerChat : undefined}
+                    onPay={payTo}
+                  />
+                )}
+              </div>
+            </div>
+          ))}
+        {chatOpen && chatOn && (
+          <Suspense fallback={null}>
+            <ChatPanel
+              wallet={wallet}
+              initialPeer={chatPeer}
+              initialScheduleId={chatScheduleId}
+              history={history}
+              spendable={spendable}
+              rates={rates}
+              currency={currency}
+              onClose={() => {
+                setChatOpen(false);
+                setChatPeer(null);
+                setChatScheduleId(null);
+              }}
+              onOpenProfile={() => {
+                setChatOpen(false);
+                setProfileOpen(true);
+              }}
+              onPaid={() => void refresh()}
+              onCriticalOpChange={onCriticalOpChange}
+              onPayDestination={payTo}
+              beside={wide}
+              onClaimGift={(gift) => {
+                setChatOpen(false);
+                if (!hasClaimedGift(gift.id)) setChatGift(gift);
+              }}
+              renderMovement={(m, close) => (
+                <ChatTxDetail
+                  movement={m}
+                  history={history}
+                  currency={currency}
+                  balanceHidden={balanceHidden}
+                  wallet={wallet}
+                  onPay={payTo}
+                  onClose={close}
+                />
+              )}
+            />
+          </Suspense>
+        )}
+      </div>
       <RecordSealSheet />
       {lnurlAuth && (
         <LnurlAuthSheet
@@ -3378,53 +3436,6 @@ export default function Dashboard({
       {profileOpen && (
         <Suspense fallback={null}>
           <ProfileSheet wallet={wallet} address={address} onClose={() => setProfileOpen(false)} />
-        </Suspense>
-      )}
-      {chatOpen && chatOn && (
-        <Suspense fallback={null}>
-          <ChatPanel
-            wallet={wallet}
-            initialPeer={chatPeer}
-            initialScheduleId={chatScheduleId}
-            history={history}
-            spendable={spendable}
-            rates={rates}
-            currency={currency}
-            onClose={() => {
-              setChatOpen(false);
-              setChatPeer(null);
-              setChatScheduleId(null);
-            }}
-            onOpenProfile={() => {
-              setChatOpen(false);
-              setProfileOpen(true);
-            }}
-            onPaid={() => void refresh()}
-            onCriticalOpChange={onCriticalOpChange}
-            onPayDestination={(target) => {
-              // The ordinary Send form, prefilled: it checks the destination
-              // and shows its frozen confirm screen like for any other payment.
-              setChatOpen(false);
-              prefillNonceRef.current += 1;
-              setSendPrefill({ ...target, nonce: prefillNonceRef.current });
-              setScanner(null);
-              setView("send");
-            }}
-            onClaimGift={(gift) => {
-              setChatOpen(false);
-              if (!hasClaimedGift(gift.id)) setChatGift(gift);
-            }}
-            renderMovement={(m, close) => (
-              <ChatTxDetail
-                movement={m}
-                history={history}
-                currency={currency}
-                balanceHidden={balanceHidden}
-                wallet={wallet}
-                onClose={close}
-              />
-            )}
-          />
         </Suspense>
       )}
       {scanner === "source" && (

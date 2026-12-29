@@ -118,7 +118,9 @@ The build must stay reproducible (no timestamps or machine values).
   write token, serialized uploads. A failed restore latches uploads off; `liftConflictLatchIfCovered` lifts it (also for failed
   restores) only when nothing on the server is missing locally (a not-yet-run scheduled refresh does not count:
   bark replaces it by itself). Test with realistic data volume.
-- Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a note, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
+- Headline balance is `headlineSats` (`spendableSats + pendingInRoundSats`, one balance read, so a refresh round does not make it drop). Sending uses `spendableSats` alone. bark 0.8 fields are disjoint (0.7 overlapped, never sum on 0.7). `needsRefreshSats` is a line of the home status, not in the headline; expired coins stay exitable (ExitSheet gets spendable + needsRefresh).
+- Home notices go through `src/lib/home/homeStatus.ts` (one ordered list, one line of fixed height), never as another
+  stacked card. An exit in trouble stays first; on-chain money of a running exit is never offered for boarding there.
 
 **Worker**
 - A new Worker route also goes into the WAF rule `unknown-worker-paths` (`docs/waf/`, checked by

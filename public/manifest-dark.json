@@ -30,8 +30,8 @@
       ]
     }
   ],
-  "background_color": "#100e0a",
-  "theme_color": "#100e0a",
+  "background_color": "#0c0c0e",
+  "theme_color": "#0c0c0e",
   "icons": [
     {
       "src": "/favicon.svg",

@@ -42,7 +42,7 @@ describe("a technical hint after an app message", () => {
   it("translates the sentence and keeps the hint", () => {
     const e = new Error("Ověření bylo zrušeno nebo vypršelo. Zkus to prosím znovu. [NotAllowedError, enabled=true]");
     expect(describeError(e, t, "en")).toEqual({
-      text: "Verification was cancelled or timed out. Please try again. [NotAllowedError, enabled=true]",
+      text: "Verification was canceled or timed out. Please try again. [NotAllowedError, enabled=true]",
       raw: null,
     });
   });

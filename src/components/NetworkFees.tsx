@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchOnchainFees, fetchTipBlock, getLastKnownFees, getLastKnownTipBlock, type OnchainFees, type TipBlock } from "../lib/send/fees";
 import { fetchBtcRates, formatFiat, satsToFiat } from "../lib/price";
 import { getFiatCurrency } from "../lib/currency";
+import { readLastRates } from "../lib/ui/lastRates";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import { useMotionOn } from "../lib/ui/motion";
-import { useDesignVersion } from "../lib/ui/designVersion";
 import { dialPosition, feeLevel, type FeeLevel } from "../lib/send/feeLevel";
-import { blockWaits, brickPile, MAX_BRICKS, NETWORK_FRESH_MS } from "../lib/send/blockWaits";
+import { brickPile, cardWaits, MAX_BRICKS, NETWORK_FRESH_MS } from "../lib/send/blockWaits";
 
 // Live low/medium/high onchain fee estimates. Deliberately fetched via the
 // same-origin /api/fees/recommended proxy (src/lib/send/fees.ts, worker/index.ts)
@@ -24,13 +24,6 @@ import { blockWaits, brickPile, MAX_BRICKS, NETWORK_FRESH_MS } from "../lib/send
 // A typical one-input, two-output payment, for the footer's "what would a
 // payment cost now" line.
 const TYPICAL_PAYMENT_VB = 140;
-// Consensus block weight limit: the mined block's fill is weight / this.
-const MAX_BLOCK_WEIGHT = 4_000_000;
-
-// Fee rates can be fractional (sub-1 sat/vB); show one decimal only there.
-function formatFeeRate(rate: number): string {
-  return rate < 10 && !Number.isInteger(rate) ? rate.toFixed(1) : String(Math.round(rate));
-}
 
 function useNetworkFees() {
   const [rates, setRates] = useState<OnchainFees | null>(getLastKnownFees);
@@ -39,7 +32,8 @@ function useNetworkFees() {
   const [tipError, setTipError] = useState(false);
   // When the rates last came from the network; 0 for the stored ones.
   const [ratesAt, setRatesAt] = useState(0);
-  const [btcRate, setBtcRate] = useState<number | null>(null);
+  // The last price, or the fee would stand there in sats first and then turn into money.
+  const [btcRate, setBtcRate] = useState<number | null>(() => readLastRates()?.[getFiatCurrency()] ?? null);
   const [now, setNow] = useState(() => Date.now());
   // Height the widget was showing before the latest tip, so only a block that
   // actually arrived while looking plays the entrance (not the first paint).
@@ -97,103 +91,16 @@ function useNetworkFees() {
   return { rates, ratesAt, tip, error, tipError, btcRate, now, enteringHeight, currency };
 }
 
-function blockAge(t: ReturnType<typeof useT>, tip: TipBlock, now: number): string {
-  const age = Math.max(0, Math.floor(now / 1000 - tip.timestamp));
-  if (age < 60) return tf(t("před {n} s"), { n: age });
-  if (age < 3600) return tf(t("před {n} min"), { n: Math.floor(age / 60) });
-  return tf(t("před {n} h"), { n: Math.floor(age / 3600) });
-}
-
 function FeesError() {
   const t = useT();
   return (
-    <div className="settings-group fee-widget">
+    <div className="settings-group net-card">
       <div className="settings-label">
         <span>{t("Poplatky v síti")}</span>
       </div>
       <p className="muted small" style={{ padding: "0 16px 14px" }}>
         {t("Nepodařilo se načíst poplatky.")}
       </p>
-    </div>
-  );
-}
-
-// mempool.space-style blocks. The three tiers are drawn as pending blocks
-// whose fill is the tier's rate relative to "Vysoká" (a picture of how the
-// rates compare, not of mempool fullness, which this endpoint doesn't give);
-// the last mined block behind the dashed line is filled by its real weight.
-function FeeBlocks() {
-  const t = useT();
-  const lang = useLang();
-  const motionOn = useMotionOn();
-  const { rates, tip, error, btcRate, now, enteringHeight, currency } = useNetworkFees();
-
-  if (!rates && error) return <FeesError />;
-
-  const tiers = [
-    { label: "Nízká", rate: rates?.low, eta: "~hodiny", reco: false },
-    { label: "Střední", rate: rates?.medium, eta: "~30 min", reco: true },
-    { label: "Vysoká", rate: rates?.high, eta: "~10 min", reco: false },
-  ];
-  const high = rates?.high ?? 0;
-  const fillOf = (rate: number | undefined) =>
-    rate === undefined || high <= 0 ? 0 : Math.min(1, Math.max(0.18, rate / high));
-  const emptyPct = (fill: number) => `${Math.round((1 - fill) * 100)}%`;
-
-  const locale = localeFor(lang);
-  const paymentSats = rates ? Math.round(rates.medium * TYPICAL_PAYMENT_VB) : null;
-  const ageText = tip ? blockAge(t, tip, now) : "";
-  const entering = motionOn && tip !== null && tip.height === enteringHeight;
-
-  return (
-    <div className="settings-group fee-widget">
-      <div className="settings-label">
-        <span>{t("Poplatky v síti")}</span>
-      </div>
-      <div className="mp-strip">
-        <div className={`mp-row${entering ? " mp-shift" : ""}`} key={entering ? `shift-${tip!.height}` : "row"}>
-          {tiers.map((tier) => (
-            <div className={`mp-col${tier.reco ? " reco" : ""}`} key={tier.label}>
-              <div className="mp-label">{t(tier.label)}</div>
-              <div className="mp-block" style={{ "--mp-e": emptyPct(fillOf(tier.rate)) } as CSSProperties}>
-                <div className="mp-top" />
-                <div className="mp-side" />
-                <div className="mp-front">
-                  <span className="mp-fee">{tier.rate === undefined ? "…" : formatFeeRate(tier.rate)}</span>
-                  <span className="mp-unit">sat/vB</span>
-                  <span className="mp-eta">{t(tier.eta)}</span>
-                </div>
-              </div>
-            </div>
-          ))}
-          <div className="mp-divider" aria-hidden="true" />
-          {tip && (
-            <div className={`mp-col mined${entering ? " mp-enter" : ""}`} key={tip.height}>
-              <div className="mp-label">{tip.height.toLocaleString(locale)}</div>
-              <div
-                className="mp-block"
-                style={{ "--mp-e": emptyPct(Math.min(1, tip.weight / MAX_BLOCK_WEIGHT)) } as CSSProperties}
-              >
-                <div className="mp-top" />
-                <div className="mp-side" />
-                <div className="mp-front">
-                  <span className="mp-eta">{ageText}</span>
-                  <span className="mp-unit">{tip.txCount.toLocaleString(locale)} tx</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="mp-foot">
-        <span>{t("Běžná platba")}</span>
-        {paymentSats !== null && (
-          <span className="mp-foot-cost">
-            ≈ {paymentSats.toLocaleString(locale)} sat
-            {btcRate !== null && ` · ${formatFiat(satsToFiat(paymentSats, btcRate), currency)}`}
-          </span>
-        )}
-      </div>
     </div>
   );
 }
@@ -231,12 +138,12 @@ function DialScale({ rates }: { rates: OnchainFees | null }) {
   );
 }
 
-// Beta: the wait for the next block over the latest ones, and what a payment
+// The wait for the next block over the latest ones, and what a payment
 // costs. The dial joins in only once a payment costs enough to think about.
 const DIAL_FROM_RATE = 10; // sat/vB
 const FEE_WORDS: Record<FeeLevel, string> = { low: "nízký", normal: "normální", high: "vysoký" };
 
-function NetworkCard() {
+export default function NetworkFeesWidget() {
   const t = useT();
   const lang = useLang();
   const motionOn = useMotionOn();
@@ -251,12 +158,12 @@ function NetworkCard() {
   const now = Math.max(clock, net.now);
   // The stored rates may stand in while the new ones load, not once they failed.
   const rates = net.error && now - net.ratesAt > NETWORK_FRESH_MS ? null : net.rates;
-  const tip = net.tip && now - net.tip.at <= NETWORK_FRESH_MS ? net.tip : null;
-  if (!rates && !tip && net.error && net.tipError) return <FeesError />;
+  const { tip } = net;
+  const { waits, live } = cardWaits(tip, now, net.tipError);
+  if (!rates && waits.length === 0 && net.error && net.tipError) return <FeesError />;
 
   const locale = localeFor(lang);
-  const waits = tip ? blockWaits(tip.recent.length ? tip.recent : [tip], now / 1000) : [];
-  const running = waits.at(-1);
+  const running = live ? waits.at(-1) : undefined;
   // A picked block leaves the chart as new ones come.
   const shown = waits.find((w) => w.height !== null && w.height === picked) ?? running;
   const duration = (sec: number) => {
@@ -285,7 +192,7 @@ function NetworkCard() {
         <span className="net-value">{shown ? duration(shown.sec) : net.tipError ? "–" : "…"}</span>
         <span className="net-usual">{t("obvykle 10 min")}</span>
       </div>
-      {!tip && !net.tipError && <div className="net-bricks loading" />}
+      {!live && waits.length <= 1 && !net.tipError && <div className="net-bricks" />}
       {waits.length > 1 && (
         <div
           className={`net-bricks${motionOn && tip?.height === enteringHeight ? " entering" : ""}`}
@@ -293,7 +200,7 @@ function NetworkCard() {
           style={{ gridTemplateColumns: `repeat(${waits.length}, 1fr)` }}
         >
           {waits.map((w) => {
-            const pile = brickPile(w);
+            const pile = w.height === null && !live ? { bricks: 0, part: 0, cut: false } : brickPile(w);
             const on = w.height !== null && w.height === shown?.height;
             return (
               <button
@@ -305,7 +212,7 @@ function NetworkCard() {
                   w.height === null
                     ? t("Na další blok se čeká")
                     : tf(t("Na blok {n} se čekalo"), { n: w.height.toLocaleString(locale) })
-                } ${duration(w.sec)}`}
+                }${w.height === null && !live ? "" : ` ${duration(w.sec)}`}`}
                 onClick={() => setPicked(on ? null : w.height)}
               >
                 {Array.from({ length: pile.bricks }, (_, i) => (
@@ -313,7 +220,7 @@ function NetworkCard() {
                 ))}
                 {pile.part !== null && (
                   <i className="part">
-                    <b style={{ width: `${Math.max(12, pile.part * 100)}%` }} />
+                    {live && <b style={{ width: `${Math.max(12, pile.part * 100)}%` }} />}
                   </i>
                 )}
               </button>
@@ -332,8 +239,4 @@ function NetworkCard() {
       </div>
     </div>
   );
-}
-
-export default function NetworkFeesWidget() {
-  return useDesignVersion() === "v2" ? <NetworkCard /> : <FeeBlocks />;
 }

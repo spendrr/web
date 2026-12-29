@@ -15,6 +15,7 @@ import { reportError } from "../lib/appErrors";
 import { hadPhoto, markHadPhoto, prepareProfilePhoto } from "../lib/names/photo";
 import { useDesignVersion } from "../lib/ui/designVersion";
 import "./ProfileSheet.css";
+import SheetClose from "./sheet/SheetClose";
 
 // "Profil": the user's public @handle, an abstract avatar drawn from their
 // address, and a QR that points at spendrr.app/@handle.
@@ -436,21 +437,15 @@ export default function ProfileSheet({
     body = (
       <Screen>
         <div className="prf-body">
-          <button
-            type="button"
-            className="prf-close"
+          <SheetClose
+            label={t("Zrušit")}
             disabled={busy}
-            aria-label={t("Zrušit")}
             onClick={() => {
               setDraft(null);
               setMessage(null);
               setPhase("profile");
             }}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          />
           <h2 className="sht-title">{t("Profilová fotka")}</h2>
           <div className="prf-head">
             {draft ? (
@@ -654,11 +649,7 @@ export default function ProfileSheet({
     body = (
       <Screen>
         <div className="prf-body">
-          <button type="button" className="prf-close" onClick={close} aria-label={t("Zavřít")}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <SheetClose onClick={close} />
           <div className="prf-head prf-head-tight">
             <Avatar seed={avatarSeed} size={96} />
             <h2 className="sht-title prf-handle">{forLn ? t("Tvoje Lightning adresa") : t("Zatím nemáš jméno")}</h2>
@@ -719,11 +710,7 @@ export default function ProfileSheet({
     body = (
       <Screen>
         <div className="prf-body">
-          <button type="button" className="prf-close" onClick={close} aria-label={t("Zavřít")}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <SheetClose onClick={close} />
           {/* One address in two spellings: the full "pavel@spendrr.app" is what
               is shown, "@pavel" is the short way to type it in Spendrr. The
               domain is muted and dashed while the Lightning address is off,

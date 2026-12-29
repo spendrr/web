@@ -96,6 +96,12 @@ export function setupHomeRow(steps: SetupStep[]): SetupHomeRow {
   return { kind: "finish" };
 }
 
+// How far it is, for the same line: a step that cannot be done here does not count.
+export function setupProgress(steps: SetupStep[]): { done: number; total: number } {
+  const usable = steps.filter((s) => s.state !== "unavailable");
+  return { done: usable.filter((s) => s.state === "done").length, total: usable.length };
+}
+
 // The sheet opens by itself (after onboarding, on the first Home Screen open) only for what protects the money: the
 // backup, the install and the expiry reminder. With only the Lightning address or the password left it waits for the
 // home row.

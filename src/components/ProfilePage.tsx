@@ -8,6 +8,7 @@ import { NAME_DOMAIN } from "../lib/names/handle";
 import { encodeLnurl } from "../lib/send/lnurl";
 import { lookupName, type LookupOutcome } from "../lib/names/names";
 import "./ProfileSheet.css";
+import SheetClose from "./sheet/SheetClose";
 import "./ProfilePage.css";
 
 // What someone sees when they open spendrr.app/@name, typically by scanning a
@@ -83,11 +84,7 @@ export default function ProfilePage({
     body = (
       <Screen>
         <div className="prf-body pfp">
-          <button type="button" className="prf-close" onClick={() => closeThen(onDismiss)} aria-label={t("Zavřít")}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <SheetClose onClick={() => closeThen(onDismiss)} />
           <Avatar seed={result.address} photo={result.photo} size={88} className="pfp-avatar" />
           <h2 className="sht-title pfp-name">
             {lnAddress ? (

@@ -44,7 +44,7 @@ import {
 import { noteMovements } from "../../lib/chat/arrived";
 import { looksLikeNostrKey } from "../../lib/chat/npub";
 import NostrIdentitySheet, { IdentityGlyph } from "./NostrIdentitySheet";
-import { ChatGlyph } from "./ChatGlyph";
+import PageHeader from "../PageHeader";
 import { unannouncedSends, type LocalSend } from "../../lib/chat/chatHistory";
 import { chatLastRead, markChatRead } from "../../lib/chat/chatRead";
 import { useReadReceiptsOn } from "../../lib/chat/chatEnabled";
@@ -64,6 +64,7 @@ import PhotoViewer from "./PhotoViewer";
 import { photoBubbleEdge, type PhotoView } from "../../lib/chat/photo";
 import { EASE, isMotionOn } from "../../lib/ui/motion";
 import { useBackLayer } from "../../lib/ui/backLayers";
+import { BackGlyph } from "../ui/glyphs";
 import Avatar from "../Avatar";
 import { Screen, Sheet, useBodyScrollLock, useKeyboardInset, useSheetClose } from "../sheet/PaySheet";
 import ChatPaySheet, { type PaySheetMode } from "./ChatPaySheet";
@@ -129,7 +130,7 @@ function useFormatters() {
   const locale = localeFor(lang);
   return useMemo(() => {
     const time = (unix: number) =>
-      new Date(unix * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+      new Date(unix * 1000).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
     const day = (unix: number) => {
       const nowS = Date.now() / 1000;
       const k = dayKey(unix);
@@ -147,23 +148,6 @@ function CloseGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <path d="M6 6l12 12M18 6L6 18" />
-    </svg>
-  );
-}
-
-function BackGlyph() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M15 5l-7 7 7 7" />
     </svg>
   );
 }
@@ -260,21 +244,11 @@ function ReplyGlyph() {
   );
 }
 
-// Tabler's "send" paper plane (MIT), same set as the header's @ icon.
+// Solid, as heavy as the ₿ at the other end of the field.
 function SendGlyph() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="20"
-      height="20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M10 14L21 3" />
-      <path d="M21 3l-6.5 18a.55 .55 0 0 1-1 0L10 14l-7-3.5a.55 .55 0 0 1 0-1L21 3" />
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+      <path d="M4.9 3.9 20.6 11a1.1 1.1 0 0 1 0 2L4.9 20.1c-.9.4-1.8-.4-1.5-1.3l1.7-5.1c.1-.4.5-.7.9-.7l6.3-1-6.3-1c-.4 0-.8-.3-.9-.7L3.4 5.2c-.3-.9.6-1.7 1.5-1.3Z" />
     </svg>
   );
 }
@@ -294,6 +268,7 @@ export default function ChatPanel({
   renderMovement,
   onPayDestination,
   onClaimGift,
+  beside = false,
 }: {
   wallet: WalletClient;
   // Opened from a chat notification: straight into that conversation.
@@ -313,6 +288,8 @@ export default function ChatPanel({
   // A payment link in a message: the wallet's own Send form, prefilled.
   onPayDestination?: (target: PayTarget) => void;
   onClaimGift?: (gift: GiftLinkParams) => void;
+  // Next to the wallet on a big screen instead of over it.
+  beside?: boolean;
 }) {
   const t = useT();
   const fmt = useFormatters();
@@ -508,20 +485,13 @@ export default function ChatPanel({
   } else {
     content = (
       <>
-        <header className="cht-head">
-          <h2 className="cht-title cht-title-list">
-            <ChatGlyph />
-            {t("Zprávy")}
-          </h2>
+        <PageHeader title={t("Zprávy")} onBack={onClose}>
           {chat.pubkey && (
             <button type="button" className="cht-icon-btn" onClick={() => setIdentityOpen(true)} aria-label={t("Nostr klíč")}>
               <IdentityGlyph />
             </button>
           )}
-          <button type="button" className="cht-icon-btn" onClick={onClose} aria-label={t("Zavřít")}>
-            <CloseGlyph />
-          </button>
-        </header>
+        </PageHeader>
         {identityOpen && chat.pubkey && <NostrIdentitySheet pubkey={chat.pubkey} name={chat.myName} onClose={() => setIdentityOpen(false)} />}
         {chat.status === "error" && <p className="cht-note is-error">{t("Zprávy teď nejdou načíst.")}</p>}
         {chat.status === "ready" && !chat.myName && (
@@ -615,8 +585,8 @@ export default function ChatPanel({
     <div
       className={`cht-panel${keyboardInset > 80 ? " has-keyboard" : ""}`}
       style={{ ["--kb" as string]: `${keyboardInset}px` }}
-      role="dialog"
-      aria-modal="true"
+      role={beside ? "region" : "dialog"}
+      aria-modal={beside ? undefined : true}
       aria-label={t("Zprávy")}
     >
       <div className="cht-inner">
@@ -656,6 +626,11 @@ export default function ChatPanel({
           onBlocked={() => {
             setProfileOpen(false);
             setPeer(null);
+          }}
+          onPay={() => {
+            setProfileOpen(false);
+            const contact = chat.contacts[peer];
+            if (contact) setSheet({ contact, mode: "send" });
           }}
           onClose={() => setProfileOpen(false)}
         />
@@ -894,6 +869,7 @@ function Conversation({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const sentAtRef = useRef(-Infinity);
   // Sending photos is a beta feature (V2); showing a received one is not.
   const photosOn = useDesignVersion() === "v2";
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -1226,10 +1202,15 @@ function Conversation({
 
   // The bubble appears at once and carries its own state; only a send that
   // never got as far as a message (chat off) gives the text back.
+  // The second half of a double tap on "send" lands on the photo button that took its place: it must neither open the
+  // gallery nor take the focus, which would close the keyboard.
+  const justSent = () => performance.now() - sentAtRef.current < 600;
+
   const send = () => {
     const body = text.trim();
     if (!body) return;
     const answering = replyTo ? (replyTo.photo ? replyTo.refId : replyTo.id) : undefined;
+    sentAtRef.current = performance.now();
     setText("");
     sendTypingStop(peer);
     setError(null);
@@ -1581,40 +1562,48 @@ function Conversation({
               enterKeyHint="send"
             />
             {photosOn && (
-              <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    pickPhotos([...(e.target.files ?? [])]);
-                    e.target.value = "";
-                  }}
-                />
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  pickPhotos([...(e.target.files ?? [])]);
+                  e.target.value = "";
+                }}
+              />
+            )}
+            {/* One place: a photo while the field is empty, sending once there is something to send. */}
+            <div className={`cht-end${photosOn ? (text.trim() ? " is-send" : " is-photo") : ""}`}>
+              {photosOn && (
                 <button
                   type="button"
                   className="cht-photo-btn"
                   aria-label={t("Poslat fotku")}
                   disabled={photoBusy || offline}
-                  onClick={() => fileRef.current?.click()}
+                  onMouseDown={(e) => {
+                    if (justSent()) e.preventDefault();
+                  }}
+                  onClick={() => {
+                    if (!justSent()) fileRef.current?.click();
+                  }}
                 >
                   <PhotoGlyph />
                 </button>
-              </>
-            )}
-            <button
-              type="submit"
-              className="cht-send"
-              disabled={!text.trim()}
-              aria-label={t("Poslat")}
-              // A tap would move the focus to the button (which then turns
-              // disabled) and close the keyboard.
-              onMouseDown={(e) => e.preventDefault()}
-            >
-              <SendGlyph />
-            </button>
+              )}
+              <button
+                type="submit"
+                className="cht-send"
+                disabled={!text.trim()}
+                aria-label={t("Poslat")}
+                // A tap would move the focus to the button (which then turns
+                // disabled) and close the keyboard.
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                <SendGlyph />
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -1771,13 +1760,16 @@ function Bubble({
   );
 }
 
-// Lucide's "image" (ISC).
+// Two pictures, one behind the other; solid like the plane it shares its place with.
 function PhotoGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-      <circle cx="9" cy="9" r="2" />
-      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M6.4 6.6h7.4a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H6.4a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4Zm.8 2.9a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM4.9 18.1h10.4c.4 0 .5-.4.2-.7l-4.6-4a1.1 1.1 0 0 0-1.5 0l-4.7 4c-.3.3-.2.7.2.7Z"
+      />
+      <path d="M8.4 3.4h8.2a5 5 0 0 1 5 5v6.4" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
     </svg>
   );
 }

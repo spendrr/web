@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { bip39UniqueMatch, isBip39Word } from "../lib/vault/bip39Wordlist";
 import { ErrorCircleIcon, EyeIcon } from "./BannerIcons";
 import { tf, useT } from "../lib/i18n";
+import FlowPage, { KeyMark } from "./FlowPage";
 
 type WordCount = 12 | 24;
 
@@ -164,92 +165,78 @@ export default function ImportSeedForm({
   const allValid = words.length === wordCount && words.every((w) => isBip39Word(w));
 
   return (
-    <div className="centered-screen">
-      <div className="auth-card">
-        <h1>{t("Import peněženky")}</h1>
-        <p className="muted">{t("Zadej svou seed phrase, každé slovo do vlastního políčka.")}</p>
-
-        <div className="word-count-toggle">
-          <button
-            type="button"
-            className={wordCount === 12 ? "" : "secondary"}
-            onClick={() => changeWordCount(12)}
-          >
-            {tf(t("{n} slov"), { n: 12 })}
+    <FlowPage
+      mark={<KeyMark />}
+      title={t("Import peněženky")}
+      lead={t("Zadej svou seed phrase, každé slovo do vlastního políčka.")}
+      onBack={onCancel}
+    >
+      <div className="mode-toggle">
+        {([12, 24] as const).map((n) => (
+          <button key={n} type="button" className={wordCount === n ? "active" : ""} aria-pressed={wordCount === n} onClick={() => changeWordCount(n)}>
+            {tf(t("{n} slov"), { n })}
           </button>
-          <button
-            type="button"
-            className={wordCount === 24 ? "" : "secondary"}
-            onClick={() => changeWordCount(24)}
-          >
-            {tf(t("{n} slov"), { n: 24 })}
-          </button>
-        </div>
-
-        <div className="mnemonic-input-grid">
-          {words.map((word, i) => {
-            const state = wordState(word);
-            const autocompleted = autocompletedIndex === i;
-            return (
-              <div key={i} className={`mnemonic-input-word state-${state}${autocompleted ? " autocompleted" : ""}`}>
-                <span className="idx">{i + 1}</span>
-                <input
-                  // A class takes it out of the v2 "bare field" rule (min-height 48px), which would double the cell.
-                  className="mnemonic-input-cell"
-                  ref={(el) => {
-                    inputRefs.current[i] = el;
-                  }}
-                  type={revealed ? "text" : "password"}
-                  value={word}
-                  onChange={(e) => handleChange(i, e.target.value)}
-                  onKeyDown={(e) => handleKeyDown(i, e)}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    distributePaste(i, e.clipboardData.getData("text"));
-                  }}
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  inputMode="text"
-                  name={`bip39-word-slot-${i}`}
-                  aria-label={tf(t("Slovo {n}"), { n: i + 1 })}
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-bwignore="true"
-                  data-form-type="other"
-                  data-gramm="false"
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="mnemonic-import-footer">
-          <span className="muted small">
-            {tf(t("Vyplněno {filled}/{total}"), { filled: filledCount, total: wordCount })}
-          </span>
-          <button type="button" className="icon-toggle" onClick={() => setRevealed((r) => !r)} aria-label={t("Zobrazit/skrýt slova")}>
-            <EyeIcon crossed={revealed} />
-          </button>
-        </div>
-
-        {error && (
-          <div className="banner banner-danger">
-            <ErrorCircleIcon />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <div className="stack">
-          <button disabled={busy || !allValid} onClick={() => onSubmit(words.join(" "))}>
-            {t("Pokračovat")}
-          </button>
-          <button className="secondary" onClick={onCancel}>
-            {t("Zpět")}
-          </button>
-        </div>
+        ))}
       </div>
-    </div>
+
+      <div className="mnemonic-input-grid">
+        {words.map((word, i) => {
+          const state = wordState(word);
+          const autocompleted = autocompletedIndex === i;
+          return (
+            <div key={i} className={`mnemonic-input-word state-${state}${autocompleted ? " autocompleted" : ""}`}>
+              <span className="idx">{i + 1}</span>
+              <input
+                // A class takes it out of the v2 "bare field" rule (min-height 48px), which would double the cell.
+                className="mnemonic-input-cell"
+                ref={(el) => {
+                  inputRefs.current[i] = el;
+                }}
+                type={revealed ? "text" : "password"}
+                value={word}
+                onChange={(e) => handleChange(i, e.target.value)}
+                onKeyDown={(e) => handleKeyDown(i, e)}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  distributePaste(i, e.clipboardData.getData("text"));
+                }}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                inputMode="text"
+                name={`bip39-word-slot-${i}`}
+                aria-label={tf(t("Slovo {n}"), { n: i + 1 })}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                data-gramm="false"
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mnemonic-import-footer">
+        <span className="muted small">
+          {tf(t("Vyplněno {filled}/{total}"), { filled: filledCount, total: wordCount })}
+        </span>
+        <button type="button" className="icon-toggle" onClick={() => setRevealed((r) => !r)} aria-label={t("Zobrazit/skrýt slova")}>
+          <EyeIcon crossed={revealed} />
+        </button>
+      </div>
+
+      {error && (
+        <div className="banner banner-danger">
+          <ErrorCircleIcon />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <button disabled={busy || !allValid} onClick={() => onSubmit(words.join(" "))}>
+        {t("Pokračovat")}
+      </button>
+    </FlowPage>
   );
 }

@@ -1,3 +1,5 @@
+import CheckRow from "./ui/CheckRow";
+import NoteBox from "./ui/NoteBox";
 import { useEffect, useRef, useState } from "react";
 import { encryptVaultBytes, saveVault, zeroBytes } from "../lib/vault/crypto";
 import { clearDeviceVault, decryptDeviceVaultBytes, markDeviceVaultChosen } from "../lib/vault/deviceVault";
@@ -10,6 +12,7 @@ import { PasswordMark } from "./PasswordMark";
 import { UNLOCK_SHAKE } from "../lib/ui/shake";
 import { COARSE_POINTER } from "../lib/ui/touch";
 import { Screen, Sheet, useSheetClose } from "./sheet/PaySheet";
+import "./PasswordSetupSheet.css";
 
 // Turns a passwordless gift wallet (deviceVault.ts) into an ordinary one: the user picks a password, the seed is
 // re-encrypted under it, and then, unless the backup is already done, the 12 words are shown once with a "write it
@@ -151,16 +154,14 @@ export default function PasswordSetupSheet({ reason, onDone }: { reason: Passwor
           </>
         )}
         {reason !== "spend" && reason !== "settings" && (
-          <label className="ex-check pw-skip">
-            <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+          <CheckRow checked={skip} onChange={setSkip}>
             {t("Přeskočit heslo")}
-          </label>
+          </CheckRow>
         )}
         {skip && (
-          <p className="pw-note is-warn">
-            <span className="pw-note-tab">{t("Pozor")}</span>
+          <NoteBox label={t("Pozor")} warn>
             {t("Peněženku otevře každý s odemčeným telefonem. Větší platby si vyžádají nastavení hesla.")}
-          </p>
+          </NoteBox>
         )}
         {error && <p className="sht-error">{error}</p>}
         <button type="button" className="primary sht-wide" disabled={!ok || busy} onClick={() => void submitPassword()}>

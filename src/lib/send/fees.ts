@@ -51,12 +51,28 @@ export function getLastKnownFees(): OnchainFees | null {
   }
 }
 
+type FeesBody = { fastestFee?: unknown; halfHourFee?: unknown; economyFee?: unknown };
+
+function rememberFees(data: FeesBody): OnchainFees {
+  const { fastestFee, halfHourFee, economyFee } = data;
+  if (typeof fastestFee !== "number" || typeof halfHourFee !== "number" || typeof economyFee !== "number") {
+    throw new Error("Neplatná odpověď poplatků.");
+  }
+  const fees: OnchainFees = { low: economyFee, medium: halfHourFee, high: fastestFee };
+  cached = { fees, at: Date.now() };
+  try {
+    localStorage.setItem(LAST_KNOWN_KEY, JSON.stringify(fees));
+  } catch {
+    // storage unavailable (private mode, quota) — in-memory cache still works
+  }
+  return fees;
+}
+
 export async function fetchOnchainFees(): Promise<OnchainFees> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.fees;
   if (inFlight) return inFlight;
   inFlight = (async () => {
     try {
-      type FeesBody = { fastestFee?: number; halfHourFee?: number; economyFee?: number };
       // The public copy first (no Worker request), the Worker route if it is
       // missing or old.
       let data = (await readPublicCopy(PUBLIC_FEES_URL, FEES_MAX_AGE_MS)) as FeesBody | null;
@@ -65,18 +81,7 @@ export async function fetchOnchainFees(): Promise<OnchainFees> {
         if (!res.ok) throw new Error("Poplatky se nepodařilo načíst.");
         data = (await res.json()) as FeesBody;
       }
-      const { fastestFee, halfHourFee, economyFee } = data;
-      if (typeof fastestFee !== "number" || typeof halfHourFee !== "number" || typeof economyFee !== "number") {
-        throw new Error("Neplatná odpověď poplatků.");
-      }
-      const fees: OnchainFees = { low: economyFee, medium: halfHourFee, high: fastestFee };
-      cached = { fees, at: Date.now() };
-      try {
-        localStorage.setItem(LAST_KNOWN_KEY, JSON.stringify(fees));
-      } catch {
-        // storage unavailable (private mode, quota) — in-memory cache still works
-      }
-      return fees;
+      return rememberFees(data);
     } finally {
       inFlight = null;
     }
@@ -148,29 +153,45 @@ export function getLastKnownTipBlock(): TipBlock | null {
   }
 }
 
+type TipBody = { height?: unknown; timestamp?: unknown; tx_count?: unknown; weight?: unknown; recent?: unknown; at?: unknown };
+
+const blockOf = (d: TipBody) => ({ height: d.height, timestamp: d.timestamp, txCount: d.tx_count, weight: d.weight });
+// A copy written before `recent` existed is as good as none.
+const isWholeTip = (d: TipBody | null): d is TipBody => !!d && Array.isArray(d.recent) && isTipBlock(blockOf(d));
+
+function rememberTip(data: TipBody): TipBlock {
+  const block = blockOf(data);
+  if (!isTipBlock(block)) throw new Error("Neplatná odpověď bloku.");
+  const tip: TipBlock = { ...block, recent: parseRecentBlocks(data.recent), at: typeof data.at === "number" ? data.at : Date.now() };
+  tipCached = { tip, at: Date.now() };
+  try {
+    localStorage.setItem(LAST_KNOWN_TIP_KEY, JSON.stringify(tip));
+  } catch {
+    // storage unavailable, in-memory cache still works
+  }
+  return tip;
+}
+
+// Before Settings is opened, so its network card has its numbers on the first paint. Only from the public copies:
+// nobody has asked to see them yet, so our server is not asked for them either.
+export async function warmNetworkCard(): Promise<void> {
+  const [fees, tip] = await Promise.all([readPublicCopy(PUBLIC_FEES_URL, FEES_MAX_AGE_MS), readPublicCopy(PUBLIC_TIP_URL, FEES_MAX_AGE_MS)]);
+  if (fees && isFeeNumbers(fees)) rememberFees(fees);
+  if (isWholeTip(tip)) rememberTip(tip);
+}
+
 export async function fetchTipBlock(): Promise<TipBlock> {
   if (tipCached && Date.now() - tipCached.at < CACHE_MS) return tipCached.tip;
   if (tipInFlight) return tipInFlight;
   tipInFlight = (async () => {
     try {
-      type TipBody = { height?: unknown; timestamp?: unknown; tx_count?: unknown; weight?: unknown; recent?: unknown; at?: unknown };
       let data = (await readPublicCopy(PUBLIC_TIP_URL, FEES_MAX_AGE_MS)) as TipBody | null;
-      // A copy written before `recent` existed is as good as none.
-      if (!data || !Array.isArray(data.recent) || !isTipBlock({ height: data.height, timestamp: data.timestamp, txCount: data.tx_count, weight: data.weight })) {
+      if (!isWholeTip(data)) {
         const res = await fetch(TIP_URL);
         if (!res.ok) throw new Error("Poslední blok se nepodařilo načíst.");
         data = (await res.json()) as TipBody;
       }
-      const block = { height: data.height, timestamp: data.timestamp, txCount: data.tx_count, weight: data.weight };
-      if (!isTipBlock(block)) throw new Error("Neplatná odpověď bloku.");
-      const tip: TipBlock = { ...block, recent: parseRecentBlocks(data.recent), at: typeof data.at === "number" ? data.at : Date.now() };
-      tipCached = { tip, at: Date.now() };
-      try {
-        localStorage.setItem(LAST_KNOWN_TIP_KEY, JSON.stringify(tip));
-      } catch {
-        // storage unavailable, in-memory cache still works
-      }
-      return tip;
+      return rememberTip(data);
     } finally {
       tipInFlight = null;
     }

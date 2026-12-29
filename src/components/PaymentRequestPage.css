@@ -86,8 +86,7 @@
   /* A scanner needs dark-on-light regardless of the app's theme, so this
      tile brings its own white rather than using the surface token. */
   background: white;
-  border: 2.5px solid transparent;
-  box-shadow: 2px 2px 0 #8a8a8a;
+  border: var(--border-w) solid var(--line);
 }
 
 /* An <a>, not a <button>: the tap has to be a real navigation for the OS to
@@ -103,24 +102,17 @@
   font-size: 14px;
   line-height: 1;
   border-radius: 12px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-edge);
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: var(--pop-sm);
   text-decoration: none;
   text-align: center;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
-}
-
-.prq-ln-open:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: var(--pop);
+  transition: transform 0.12s ease;
 }
 
 .prq-ln-open:active {
-  transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--border);
+  transform: scale(0.98);
 }

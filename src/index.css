@@ -1,28 +1,25 @@
-/* Registered so the strength of the page glow (a gradient, which cannot fade by
-   itself) can transition when the theme switches; see .theme-fading in App.css. */
-@property --glow-1 {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 0%;
-}
-
-@property --glow-2 {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 0%;
-}
-
 :root {
-  --bg: #f2ede4;
+  --bg: #f3f3f4;
   --surface: #ffffff;
-  --surface-2: #ece6d9;
-  --border: #16130d;
-  --border-strong: #16130d;
-  --border-soft: #d8d0bf;
+  --surface-2: #e9e9ec;
+  --border: #111113;
+  --border-strong: #111113;
+  --border-soft: #dadade;
+  /* Outline of what lies on the page and is not pressed: cards, lists, tables, the sheet. */
+  --line: color-mix(in srgb, #111113 20%, var(--bg));
+  /* Outline of a button without a fill of its own, and of switches: a step above a card, so it still reads as something
+     to press. */
+  --btn-line: color-mix(in srgb, var(--border-strong) 26%, var(--bg));
+  /* Outline of a field: between a button and full ink, so it is plain where to type. */
+  --field-line: color-mix(in srgb, #111113 48%, var(--bg));
+  /* Edge of a filled button: its own colour a step darker, on a dark page a step lighter
+     (--edge-mix, set per theme). */
+  --btn-edge: color-mix(in srgb, var(--accent) 72%, var(--edge-mix));
+  --edge-mix: #000000;
   /* Round icon buttons (back, close): visible ring, one step quieter than a card outline. */
-  --border-ring: color-mix(in srgb, #16130d 35%, var(--bg));
-  --text: #55503f;
-  --text-h: #0f0d09;
+  --border-ring: color-mix(in srgb, #111113 30%, var(--bg));
+  --text: #52525a;
+  --text-h: #0b0b0d;
   /* A third, dimmer text tone below --text (body) / --text-h (headline) —
      for captions/labels meant to read as visibly secondary: the price-chart
      scrub crosshair and its date label, the chart's own retry button, the
@@ -33,60 +30,42 @@
      silently fell back through `inherit` to full --text/--text-h strength
      (or, for the crosshair's `stroke`, to the SVG initial value `none` —
      the crosshair line never rendered at all).
-     Derived from --text/--bg with color-mix (same technique the glow
-     gradients below already use) rather than a fourth hardcoded hex per
+     Derived from --text/--bg with color-mix rather than a fourth hardcoded hex per
      theme block: it's defined exactly once here and automatically tracks
      whichever --text/--bg are active — the light block above, the
      prefers-color-scheme dark block, and both manual data-theme overrides
      all already redeclare --text and --bg, so this needs no block of its
      own to stay correct in every combination. */
-  --text-dim: color-mix(in srgb, var(--text) 60%, var(--bg));
+  /* 85%: at least 4.5:1 on the page and on a card, in both themes. */
+  --text-dim: color-mix(in srgb, var(--text) 85%, var(--bg));
   --muted: var(--text-dim);
-  --accent: #e89540;
-  --accent-ink: #16130d;
-  --accent-bg: #f8ebd9;
-  --accent-border: #16130d;
-  --accent-2: #7c3aed;
-  --success: #1a8f5e;
-  --success-bg: #d3f2e3;
+  --accent: #5d38a3;
+  --accent-ink: #ffffff;
+  --accent-bg: #eae5f3;
+  --accent-border: #111113;
+  /* The accent as text or a small glyph: at least 4.5:1, which orange on a light page or purple on a dark one is not. */
+  --accent-text: var(--accent);
+  --accent-2: #5d38a3;
+  --success: #2f7d3a;
+  --success-bg: #dcf1de;
   --danger: #d0362b;
   --danger-bg: #fbdbd8;
   --neutral: #303030;
   --neutral-bg: #d2d2d2;
-  /* History list's "Přijato" circle only (Dashboard.css's .history-icon.in)
-     — a muted olive/sage, picked over --success's mintier green after a
-     round of mockups. Kept separate from --success rather than
-     redefining it, since --success is also the positive-amount text color,
-     toast, and checkmark elsewhere, none of which this was meant to touch. */
-  --history-in: #5c8a52;
-  --history-in-bg: #e2ead9;
-
-  /* Fixed amber for the fee widget's "Střední" tier (Settings.tsx) —
-     deliberately NOT var(--accent): the red and teal color themes push
-     --accent close enough to --danger/--success that the "medium" bar
-     segment and label became indistinguishable from "high"/"low". Same
-     hex in light and dark (matches the default orange --accent, which
-     already reads fine against both). */
+  /* Fixed amber for warnings, deliberately NOT var(--accent): the red and teal
+     color themes push --accent close to --danger/--success. Same hex in light
+     and dark, it reads fine against both. */
   --fee-medium: #f7931a;
 
-  /* Background glow strength (see #root below) — looks good in dark, but
-     even boosted it didn't read well against the pale light background, so
-     it's off entirely in light mode rather than tuned further. */
-  --glow-1: 0%;
-  --glow-2: 0%;
-
-  /* Signature hard shadow — flat offset, no blur. This is the app's one
-     consistent visual signature: every raised element casts the same
-     2-4px solid-color offset shadow instead of a soft blurred one. */
+  /* Signature hard shadow: flat offset, no blur. Only the three big actions on Home wear it (their own --ba-line);
+     every other button lies flat like the cards, and these are left for what is a decoration. */
   --pop: 3px 3px 0 var(--border);
   --pop-sm: 2px 2px 0 var(--border);
   --pop-accent: 3px 3px 0 var(--accent);
 
   /* Card/button border thickness — theme-invariant like --pop above, so it
      only needs to live here once. Read by every non-hardcoded border
-     declaration; .big-action-btn/.big-action-scan and the balance display
-     deliberately keep their own hardcoded widths so they can never drift
-     from v1's original look even if this changes again later. */
+     declaration; Home's action row is a step thicker (--ba-w). */
   --border-w: 1.5px;
 
   /* Motion curves, shared by motion.css and src/lib/ui/motion.ts's EASE. */
@@ -114,31 +93,30 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #100e0a;
-    --surface: #1c1811;
-    --surface-2: #262019;
+    --bg: #0c0c0e;
+    --surface: #17171a;
+    --surface-2: #232328;
     --border: color-mix(in srgb, var(--border-strong) 30%, var(--bg));
-    --border-strong: #f2ede4;
-    --border-soft: #3a3226;
-    --border-ring: color-mix(in srgb, #f2ede4 30%, var(--bg));
-    --text: #b3aa96;
-    --text-h: #f9f5ec;
-    --accent: #e89540;
-    --accent-ink: #16130d;
-    --accent-bg: #3a2a10;
-    --accent-border: #f2ede4;
-    --accent-2: #a78bfa;
-    --success: #34c785;
+    --border-strong: #f2f2f4;
+    --border-soft: #313137;
+    --line: color-mix(in srgb, #f2f2f4 13%, var(--bg));
+    --edge-mix: #ffffff;
+    --field-line: var(--border);
+    --border-ring: color-mix(in srgb, #f2f2f4 28%, var(--bg));
+    --text: #aaaab3;
+    --text-h: #f7f7f8;
+    --accent: #6b44b5;
+    --accent-ink: #ffffff;
+    --accent-bg: #201832;
+    --accent-border: #f2f2f4;
+    --accent-text: color-mix(in srgb, var(--accent) 62%, #fff);
+    --accent-2: #a38bd1;
+    --success: #6fe07a;
     --success-bg: #16301f;
     --danger: #f0665c;
     --danger-bg: #33130f;
     --neutral: #e4e4e4;
     --neutral-bg: #4a4a4a;
-    --history-in: #9ed986;
-    --history-in-bg: #1e2c15;
-
-    --glow-1: 16%;
-    --glow-2: 14%;
 
     --pop: 3px 3px 0 var(--border);
     --pop-sm: 2px 2px 0 var(--border);
@@ -150,31 +128,30 @@
    Settings is stored as `data-theme` on <html> via src/lib/ui/theme.ts. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #100e0a;
-  --surface: #1c1811;
-  --surface-2: #262019;
+  --bg: #0c0c0e;
+  --surface: #17171a;
+  --surface-2: #232328;
   --border: color-mix(in srgb, var(--border-strong) 30%, var(--bg));
-  --border-strong: #f2ede4;
-  --border-soft: #3a3226;
-  --border-ring: color-mix(in srgb, #f2ede4 30%, var(--bg));
-  --text: #b3aa96;
-  --text-h: #f9f5ec;
-  --accent: #e89540;
-  --accent-ink: #16130d;
-  --accent-bg: #3a2a10;
-  --accent-border: #f2ede4;
-  --accent-2: #a78bfa;
-  --success: #34c785;
+  --border-strong: #f2f2f4;
+  --border-soft: #313137;
+  --line: color-mix(in srgb, #f2f2f4 13%, var(--bg));
+  --edge-mix: #ffffff;
+  --field-line: var(--border);
+  --border-ring: color-mix(in srgb, #f2f2f4 28%, var(--bg));
+  --text: #aaaab3;
+  --text-h: #f7f7f8;
+  --accent: #6b44b5;
+  --accent-ink: #ffffff;
+  --accent-bg: #201832;
+  --accent-border: #f2f2f4;
+  --accent-text: color-mix(in srgb, var(--accent) 62%, #fff);
+  --accent-2: #a38bd1;
+  --success: #6fe07a;
   --success-bg: #16301f;
   --danger: #f0665c;
   --danger-bg: #33130f;
   --neutral: #e4e4e4;
   --neutral-bg: #4a4a4a;
-  --history-in: #9ed986;
-  --history-in-bg: #1e2c15;
-
-  --glow-1: 16%;
-  --glow-2: 14%;
 
   --pop: 3px 3px 0 var(--border);
   --pop-sm: 2px 2px 0 var(--border);
@@ -183,31 +160,30 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f2ede4;
+  --bg: #f3f3f4;
   --surface: #ffffff;
-  --surface-2: #ece6d9;
-  --border: #16130d;
-  --border-strong: #16130d;
-  --border-soft: #d8d0bf;
-  --border-ring: color-mix(in srgb, #16130d 35%, var(--bg));
-  --text: #55503f;
-  --text-h: #0f0d09;
-  --accent: #e89540;
-  --accent-ink: #16130d;
-  --accent-bg: #f8ebd9;
-  --accent-border: #16130d;
-  --accent-2: #7c3aed;
-  --success: #1a8f5e;
-  --success-bg: #d3f2e3;
+  --surface-2: #e9e9ec;
+  --border: #111113;
+  --border-strong: #111113;
+  --border-soft: #dadade;
+  --line: color-mix(in srgb, #111113 20%, var(--bg));
+  --field-line: color-mix(in srgb, #111113 48%, var(--bg));
+  --edge-mix: #000000;
+  --border-ring: color-mix(in srgb, #111113 30%, var(--bg));
+  --text: #52525a;
+  --text-h: #0b0b0d;
+  --accent: #5d38a3;
+  --accent-ink: #ffffff;
+  --accent-bg: #eae5f3;
+  --accent-border: #111113;
+  --accent-text: var(--accent);
+  --accent-2: #5d38a3;
+  --success: #2f7d3a;
+  --success-bg: #dcf1de;
   --danger: #d0362b;
   --danger-bg: #fbdbd8;
   --neutral: #303030;
   --neutral-bg: #d2d2d2;
-  --history-in: #5c8a52;
-  --history-in-bg: #e2ead9;
-
-  --glow-1: 0%;
-  --glow-2: 0%;
 
   --pop: 3px 3px 0 var(--border);
   --pop-sm: 2px 2px 0 var(--border);
@@ -216,13 +192,18 @@
 
 /* Color theme (Nastavení → Barva) — overrides just the accent trio, applied
    via `data-color-theme` on <html> (src/lib/ui/colorTheme.ts), independent of
-   and layered on top of the light/dark theme above. Orange matches the
-   defaults already set on :root and is listed explicitly rather than left
-   as "no attribute" so all four themes are handled the same uniform way. */
+   and layered on top of the light/dark theme above. Purple is the
+   logo's own and matches the defaults already set on :root; it is listed
+   explicitly rather than left as "no attribute" so every theme is handled
+   the same uniform way. */
 :root[data-color-theme="orange"] {
   --accent: #e89540;
-  --accent-ink: #16130d;
+  --accent-ink: #111113;
   --accent-bg: #f8ebd9;
+}
+
+:root[data-color-theme="orange"]:not([data-theme="dark"]) {
+  --accent-text: #96590f;
 }
 
 :root[data-color-theme="orange"][data-theme="dark"] {
@@ -231,23 +212,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root[data-color-theme="orange"]:not([data-theme="light"]) {
+    --accent-text: color-mix(in srgb, var(--accent) 62%, #fff);
     --accent-bg: #3a2a10;
   }
 }
 
 :root[data-color-theme="purple"] {
-  --accent: #6d5a9e;
+  --accent: #5d38a3;
   --accent-ink: #ffffff;
-  --accent-bg: #e8e2f2;
+  --accent-bg: #eae5f3;
 }
 
 :root[data-color-theme="purple"][data-theme="dark"] {
-  --accent-bg: #29233a;
+  --accent: #6b44b5;
+  --accent-bg: #201832;
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-color-theme="purple"]:not([data-theme="light"]) {
-    --accent-bg: #29233a;
+    --accent: #6b44b5;
+    --accent-bg: #201832;
   }
 }
 
@@ -257,12 +241,17 @@
   --accent-bg: #f3e0dd;
 }
 
+:root[data-color-theme="red"]:not([data-theme="dark"]) {
+  --accent-text: #a94a43;
+}
+
 :root[data-color-theme="red"][data-theme="dark"] {
   --accent-bg: #331e1b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-color-theme="red"]:not([data-theme="light"]) {
+    --accent-text: color-mix(in srgb, var(--accent) 62%, #fff);
     --accent-bg: #331e1b;
   }
 }
@@ -289,12 +278,17 @@
   --accent-bg: #dfeceb;
 }
 
+:root[data-color-theme="teal"]:not([data-theme="dark"]) {
+  --accent-text: #26706a;
+}
+
 :root[data-color-theme="teal"][data-theme="dark"] {
   --accent-bg: #1a2b2a;
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-color-theme="teal"]:not([data-theme="light"]) {
+    --accent-text: color-mix(in srgb, var(--accent) 62%, #fff);
     --accent-bg: #1a2b2a;
   }
 }
@@ -306,21 +300,6 @@
 #root {
   width: 100%;
   min-height: 100svh;
-  /* Two soft, low-opacity glows behind the flat-shadow UI — color-mix keeps
-     them tied to whatever accent color/theme is active (light/dark, and any
-     of the color-theme options) instead of hardcoding per-theme values.
-     Heights and vertical positions are in svh, not % of #root: #root grows
-     with its content, and a % height made the glows stretch and slide down
-     the moment a long list (Zobrazit vše) rendered. */
-  background:
-    radial-gradient(50% 38svh at 12% -4svh, color-mix(in srgb, var(--accent) var(--glow-1), transparent), transparent 70%),
-    radial-gradient(45% 34svh at 104% 22svh, color-mix(in srgb, var(--accent-2) var(--glow-2), transparent), transparent 70%),
-    var(--bg);
-  background-repeat: no-repeat;
-}
-
-/* Hidden off-switch (triple-click "Verze" in Nastavení) — see lib/bgGlow.ts */
-[data-bg-glow-off] #root {
   background: var(--bg);
 }
 
@@ -393,7 +372,7 @@ code {
   bottom: 0;
   z-index: 10000;
   padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
-  background: #7c3aed;
+  background: #5d38a3;
   color: #fff;
   font: 700 11px/1.3 system-ui, sans-serif;
   letter-spacing: 0.04em;

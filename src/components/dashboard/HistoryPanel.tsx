@@ -29,10 +29,10 @@ import { useChatPayments, type ChatPaymentInfo } from "../../lib/chat/chatHistor
 import Avatar from "../Avatar";
 import { rememberedPhoto } from "../../lib/names/photo";
 import { NAME_DOMAIN } from "../../lib/names/handle";
-import { nameForPayment } from "../../lib/names/namePins";
 import {
   HistoryReceiveIcon,
   HistorySendIcon,
+  HistoryRefreshIcon,
   HistoryIcon,
   CloseIcon,
   ClockIcon,
@@ -41,6 +41,13 @@ import {
   ConfirmCheckIcon,
 } from "../dashboard/icons";
 import { SheetCopyRow } from "../dashboard/CopyRow";
+import SheetClose from "../sheet/SheetClose";
+import { useChat } from "../../lib/chat/chatClient";
+import { flyFrom, flyInto, type FaceFlight } from "../../lib/ui/faceFlight";
+import { isOutgoing, paymentPerson, type PaymentPerson } from "../../lib/names/paymentPerson";
+import { percentText } from "../../lib/ui/percent";
+import EmptyNote from "../ui/EmptyNote";
+import "../InfoRow.css";
 
 /* ---------- History ---------- */
 
@@ -60,7 +67,7 @@ const KIND_NAMES: Record<string, string> = {
 };
 
 // Kinds titled by direction in the v2 detail. Board is how an on-chain
-// receive reaches the balance ("Přijmout onchain platbu"), so it counts;
+// receive reaches the balance ("Přijmout on-chain platbu"), so it counts;
 // offboard, exit and refresh move the user's own money and keep their name.
 const PAYMENT_KINDS = new Set([
   "receive",
@@ -245,26 +252,50 @@ function dayBucketKey(d: Date): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-// label is the bold left side of the day-card header, sub the lighter right
-// side (next to the transaction count) — for Dnes/Včera, sub is the plain
-// date; otherwise the date itself becomes the label and sub is the weekday.
+// label is the day's heading, sub the lighter right side: for Dnes/Včera the
+// plain date, otherwise the date itself is the label and sub is the weekday.
 function dayGroupHeader(d: Date, t: (cs: string) => string, lang: Lang): { label: string; sub: string } {
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86_400_000);
-  const dateStr = d.toLocaleDateString(localeFor(lang), { day: "numeric", month: "numeric", year: "numeric" });
+  // The year only when it is not this one.
+  const dateStr = d.toLocaleDateString(localeFor(lang), {
+    day: "numeric",
+    month: "long",
+    ...(d.getFullYear() === new Date().getFullYear() ? null : { year: "numeric" }),
+  });
   if (diffDays === 0) return { label: t("Dnes"), sub: dateStr };
   if (diffDays === 1) return { label: t("Včera"), sub: dateStr };
   return { label: dateStr, sub: d.toLocaleDateString(localeFor(lang), { weekday: "long" }) };
 }
 
-const HISTORY_ROW_HANDLE_MAX = 5;
+// The detail's times: a date in words, the year only when it is not this one.
+function fullTime(iso: string, lang: Lang): string {
+  const d = new Date(iso);
+  return d.toLocaleString(localeFor(lang), {
+    day: "numeric",
+    month: "long",
+    ...(d.getFullYear() === new Date().getFullYear() ? null : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+type PayTarget = { destination: string; amountSats?: number };
+
+// "9:56", "9:56 AM": an hour without the leading zero, as people write it.
+const rowTime = (d: Date, lang: Lang) => d.toLocaleTimeString(localeFor(lang), { hour: "numeric", minute: "2-digit" });
+
+// A signed amount with a real minus sign, as wide as the plus.
+function signedSats(n: number, lang: Lang): string {
+  return `${n > 0 ? "+" : n < 0 ? "\u2212" : ""}${Math.abs(n).toLocaleString(localeFor(lang))}`;
+}
 
 // Home list: the row says when in words a person uses ("Dnes 10:31", "Včera 09:43", "26. 11. 10:23"),
 // since that list has no day headers and a bare time reads as today.
 function rowDayTime(d: Date, t: (cs: string) => string, lang: Lang): string {
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86_400_000);
-  const time = d.toLocaleTimeString(localeFor(lang), { hour: "2-digit", minute: "2-digit" });
+  const time = rowTime(d, lang);
   if (diffDays === 0) return `${t("Dnes")} ${time}`;
   if (diffDays === 1) return `${t("Včera")} ${time}`;
   const sameYear = d.getFullYear() === new Date().getFullYear();
@@ -272,9 +303,36 @@ function rowDayTime(d: Date, t: (cs: string) => string, lang: Lang): string {
   return `${date} ${time}`;
 }
 
+// Beside a note there is room for one word about when: the time today, the day before that.
+function rowShortTime(d: Date, t: (cs: string) => string, lang: Lang): string {
+  const { label } = dayGroupHeader(d, t, lang);
+  return label === t("Dnes") ? rowTime(d, lang) : label;
+}
+
 // Motion design: the home list staggers in only on the first history read of
 // a page load, not every time Home is shown again.
 let homeListStaggered = false;
+
+// The list before its first read: the shape of what is coming. It waits a moment itself (CSS), so a quick read never
+// shows it.
+export function HistorySkeleton() {
+  return (
+    <div className="panel history-list history-skeleton" aria-hidden="true">
+      <div className="history-home-bundle">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="history-skeleton-row">
+            <span className="history-skeleton-face" />
+            <span className="history-skeleton-text">
+              <span />
+              <span />
+            </span>
+            <span className="history-skeleton-sum" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export const HistoryPanel = memo(function HistoryPanel({
   history,
@@ -283,6 +341,8 @@ export const HistoryPanel = memo(function HistoryPanel({
   wallet,
   groupByDate = false,
   stagger,
+  onMessage,
+  onPay,
 }: {
   history: Movement[];
   currency: FiatCurrency;
@@ -292,11 +352,14 @@ export const HistoryPanel = memo(function HistoryPanel({
   // Motion design: the home list's rows come in one after another, once per
   // page load, when the first history read lands.
   stagger?: "first-load";
+  // What a person's payment offers: their conversation, and the Send form filled in for them.
+  onMessage?: (peer: string) => void;
+  onPay?: (target: PayTarget) => void;
 }) {
   const t = useT();
   const lang = useLang();
-  const isBeta = useDesignVersion() === "v2";
   const [selected, setSelected] = useState<Movement | null>(null);
+  const { contacts } = useChat();
   const chatPayments = useChatPayments(history);
   const [flyingIds, setFlyingIds] = useState<Set<number>>(() => new Set());
   const seenIdsRef = useRef<Set<number>>(new Set());
@@ -403,25 +466,16 @@ export const HistoryPanel = memo(function HistoryPanel({
   if (history.length === 0 && leaving.length > 0) setLeaving([]);
   if (history.length === 0) {
     return (
-      <div className="panel history-empty">
-        <HistoryIcon />
-        <p className="muted">{t("Zatím žádné transakce.")}</p>
+      <div className="panel">
+        <EmptyNote icon={<HistoryIcon />}>{t("Zatím žádné transakce.")}</EmptyNote>
       </div>
     );
   }
-  // Shared per-movement row, used both by the flat list and inside a day
-  // group — dateInHeader drops the date from the row's own timestamp (the
-  // group header already shows it) and just leaves the time.
+  // One row, the same on Home and in the full list: who, or what happened, and
+  // when. dateInHeader drops the day, which the group's heading already says.
+  // How it was paid (Ark, Lightning) is left to the detail.
   let rowIndex = 0;
-  const renderRow = (
-    m: Movement,
-    {
-      dateInHeader,
-      seconds = true,
-      leavingRow = false,
-      homeRow = false,
-    }: { dateInHeader: boolean; seconds?: boolean; leavingRow?: boolean; homeRow?: boolean },
-  ) => {
+  const renderRow = (m: Movement, { dateInHeader, leavingRow = false }: { dateInHeader: boolean; leavingRow?: boolean }) => {
     const staggerIndex = rowIndex++;
     const positive = m.effectiveBalanceSats >= 0;
     const flying = flyingIds.has(m.id);
@@ -446,31 +500,37 @@ export const HistoryPanel = memo(function HistoryPanel({
     const amountEl = balanceHidden ? (
       <div className="amount amount-dots">• • • •</div>
     ) : failed ? (
-      attemptedSats !== 0 ? (
-        <div className="amount amount-failed">
-          {attemptedSats > 0 ? "+" : ""}
-          {attemptedSats.toLocaleString(localeFor(lang))} sats
-        </div>
-      ) : null
+      attemptedSats !== 0 ? <div className="amount amount-failed">{signedSats(attemptedSats, lang)} sats</div> : null
     ) : (
       <div className={positive ? "amount positive" : "amount negative"}>
-        {positive ? "+" : ""}
-        {m.effectiveBalanceSats.toLocaleString(localeFor(lang))}
+        {signedSats(m.effectiveBalanceSats, lang)}
         <span className="history-unit"> sats</span>
       </div>
     );
     const createdAt = new Date(m.createdAt);
-    const timeLabel = homeRow
-      ? rowDayTime(createdAt, t, lang)
-      : dateInHeader
-      ? createdAt.toLocaleTimeString(localeFor(lang), seconds ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" })
-      : createdAt.toLocaleString(localeFor(lang), {
-          day: "numeric",
-          month: "numeric",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        });
+    const kind = movementKind(m);
+    const refresh = isRefreshMovement(m);
+    const payment = !refresh && PAYMENT_KINDS.has(kind);
+    const chatInfo = payment ? chatPayments.get(m.id) : undefined;
+    const person = payment && !failed && !LIGHTNING_KINDS.has(kind) && !m.lightningInvoice ? paymentPerson(m, chatInfo, contacts) : null;
+    const title = refresh
+      ? t("Obnova mincí")
+      : failed && payment
+        ? canceled
+          ? t("Platba zrušena")
+          : t("Platba selhala")
+        : person
+          ? person.title
+          : payment && kind !== "board"
+            ? positive
+              ? t("Přijato")
+              : t("Odesláno")
+            : historyKindName(kind, t);
+    const when = dateInHeader
+      ? rowTime(createdAt, lang)
+      : chatInfo?.note
+        ? rowShortTime(createdAt, t, lang)
+        : rowDayTime(createdAt, t, lang);
     return (
       <button
         key={m.id}
@@ -497,14 +557,22 @@ export const HistoryPanel = memo(function HistoryPanel({
         }
         className={`history-item${tinted ? ` history-item--${statusTone}` : ""}`}
         style={staggering ? ({ "--i": staggerIndex } as CSSProperties) : undefined}
-        onClick={() => setSelected(m)}
+        onClick={(e) => {
+          if (person?.seed) flyFrom(e.currentTarget.querySelector(".history-icon"));
+          setSelected(m);
+        }}
       >
         <div
-          className={`history-icon ${positive && !failed ? "in" : "out"}${justConfirmed ? " just-confirmed" : ""}`}
+          className={`history-icon${failed ? " is-failed" : person?.seed ? " is-person" : ""}${statusTone === "pending" ? " is-pending" : ""}${justConfirmed ? " just-confirmed" : ""}`}
         >
-          <span className="history-icon-arrow-layer">
-            {failed ? <CloseIcon /> : positive ? <HistoryReceiveIcon /> : <HistorySendIcon />}
-          </span>
+          {statusTone === "pending" && <HistoryIconRing tone={statusTone} disc={!person?.seed} />}
+          {person?.seed && !failed ? (
+            <Avatar seed={person.seed} photo={person.handle ? rememberedPhoto(person.handle, person.seed) : undefined} size={40} />
+          ) : (
+            <span className="history-icon-arrow-layer">
+              {failed ? <CloseIcon /> : isRefreshMovement(m) ? <HistoryRefreshIcon /> : positive ? <HistoryReceiveIcon /> : <HistorySendIcon />}
+            </span>
+          )}
           {statusTone && (
             <span className="history-icon-check-layer">
               <ConfirmCheckIcon
@@ -519,70 +587,12 @@ export const HistoryPanel = memo(function HistoryPanel({
               />
             </span>
           )}
-          {statusTone === "pending" && <HistoryIconRing tone={statusTone} />}
         </div>
         <div className="history-info">
-          {(() => {
-            const kind = movementKind(m);
-            const lightning = LIGHTNING_KINDS.has(kind) || !!m.lightningInvoice;
-            const peer =
-              isRefreshMovement(m) || lightning
-                ? null
-                : ((positive ? null : nameForPayment(m)) ?? (isBeta ? chatPayments.get(m.id)?.name : null) ?? null);
-            const note = isBeta ? chatPayments.get(m.id)?.note : undefined;
-            if (homeRow) {
-              // Home list: who, or what happened, as the title; the rail (Ark, Lightning) is left to the detail.
-              const plainPayment = !failed && !isRefreshMovement(m) && PAYMENT_KINDS.has(kind) && kind !== "board";
-              const title = isRefreshMovement(m)
-                ? t("Obnova mincí")
-                : failed && PAYMENT_KINDS.has(kind)
-                  ? canceled
-                    ? t("Platba zrušena")
-                    : t("Platba selhala")
-                  : peer
-                    ? `@${peer}`
-                    : plainPayment
-                      ? positive
-                        ? t("Přijato")
-                        : t("Odesláno")
-                      : historyKindName(kind, t);
-              return (
-                <>
-                  <div className="history-kind history-kind--home">{title}</div>
-                  <div className="muted small history-sub history-sub--home">
-                    <span className="history-note">
-                      {timeLabel}
-                      {note ? ` · ${note}` : null}
-                    </span>
-                  </div>
-                </>
-              );
-            }
-            return (
-              <>
-                <div className="history-kind">
-                  {isRefreshMovement(m)
-                    ? t("Obnova mincí")
-                    : failed && PAYMENT_KINDS.has(kind)
-                      ? canceled
-                        ? t("Platba zrušena")
-                        : t("Platba selhala")
-                      : historyKindName(kind, t)}
-                  {/* A long name would crowd the amount out of the row; the detail still shows it. */}
-                  {peer && peer.length <= HISTORY_ROW_HANDLE_MAX ? <span className="history-handle"> @{peer}</span> : null}
-                </div>
-                <div className="muted small history-sub">
-                  {note && (
-                    <>
-                      <span className="history-note">{note}</span>
-                      {" · "}
-                    </>
-                  )}
-                  {timeLabel}
-                </div>
-              </>
-            );
-          })()}
+          <div className="history-kind history-kind--home">{title}</div>
+          <div className="muted small history-sub history-sub--home">
+            <span className="history-note">{chatInfo?.note ? `${chatInfo.note} · ${when}` : when}</span>
+          </div>
         </div>
         {statusTone && titleSaysFailed ? (
           amountEl
@@ -611,14 +621,6 @@ export const HistoryPanel = memo(function HistoryPanel({
     );
   };
 
-  // Home-screen recent-activity list (not groupByDate): wrap the pre-sliced
-  // rows in ONE bordered box — same outer look as the grouped "Zobrazit vše"
-  // view — but with no day-header and no per-row date (time only). The rows
-  // keep the full standalone chunky-card size: the .history-home-bundle
-  // rules deliberately do NOT shrink their padding the way
-  // .history-day-group does.
-  const mergedCard = !groupByDate;
-
   return (
     <div
       className={`panel history-list${dayGroups ? " history-list--grouped" : ""}${staggering ? " history-list--stagger" : ""}`}
@@ -628,22 +630,18 @@ export const HistoryPanel = memo(function HistoryPanel({
           <div className="history-day-group" key={g.key}>
             <div className="history-day-header">
               <span className="history-day-label">{g.label}</span>
-              <span className="history-day-count">
-                {g.sub} · {g.items.length === 1 ? t("1 transakce") : tf(t("{n} transakce"), { n: g.items.length })}
-              </span>
+              <span className="history-day-count">{g.sub}</span>
             </div>
-            {g.items.map((m) => renderRow(m, { dateInHeader: true }))}
+            <div className="history-day-rows">{g.items.map((m) => renderRow(m, { dateInHeader: true }))}</div>
           </div>
         ))
-      ) : mergedCard ? (
+      ) : (
         <div className="history-home-bundle">
-          {history.map((m) => renderRow(m, { dateInHeader: true, seconds: false, homeRow: true }))}
+          {history.map((m) => renderRow(m, { dateInHeader: false }))}
           {leaving
             .filter((m) => !history.some((h) => h.id === m.id))
-            .map((m) => renderRow(m, { dateInHeader: true, seconds: false, leavingRow: true, homeRow: true }))}
+            .map((m) => renderRow(m, { dateInHeader: false, leavingRow: true }))}
         </div>
-      ) : (
-        history.map((m) => renderRow(m, { dateInHeader: false }))
       )}
       {selected && (
         <TxDetailModal
@@ -653,6 +651,8 @@ export const HistoryPanel = memo(function HistoryPanel({
           wallet={wallet}
           chatInfo={chatPayments.get(selected.id)}
           history={history}
+          onMessage={onMessage}
+          onPay={onPay}
           onClose={() => setSelected(null)}
         />
       )}
@@ -771,7 +771,7 @@ function extractOnchainTxid(metadataJson: string): string | null {
 // than by movement id. This looks up the matching WalletTransaction (via the
 // txid recovered from metadataJson) to fill that gap for onchain-kind
 // movements (board/send_onchain/offboard/exit) — same data Settings →
-// "Onchain transakce" already shows, just surfaced where a user actually
+// "On-chain transakce" already shows, just surfaced where a user actually
 // looks for it. Scoped to onchain-kind movements like the rest of
 // ONCHAIN_STATUS_KINDS handling.
 // `undefined` while looking, `null` when this wallet's own on-chain history
@@ -827,6 +827,8 @@ function TxDetailModal({
   wallet,
   chatInfo,
   history,
+  onMessage,
+  onPay,
   onClose,
 }: {
   movement: Movement;
@@ -835,15 +837,19 @@ function TxDetailModal({
   wallet: WalletClient;
   chatInfo?: ChatPaymentInfo;
   history?: readonly Movement[];
+  // Left out where they lead nowhere new: no "Napsat" inside the conversation itself.
+  onMessage?: (peer: string) => void;
+  onPay?: (target: PayTarget) => void;
   onClose: () => void;
 }) {
   const t = useT();
   const lang = useLang();
+  const { contacts } = useChat();
   const isBeta = useDesignVersion() === "v2";
   // A failed or canceled movement moved nothing (effective change 0), so its
   // direction is the attempted one, as in the history row.
   const failed = m.status === "failed" || m.status === "canceled";
-  const positive = (failed ? m.intendedBalanceSats : m.effectiveBalanceSats) >= 0;
+  const positive = !isOutgoing(m);
   // A message the payer attached to a Lightning-address payment (beta). That
   // payment arrives as a plain Ark receive, so it is found by amount and time
   // among the incoming ones, and asked once per movement.
@@ -861,6 +867,7 @@ function TxDetailModal({
   const onchainDetail = useOnchainTxDetail(wallet, onchainTxid, isOnchainKind);
   // A payment is titled by its direction (PAYMENT_KINDS).
   const isPayment = PAYMENT_KINDS.has(movementKind(m)) && !isRefreshMovement(m);
+  const person = isPayment && !noAddresses ? paymentPerson(m, chatInfo, contacts) : null;
   const title =
     isRefreshMovement(m)
       ? t("Obnova mincí")
@@ -926,13 +933,13 @@ function TxDetailModal({
       {showCreated && (
         <div className="info-row">
           <span>{t("Vytvořeno")}</span>
-          <strong>{new Date(m.createdAt).toLocaleString(localeFor(lang))}</strong>
+          <strong>{fullTime(m.createdAt, lang)}</strong>
         </div>
       )}
       {m.completedAt && (
         <div className="info-row">
           <span>{showCreated ? t("Dokončeno") : t("Čas")}</span>
-          <strong>{new Date(m.completedAt).toLocaleString(localeFor(lang))}</strong>
+          <strong>{fullTime(m.completedAt, lang)}</strong>
         </div>
       )}
       {!balanceHidden && !failed && btcChangePct !== null && (
@@ -941,44 +948,15 @@ function TxDetailModal({
           {btcChangePct === undefined ? (
             <span className="txd-skeleton" aria-label={t("Načítám…")} />
           ) : (
-            <strong className={`txd-value-in ${btcChangePct >= 0 ? "txd-up" : "txd-down"}`}>
-              {btcChangePct >= 0 ? "+" : "\u2212"}
-              {Math.abs(btcChangePct).toLocaleString(localeFor(lang), {
-                minimumFractionDigits: 1,
-                maximumFractionDigits: 1,
-              })}
-              {" %"}
+            // Under half a tenth it is shown as 0,0: neither up nor down.
+            <strong className={`txd-value-in${Math.abs(btcChangePct) < 0.05 ? "" : btcChangePct > 0 ? " txd-up" : " txd-down"}`}>
+              {Math.abs(btcChangePct) < 0.05 ? "" : btcChangePct > 0 ? "+" : "\u2212"}
+              {percentText(btcChangePct)}
             </strong>
           )}
         </div>
       )}
-      {(() => {
-        const n = m.effectiveBalanceSats < 0 ? nameForPayment(m) : null;
-        if (!n) return null;
-        // The avatar is a checksum of the address, so it is drawn from where the
-        // money actually went, never from what the name points at today. The photo only
-        // shows when the name's remembered address is that one.
-        const paidTo = m.sentToAddresses.map(formatAddressValue).find((a) => /^t?ark1/i.test(a));
-        return (
-          <div className="info-row">
-            <span>{t("Příjemce")}</span>
-            <span className="recipient-chip">
-              {paidTo && <Avatar seed={paidTo} photo={rememberedPhoto(n, paidTo)} size={32} />}
-              <strong className="recipient-chip-name">
-                {n}
-                <span className="recipient-chip-domain">@{NAME_DOMAIN}</span>
-              </strong>
-            </span>
-          </div>
-        );
-      })()}
-      {isBeta && positive && chatInfo?.name && (
-        <div className="info-row">
-          <span>{t("Odesílatel")}</span>
-          <strong>@{chatInfo.name}</strong>
-        </div>
-      )}
-      {isBeta && chatInfo?.note && (
+      {chatInfo?.note && (
         <div className="info-row txd-note-row">
           <span>{t("Zpráva")}</span>
           <strong className="txd-note">{chatInfo.note}</strong>
@@ -1009,13 +987,16 @@ function TxDetailModal({
       balanceHidden={balanceHidden}
       sincePayment={sincePayment}
       summary={summary}
+      person={person}
+      onMessage={onMessage}
+      onPay={onPay}
       onClose={onClose}
     />
   );
 }
 
-// The payment detail in the shared sheet. The amount is the headline;
-// everything else sits in the card under it.
+// The payment detail in the shared sheet: who, how much, and what can be done
+// about it. Everything else sits in the card between.
 function TxDetailSheet({
   movement: m,
   title,
@@ -1023,6 +1004,9 @@ function TxDetailSheet({
   balanceHidden,
   sincePayment,
   summary,
+  person,
+  onMessage,
+  onPay,
   onClose,
 }: {
   movement: Movement;
@@ -1031,12 +1015,34 @@ function TxDetailSheet({
   balanceHidden: boolean;
   sincePayment: BtcSincePayment | null | undefined;
   summary: ReactNode;
+  person: PaymentPerson | null;
+  onMessage?: (peer: string) => void;
+  onPay?: (target: PayTarget) => void;
   onClose: () => void;
 }) {
   const t = useT();
   const lang = useLang();
   const { closing, closeThen } = useSheetClose();
-  const close = () => closeThen(onClose);
+  const faceRef = useRef<HTMLSpanElement>(null);
+  const flight = useRef<FaceFlight | null>(null);
+  // Before the first paint, so the avatar is never seen in two places.
+  useLayoutEffect(() => {
+    if (faceRef.current) flight.current = flyInto(faceRef.current);
+    return () => {
+      flight.current?.drop();
+      flight.current = null;
+    };
+  }, []);
+  const close = () => {
+    flight.current?.back();
+    closeThen(onClose);
+  };
+  // To another screen: the row is about to go, so nothing flies back to it.
+  const leaveFor = (then: () => void) => () =>
+    closeThen(() => {
+      onClose();
+      then();
+    });
   const [rate, setRate] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -1052,6 +1058,11 @@ function TxDetailSheet({
     };
   }, [currency]);
   const failed = m.status === "failed" || m.status === "canceled";
+  // What was meant to arrive: the fee is on top of it (Movement.intendedBalanceSats).
+  const paid = Math.abs(m.intendedBalanceSats) || Math.abs(m.effectiveBalanceSats);
+  // Not while it is still on its way: "again" would be a second payment.
+  const canPay = !!person?.payTo && !!onPay && m.status !== "pending";
+  const canMessage = !!person?.peer && !!onMessage;
   // A failed movement moved nothing: the headline is what was attempted, struck out.
   const sats = failed ? m.intendedBalanceSats : m.effectiveBalanceSats;
   const sign = sats > 0 ? "+" : sats < 0 ? "\u2212" : "";
@@ -1068,8 +1079,36 @@ function TxDetailSheet({
           : null;
   return (
     <Sheet closing={closing} onBackdrop={close} screenKey="tx">
-      <Screen>
-        <h2 className="txd-kind">{title}</h2>
+      <Screen className="txd">
+        <SheetClose onClick={close} />
+        {person ? (
+          <div className="txd-person">
+            {person.seed && (
+              <span ref={faceRef} className="txd-face">
+                <Avatar seed={person.seed} photo={person.handle ? rememberedPhoto(person.handle, person.seed) : undefined} size={72} />
+              </span>
+            )}
+            <h2 className="txd-kind">
+              {person.handle && person.title === `@${person.handle}` ? (
+                <>
+                  {person.handle}
+                  <span className="txd-domain">@{NAME_DOMAIN}</span>
+                </>
+              ) : (
+                person.title
+              )}
+            </h2>
+            {/* A nickname is the user's own word for them; the name the money went to stays in sight. */}
+            {person.handle && person.title !== `@${person.handle}` && (
+              <p className="txd-handle">
+                {person.handle}@{NAME_DOMAIN}
+              </p>
+            )}
+            {failed && <p className="txd-state">{title}</p>}
+          </div>
+        ) : (
+          <h2 className="txd-kind">{title}</h2>
+        )}
         {balanceHidden ? (
           <div className="balance-value balance-dots txd-dots">• • • • • •</div>
         ) : (
@@ -1093,9 +1132,24 @@ function TxDetailSheet({
           </div>
         )}
         <div className="txd-card">{summary}</div>
-        <button type="button" className="secondary sht-wide" onClick={close}>
-          {t("Zavřít")}
-        </button>
+        {(canMessage || canPay) && (
+          <div className="sht-actions">
+            {canMessage && (
+              <button type="button" className="secondary" onClick={leaveFor(() => onMessage!(person!.peer!))}>
+                {t("Napsat zprávu")}
+              </button>
+            )}
+            {canPay && (
+              <button
+                type="button"
+                className="primary"
+                onClick={leaveFor(() => onPay!({ destination: person!.payTo!, ...(paid > 0 ? { amountSats: paid } : {}) }))}
+              >
+                {t("Poslat znovu")}
+              </button>
+            )}
+          </div>
+        )}
       </Screen>
     </Sheet>
   );

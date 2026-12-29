@@ -142,7 +142,7 @@ export function PersonRow({
   const row = (
     <>
       <span className="history-icon snd-person-icon">
-        <Mark look={look} size={46} />
+        <Mark look={look} size={40} />
       </span>
       <span className="history-info">
         <span className={`history-kind history-kind--home${title.includes("@") ? " snd-person-addr" : ""}`}>{title}</span>

@@ -52,7 +52,7 @@ export const TIMEOUT_MESSAGE = "Počkej chvíli…";
 // that fetches a *fresh* invoice, so the retry is a second real payment on
 // top of a first one that may well settle. Tagged via `name` rather than by
 // matching the message, which is translated and reused by every caller.
-const TIMEOUT_ERROR_NAME = "WalletCallTimeout";
+export const TIMEOUT_ERROR_NAME = "WalletCallTimeout";
 
 function makeTimeoutError(message: string): Error {
   const err = new Error(message);

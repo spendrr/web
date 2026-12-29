@@ -10,8 +10,8 @@ describe("manifest variants", () => {
   it("dark differs from light only in theme and background colour", () => {
     const light = read("manifest.json");
     const dark = read("manifest-dark.json");
-    expect(dark.theme_color).toBe("#100e0a");
-    expect(dark.background_color).toBe("#100e0a");
+    expect(dark.theme_color).toBe("#0c0c0e");
+    expect(dark.background_color).toBe("#0c0c0e");
     expect({ ...dark, theme_color: light.theme_color, background_color: light.background_color }).toEqual(light);
   });
 });

@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { fetchBtcPriceHistory, fetchBtcRates, formatFiat, type PricePoint } from "../lib/price";
 import type { FiatCurrency } from "../lib/currency";
 import { useT } from "../lib/i18n";
 import { readPriceSnapshot, storePrice, storePriceHistory } from "../lib/ui/priceSnapshot";
+import { percentText } from "../lib/ui/percent";
 import "./SettingsPriceCard.css";
 
 const SPARK_W = 100;
@@ -71,7 +72,9 @@ export default function SettingsPriceCard({
         <span className="set-price-label">{t("Kurz a převodník")}</span>
         <span className="set-price-head">
           {price !== null ? (
-            <span className={`set-price-value${failed ? " stale" : ""}`}>{formatFiat(price, currency)}</span>
+            <span className={`set-price-value${failed ? " stale" : ""}`} style={{ "--ch": formatFiat(price, currency).length } as CSSProperties}>
+              {formatFiat(price, currency)}
+            </span>
           ) : failed ? (
             <span className="set-price-value stale">–</span>
           ) : (
@@ -79,7 +82,9 @@ export default function SettingsPriceCard({
           )}
           {changePct !== null && (
             <span className="set-price-change">
-              {changePct >= 0 ? "▲" : "▼"} {Math.abs(changePct).toFixed(1).replace(".", ",")} %
+              <span>
+                {changePct >= 0 ? "▲" : "▼"} {percentText(changePct)}
+              </span>
               <span className="set-price-range">{t("30 dní")}</span>
             </span>
           )}

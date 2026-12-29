@@ -25,7 +25,8 @@
   height: 100%;
   max-width: 560px;
   margin-inline: auto;
-  padding: max(16px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom));
+  /* The page header sits exactly where every other page has it. */
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 20px max(12px, env(safe-area-inset-bottom));
 }
 
 .cht-panel.has-keyboard .cht-inner {
@@ -45,8 +46,13 @@
 .cht-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
+  gap: 12px;
+  min-height: 42px;
+}
+
+/* The view spaces its parts itself. */
+.cht-view .page-header {
+  margin-bottom: 0;
 }
 
 .cht-title {
@@ -55,16 +61,6 @@
   font-size: 26px;
   letter-spacing: -0.02em;
   color: var(--text-h);
-}
-
-.cht-title-list {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.cht-title-list svg {
-  flex: none;
-  color: color-mix(in srgb, var(--text-h) 35%, var(--text-dim));
 }
 
 .cht-title.is-small {
@@ -142,10 +138,8 @@ button.cht-icon-btn svg {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border: var(--border-w) solid var(--border);
   border-radius: 14px;
   background: var(--accent-bg);
-  box-shadow: var(--pop-sm);
   font-size: 14px;
   color: var(--text-h);
 }
@@ -301,7 +295,7 @@ button.cht-row + button.cht-row .cht-row-main::before {
 }
 
 .cht-row-last.is-live {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -318,7 +312,7 @@ button.cht-row.is-unread .cht-row-last:not(.is-live, .is-error) {
 }
 
 button.cht-row.is-unread .cht-row-time {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 
@@ -714,7 +708,7 @@ button.cht-linkcard:is(:hover, :active):not(:disabled) {
   align-items: center;
   gap: 2px;
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 700;
 }
@@ -724,10 +718,9 @@ a.cht-leave-open {
   display: block;
   width: 100%;
   padding: 13px 20px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--btn-edge);
   border-radius: 12px;
   background: var(--accent);
-  box-shadow: var(--pop-sm);
   color: var(--accent-ink);
   font-size: 14px;
   font-weight: 700;
@@ -737,8 +730,7 @@ a.cht-leave-open {
 }
 
 a.cht-leave-open:active {
-  transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--border);
+  transform: scale(0.98);
 }
 
 .cht-leave-host {
@@ -806,9 +798,13 @@ button.cht-e2e-info svg {
 @media (hover: hover) {
   button.cht-e2e-info:hover {
     background: var(--neutral-bg);
-    box-shadow: none;
-    transform: none;
   }
+}
+
+/* A mark in a line of text: it neither lifts nor sinks. */
+button.cht-e2e-info:is(:hover, :active):not(:disabled) {
+  box-shadow: none;
+  transform: none;
 }
 
 .cht-e2e-mark {
@@ -820,7 +816,7 @@ button.cht-e2e-info svg {
   height: 56px;
   border-radius: 50%;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .cht-e2e-mark svg {
@@ -833,7 +829,7 @@ button.cht-e2e-info svg {
   align-items: center;
   gap: 10px;
   margin: 12px 0 6px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 700;
 }
@@ -890,7 +886,7 @@ button.cht-jump:is(:hover, :active) {
 }
 
 .cht-read {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* The other side typing, or entering an amount (tap-to-pay's dots). */
@@ -965,7 +961,7 @@ button.cht-jump:is(:hover, :active) {
 }
 
 .cht-profile-row + .cht-profile-row {
-  border-top: 1.5px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 
 /* No hover tint: it sticks on touch and under a resting mouse after the tap,
@@ -996,7 +992,7 @@ button.cht-profile-row:hover {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border-top: 1.5px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 
 /* Two rows of four groups, read aloud or side by side. */
@@ -1019,10 +1015,6 @@ button.cht-profile-row:hover {
 
 .cht-profile-row b.is-in {
   color: var(--success);
-}
-
-button.cht-danger {
-  color: var(--danger);
 }
 
 .cht-bubble.is-pressed {
@@ -1094,10 +1086,10 @@ button.cht-danger {
   gap: 2px;
   height: 48px;
   padding: 4px;
-  border: var(--border-w) solid var(--border);
+  border: var(--border-w) solid var(--border-soft);
   border-radius: 999px;
   background: var(--surface);
-  box-shadow: var(--pop-sm);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.26);
 }
 
 button.cht-menu-emoji {
@@ -1277,7 +1269,6 @@ button.cht-retry:hover {
 .cht-money-label {
   font-size: 12px;
   font-weight: 600;
-  opacity: 0.7;
 }
 
 .cht-money-amount {
@@ -1381,7 +1372,7 @@ button.cht-chip {
 
 .cht-chip-icon {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .cht-chip-main {
@@ -1406,22 +1397,25 @@ button.cht-chip {
   }
 }
 
-/* Buttons stay at the bottom edge while the field grows upward. */
+/* One object: the frame is the only outline in it, the discs sit in its round ends (their radius plus the padding), and
+   at most one of them is solid, the send button once there is something to send.
+   Buttons stay at the bottom edge while the field grows upward. */
 .cht-input-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
-  padding: 4px;
-  border: var(--border-w) solid var(--border);
-  border-radius: 24px;
+  gap: 4px;
+  padding: 5px;
+  border: var(--border-w) solid var(--border-soft);
+  border-radius: 26px;
   background: var(--surface);
+  transition: border-color 0.2s var(--ease-out);
 }
 
 textarea.cht-input {
   display: block;
   max-height: 120px;
   margin: 0;
-  padding: 10px 4px;
+  padding: 10px 4px 10px 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1440,14 +1434,14 @@ button.cht-send {
   width: 40px;
   height: 40px;
   padding: 0;
+  border: 0;
   border-radius: 50%;
   box-shadow: none;
 }
 
 button.cht-btc {
-  border: var(--border-w) solid var(--border);
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--accent-bg);
+  color: var(--accent-text);
 }
 
 /* The fill grows out of the middle when there is something to send and
@@ -1457,12 +1451,10 @@ button.cht-send {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border: var(--border-w) solid var(--border);
   background: transparent;
-  color: var(--bg);
+  color: var(--accent-ink);
   transition:
     color 0.24s var(--ease-out),
-    border-color 0.24s var(--ease-out),
     transform 0.16s var(--ease-out);
 }
 
@@ -1472,19 +1464,18 @@ button.cht-send::before {
   inset: 0;
   z-index: -1;
   border-radius: 50%;
-  background: var(--text-h);
+  background: var(--accent);
   transition: transform 0.34s var(--ease-spring);
 }
 
 button.cht-send svg {
-  transform: translateX(-1px);
+  transform: translateX(1px);
   transition: transform 0.38s var(--ease-spring);
 }
 
 button.cht-send:disabled {
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text-dim);
-  border-color: var(--border-soft);
   opacity: 1;
   box-shadow: none;
 }
@@ -1496,7 +1487,39 @@ button.cht-send:disabled::before {
 }
 
 button.cht-send:disabled svg {
-  transform: translateX(-1px) scale(0.9);
+  transform: translateX(1px) scale(0.9);
+}
+
+/* The right end of the field. With photos it holds two buttons in one place and shows one of them; the hidden one
+   takes no tap and no focus. */
+.cht-end {
+  display: grid;
+  flex: none;
+}
+
+.cht-end > button {
+  grid-area: 1 / 1;
+}
+
+.cht-end > .cht-photo-btn {
+  transition:
+    transform 0.24s var(--ease-out),
+    opacity 0.16s var(--ease-out),
+    visibility 0s;
+}
+
+.cht-end.is-photo > .cht-send,
+.cht-end.is-send > .cht-photo-btn {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.cht-end.is-send > .cht-photo-btn {
+  transform: scale(0.6);
+}
+
+.cht-end.is-photo > .cht-send:disabled {
+  background: transparent;
 }
 
 button.cht-btc {
@@ -1549,7 +1572,7 @@ input.cht-pay-note:focus {
 }
 
 .cht-pay-note + .cht-repeat {
-  border-top: 2px solid var(--border-soft);
+  border-top: 1px solid var(--line);
 }
 
 .cht-repeat {
@@ -1600,7 +1623,8 @@ input.cht-pay-note:focus {
    App.css gives every <button> a resting --pop-sm shadow and a lift on hover.
    Flat controls (icon buttons, the Žádosti section, mode tabs, send) get
    neither; rows and pills keep their resting shadow but do not lift, they
-   tint. Press stays App.css's. Hover is gated to real pointers: on touch
+   tint. The round header buttons do not even tint, like .page-back beside
+   them: the grey stayed behind the tap. Press stays App.css's. Hover is gated to real pointers: on touch
    :hover stays matched after the tap. */
 button:is(.cht-icon-btn, .cht-section, .cht-send, .cht-btc, .cht-schedule-x, .cht-chip):is(:hover, :active):not(:disabled) {
   transform: none;
@@ -1618,12 +1642,12 @@ button.cht-row:is(:hover, :active):not(:disabled) {
 }
 
 @media (hover: hover) {
-  button:is(.cht-row, .cht-icon-btn, .cht-chip):hover:not(:disabled) {
+  button:is(.cht-row, .cht-chip):hover:not(:disabled) {
     background: var(--surface-2);
   }
 
   button.cht-section:hover:not(:disabled) {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   button:is(.cht-btc, .cht-send):hover:not(:disabled) {
@@ -1631,7 +1655,7 @@ button.cht-row:is(:hover, :active):not(:disabled) {
   }
 }
 
-button:is(.cht-row, .cht-icon-btn, .cht-chip):active:not(:disabled) {
+button:is(.cht-row, .cht-chip):active:not(:disabled) {
   background: var(--border-soft);
 }
 
@@ -1877,7 +1901,8 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
   .cht-chevron,
   button.cht-send,
   button.cht-send::before,
-  button.cht-send svg {
+  button.cht-send svg,
+  .cht-end > .cht-photo-btn {
     transition: none;
   }
 }
@@ -1924,7 +1949,12 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
   box-shadow: none;
 }
 
-.cht-panel :is(button.cht-btc, button.cht-jump) {
+/* The message field stays in use for a whole conversation: a step darker is enough. */
+.cht-panel .cht-input-row:focus-within {
+  border-color: var(--border-ring);
+}
+
+.cht-panel button.cht-jump {
   border-width: 1.5px;
 }
 
@@ -2006,12 +2036,6 @@ button:is(.cht-btc, .cht-send):active:not(:disabled) {
 .cht-panel .sht-actions button {
   min-height: 48px;
   border-width: 1.5px;
-  box-shadow: 1.5px 1.5px 0 var(--border-soft);
-}
-
-.cht-panel .sht-actions button:active:not(:disabled) {
-  transform: translate(1.5px, 1.5px);
-  box-shadow: none;
 }
 
 /* The info dot stays 18px but its touch target is 44px (the .cht-e2e line has room around it). */
@@ -2202,8 +2226,7 @@ button.cht-photo-show {
   white-space: nowrap;
 }
 
-/* A bare mark next to the send disc, the same size and stroke as the plane in
-   it, so the two read as a pair; the ring around it was a third circle. */
+/* A bare mark: only sending gets a disc. */
 button.cht-photo-btn {
   display: inline-flex;
   align-items: center;
@@ -2297,4 +2320,14 @@ button.cht-viewer-btn:is(:hover, :active):not(:disabled) {
   background: rgb(255 255 255 / 0.26);
   transform: none;
   box-shadow: none;
+}
+
+/* Under everything else, as a quiet red line: the first thing to do with a person is not to block them. */
+.sht-sheet .sht-link.cht-block {
+  color: var(--danger);
+  text-decoration: none;
+}
+
+.cht-panel :is(.cht-profile-list, .cht-profile-row) {
+  border-color: var(--line);
 }

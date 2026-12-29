@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockWaits, brickPile, MAX_BRICKS, NETWORK_FRESH_MS } from "../src/lib/send/blockWaits";
+import { blockWaits, brickPile, cardWaits, MAX_BRICKS, NETWORK_FRESH_MS } from "../src/lib/send/blockWaits";
 import { FEES_MAX_AGE_MS } from "../src/lib/publicData";
 import { parseRecentBlocks } from "../src/lib/send/fees";
 
@@ -26,6 +26,30 @@ describe("blockWaits", () => {
     ];
     expect(blockWaits(blocks, T - 50).map((w) => w.sec)).toEqual([0, 0]);
     expect(blockWaits([], T)).toEqual([]);
+  });
+});
+
+describe("cardWaits", () => {
+  const at = T * 1000;
+  const recent = [
+    { height: 12, timestamp: T - 60 },
+    { height: 11, timestamp: T - 660 },
+  ];
+  const tip = { ...recent[0], txCount: 1, weight: 1, recent, at };
+
+  it("counts the running wait only from a fresh answer", () => {
+    expect(cardWaits(tip, at, false)).toEqual({ waits: [{ height: 12, sec: 600 }, { height: null, sec: 60 }], live: true });
+    expect(cardWaits(tip, at + NETWORK_FRESH_MS + 1, false).live).toBe(false);
+  });
+
+  it("keeps the mined blocks of an old answer while a new one loads", () => {
+    expect(cardWaits(tip, at + 86_400_000, false).waits[0]).toEqual({ height: 12, sec: 600 });
+  });
+
+  it("shows nothing old once loading failed", () => {
+    expect(cardWaits(tip, at + 86_400_000, true)).toEqual({ waits: [], live: false });
+    expect(cardWaits(tip, at + 60_000, true).live).toBe(true);
+    expect(cardWaits(null, at, false)).toEqual({ waits: [], live: false });
   });
 });
 

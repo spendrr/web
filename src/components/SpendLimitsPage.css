@@ -2,7 +2,7 @@
    decoration. Ink for data, the accent only where it carries meaning. */
 .limits-page {
   /* Card edges: between the hairline and the full ink outline. */
-  --limits-edge: color-mix(in srgb, var(--border) 66%, var(--surface));
+  --limits-edge: var(--line);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -333,16 +333,13 @@
 }
 .limits-row-value {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 16px;
   font-weight: 600;
   color: var(--text-h);
   font-variant-numeric: tabular-nums;
-}
-.limits-row-value::after {
-  content: "›";
-  margin-left: 10px;
-  font-weight: 400;
-  color: var(--text-dim);
 }
 .limits-row-value.is-off {
   font-weight: 400;

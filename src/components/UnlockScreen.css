@@ -1,0 +1,358 @@
+/* The unlock screen (UnlockScreen.tsx), `unl-` prefix. */
+
+/* Hangs from the top: on a tall screen a comfortable gap, on a short one little enough for the field to stay above an
+   open keyboard. svh does not change with the keyboard, so the screen stands still when it opens. */
+.unl {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 440px;
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top, 0px) + clamp(36px, 36px + (100svh - 568px) * 0.35, 138px)) 24px
+    calc(env(safe-area-inset-bottom, 0px) + 24px);
+  text-align: center;
+}
+
+/* --- Whose wallet it is ---------------------------------------------------- */
+
+.unl-face {
+  position: relative;
+  width: 96px;
+  height: 96px;
+}
+
+.unl-face-pic {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.unl-face-pic > :is(svg, .avatar-photo) {
+  display: block;
+  border-radius: 50%;
+}
+
+/* Small enough for the ring to run clear of the dot. */
+.unl-mark {
+  display: block;
+  width: auto;
+  height: 58px;
+}
+
+.unl-mark.is-cream {
+  display: none;
+}
+
+/* Same dark-theme conditions as the tokens in index.css. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .unl-mark.is-ink {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .unl-mark.is-cream {
+    display: block;
+  }
+}
+:root[data-theme="dark"] .unl-mark.is-ink {
+  display: none;
+}
+:root[data-theme="dark"] .unl-mark.is-cream {
+  display: block;
+}
+
+.unl-ring {
+  position: absolute;
+  inset: -8px;
+  width: 112px;
+  height: 112px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.unl-ring circle {
+  stroke: var(--accent-text);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 24 100;
+  transform-origin: 50% 50%;
+  transition:
+    stroke-dasharray 0.26s var(--ease-out),
+    stroke 0.26s ease;
+}
+
+.unl-face:is(.is-busy, .is-open) .unl-ring {
+  opacity: 1;
+}
+
+.unl-face.is-busy .unl-ring circle {
+  animation: unl-turn 1s linear infinite;
+}
+
+/* It really is open: the ring closes. */
+.unl-face.is-open .unl-ring circle {
+  stroke: var(--success);
+  stroke-dasharray: 100 100;
+}
+
+@keyframes unl-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.unl-title {
+  margin: 22px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-h);
+}
+
+/* --- The way in ------------------------------------------------------------ */
+
+.unl-way {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  margin-top: 28px;
+}
+
+.unl-field {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 60px;
+  padding: 0 8px 0 18px;
+  border: var(--border-w) solid var(--field-line);
+  border-radius: 18px;
+  background: var(--surface);
+  transition: border-color 0.2s ease;
+}
+
+.unl-field.is-wrong {
+  border-color: var(--danger);
+}
+
+.unl-field input,
+.unl-field input:focus {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background: none;
+  font-size: 17px;
+  color: var(--text-h);
+}
+
+/* None of the generic button's outline, shadow or lift, in any state. */
+:root .unl :is(.unl-eye, .unl-go, .unl-link),
+:root .unl :is(.unl-eye, .unl-go, .unl-link):is(:hover, :active, :disabled) {
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+:root .unl .unl-eye {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+
+.unl-eye svg {
+  width: 21px;
+  height: 21px;
+}
+
+:root .unl .unl-go {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 13px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.unl-go svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Nothing typed yet. While the wallet opens it keeps its colour: working, not unavailable. */
+:root .unl .unl-go:disabled {
+  opacity: 1;
+}
+:root .unl .unl-go:disabled:not([aria-busy="true"]) {
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+/* The one round button. */
+:root .unl .unl-finger {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin: 8px 0 6px;
+  padding: 0;
+  border: 2px solid var(--btn-edge);
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+:root .unl .unl-finger:disabled {
+  opacity: 1;
+}
+
+.unl-finger :is(.settings-icon, svg) {
+  display: block;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  color: inherit;
+}
+
+:root .unl .unl-plain {
+  border: 2px solid var(--btn-edge);
+}
+
+.unl-plain {
+  width: 100%;
+  min-height: 56px;
+  margin-top: 28px;
+  font-size: 16px;
+}
+
+/* What went wrong, or Caps Lock: a line of its own that is there even when it is empty. */
+.unl-line {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 21px;
+  margin: 10px 0 0;
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.unl-line.is-danger {
+  color: var(--danger);
+}
+
+.unl-line.unl-why {
+  font-weight: 500;
+  color: var(--text);
+}
+
+:root .unl .unl-link {
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 14px;
+  background: none;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+:root .unl .unl-link:is(:hover, :active):not(:disabled) {
+  color: var(--text-h);
+}
+
+:root .unl .unl-link.is-danger,
+:root .unl .unl-link.is-danger:is(:hover, :active):not(:disabled) {
+  color: var(--danger);
+}
+
+/* At the bottom edge, away from the way in. */
+:root .unl .unl-foot {
+  margin-top: auto;
+}
+
+.unl-lost {
+  margin: 12px 0;
+  text-align: left;
+}
+
+/* The technical reason: secondary to the sentence above it, but it can be copied into a bug report. */
+.unl-lost code,
+.unl-code {
+  display: inline-block;
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.75;
+  word-break: break-word;
+}
+
+/* --- Between the unlock screen and the wallet ------------------------------- */
+
+/* The avatar flies between the middle of this screen and the header (unlockFlight.ts). */
+:root[data-unlock-flight] .unl-face-pic > :is(svg, .avatar-photo),
+:root[data-unlock-flight] .dashboard-header:not([hidden]) .header-me > :first-child {
+  view-transition-name: own-face;
+}
+:root[data-unlock-flight]::view-transition-group(own-face) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-morph);
+}
+
+/* The rest of one screen goes before the other comes: the two never show through each other. */
+:root[data-unlock-flight]::view-transition {
+  background: var(--bg);
+}
+:root[data-unlock-flight]::view-transition-old(root) {
+  animation: unl-out 0.13s ease-in both;
+}
+:root[data-unlock-flight]::view-transition-new(root) {
+  animation: unl-in 0.3s var(--ease-out) 0.12s both;
+}
+@keyframes unl-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes unl-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Any other swap of the whole page is a plain crossfade. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 360ms;
+  animation-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unl-ring,
+  .unl-ring circle,
+  .unl-field,
+  .unl-go {
+    transition: none;
+  }
+  /* Still a sign of work, without the turning. */
+  .unl-face.is-busy .unl-ring circle {
+    animation-duration: 3s;
+  }
+}

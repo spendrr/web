@@ -5,6 +5,7 @@ import { blocksToApproxDuration } from "../lib/ui/blocks";
 import { localeFor, tf, type Lang } from "../lib/i18n";
 import type { ExitCoinView, ExitOverview } from "../lib/exit/exitModel";
 import type { ExitActionErrorCode } from "../lib/exit/exitActions";
+import type { ExitTracker } from "../lib/exit/useExitTracker";
 
 type T = (s: string) => string;
 
@@ -31,7 +32,7 @@ export function txProgress(o: ExitOverview): { confirmed: number; total: number 
   return o.txProgress;
 }
 
-// One short line for the home card, under the "Nouzový exit" title.
+// Where the exit is, in one short line.
 export function homeHeadline(o: ExitOverview, t: T, lang: Lang): string {
   switch (o.stage) {
     case "ready":
@@ -51,6 +52,41 @@ export function homeHeadline(o: ExitOverview, t: T, lang: Lang): string {
     default:
       return "";
   }
+}
+
+// The exit on Home: one line, what threatens it first, then where it is, and the money in it beside that line, since
+// it is out of the balance for as long as the exit runs. `alert` puts it above everything else there. With the balance
+// hidden no amount is named, but a warning always is.
+export function exitHomeLine(
+  tracker: Pick<ExitTracker, "overview" | "feesMissing" | "error">,
+  t: T,
+  lang: Lang,
+  hidden = false,
+): { line: string; side: string | null; alert: boolean; ready: boolean } {
+  const o = tracker.overview;
+  const ready = o.stage === "ready";
+  // liveSats, not balance.pendingExitSats: that one only counts coins whose exit already confirmed, and reads 0
+  // whenever bark's exit lock is busy (try_pending_total).
+  const sats = (n: number) => (hidden ? "••• sats" : formatSats(n, lang));
+  const claim = tf(t("{amount} k vyzvednutí"), { amount: sats(o.claimableSats) });
+  // What the button beside the line acts on, or else all of it.
+  const side = ready ? claim : o.liveSats > 0 ? sats(o.liveSats) : null;
+  // Coins still getting on-chain close to their expiry (exitModel.ts).
+  if (o.expiryRiskSats > 0 && o.firstExpiryInBlocks !== null) {
+    return {
+      line:
+        o.firstExpiryInBlocks > 0
+          ? tf(t("Spěchá: mince vyprší za {left}"), { left: blocksToApproxDuration(o.firstExpiryInBlocks, lang) })
+          : t("Mince vypršely, exit nestihl blockchain"),
+      side,
+      alert: true,
+      ready,
+    };
+  }
+  if (tracker.feesMissing) return { line: t("Stojí: chybí on-chain na poplatky"), side, alert: true, ready };
+  if (tracker.error) return { line: t("Kontrola selhala, zkouším znovu"), side, alert: false, ready };
+  if (ready) return { line: claim, side: null, alert: false, ready };
+  return { line: homeHeadline(o, t, lang) || t("Nouzový exit"), side, alert: false, ready };
 }
 
 export function waitingForLabel(c: ExitCoinView, t: T): string {

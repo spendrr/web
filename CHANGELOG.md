@@ -133,7 +133,7 @@ Codename: Bold Badger
 ## 2026-10-25: Names and a new Receive
 
 - Pay straight to an @name, Receive shows your Lightning address.
-- Payment confirmation is clearer and a gift can be cancelled right after sending.
+- Payment confirmation is clearer and a gift can be canceled right after sending.
 
 ## 2026-10-25: Minor improvements
 
@@ -162,7 +162,7 @@ Codename: Bold Badger
 ## 2026-10-18: A softer look
 
 - Buttons, fields and switches have a lighter outline, and sheets no longer blur the page.
-- A gift can be cancelled right after sending and the list shows its real status.
+- A gift can be canceled right after sending and the list shows its real status.
 
 ## 2026-10-17: Automatic coin refresh
 
@@ -176,7 +176,7 @@ Codename: Bold Badger
 
 ## 2026-10-14: Gifts: overview and password
 
-- A gift can be cancelled right after sending and the list shows its real status.
+- A gift can be canceled right after sending and the list shows its real status.
 - A gift recipient sets a password at the next open.
 
 ## 2026-10-13: Look: softer elements
@@ -281,7 +281,7 @@ Codename: Bold Badger
 
 ## 2026-09-28: Faster, more accurate sending
 
-- Addresses, invoices and QR codes are recognised at once, and a typo shows before you confirm.
+- Addresses, invoices and QR codes are recognized at once, and a typo shows before you confirm.
 - @names are checked faster and retried after a hiccup.
 
 ## 2026-09-28: Settings tweaks
@@ -329,7 +329,7 @@ Codename: Bold Badger
 
 ## 2026-09-26: New history icons (beta)
 
-- Received and sent payments have bolder coloured icons.
+- Received and sent payments have bolder colored icons.
 
 ## 2026-09-26: New network fees (beta)
 
@@ -367,7 +367,7 @@ Codename: Bold Badger
 ## 2026-09-25: Motion design (beta)
 
 - Screen transitions: the button you tap morphs into what it opens.
-- The confirm button fills with colour before sending and gets a sheen while sending. After sending, the app takes you home.
+- The confirm button fills with color before sending and gets a sheen while sending. After sending, the app takes you home.
 - When a payment arrives on the Receive screen, the QR code dissolves and the app takes you home.
 - The scanner frame snaps onto the code it found.
 - Error messages now shake, and activity rows stagger in.

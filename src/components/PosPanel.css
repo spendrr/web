@@ -151,22 +151,6 @@
   color: var(--text-h);
 }
 
-/* Square icon button in UtilityHub's header, same height as the "Zpět do
-   peněženky" button next to it. */
-.pos-edit-btn.pos-edit-btn {
-  align-self: stretch;
-  aspect-ratio: 1;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pos-edit-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
 /* ---- Middle: price list / keypad / receipt, one at a time ---- */
 
 .pos-body {
@@ -522,12 +506,10 @@
   padding: 6px;
   width: min(320px, 84vw);
   /* The Receive screen's QR card (.qr-wrap in Dashboard.css). */
-  border: 2.5px solid transparent;
+  border: var(--border-w) solid var(--line);
   border-radius: 16px;
-  background:
-    linear-gradient(white, white) padding-box,
-    linear-gradient(135deg, #e4e4e4, #8a8a8a) border-box;
-  box-shadow: 2px 2px 0 #8a8a8a;
+  background: white;
+  box-shadow: none;
   line-height: 0;
 }
 
@@ -654,7 +636,6 @@
   font-weight: 800;
 }
 
-
 .pos-tip-custom {
   display: flex;
   flex-direction: column;
@@ -745,7 +726,6 @@
     opacity: 1;
   }
 }
-
 
 @media (prefers-reduced-motion: reduce) {
   .pos-paid-mark {
@@ -905,27 +885,6 @@
   min-height: 560px;
   padding-left: 32px;
   padding-right: 32px;
-}
-
-/* One row: back, the page tabs centred on the page, the price list pencil.
-   The tabs stay phone-sized: a pill stretched over the screen reads as a
-   progress bar, not three tabs. */
-.utility-hub-header.utility-hub-header--tabs {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-}
-
-.utility-hub-header--tabs > :first-child {
-  justify-self: start;
-}
-
-.utility-hub-header--tabs > .mode-toggle {
-  width: 400px;
-  margin: 0;
-}
-
-.utility-hub-header--tabs > :last-child {
-  justify-self: end;
 }
 
 .pos.pos--wide {
@@ -1305,62 +1264,9 @@
   padding: 0 0 20px;
 }
 
-/* ---- One header row on a phone: back, page tabs, price list ---- */
-
-.utility-hub-header.utility-hub-header--compact {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
-}
-
-.utility-hub-header--compact > .mode-toggle {
-  width: 100%;
-}
-
-.utility-hub-header--compact > .mode-toggle button {
-  padding-inline: 4px;
-  font-size: 13px;
-}
-
-.utility-hub-back-icon.utility-hub-back-icon {
-  align-self: stretch;
-  aspect-ratio: 1;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.utility-hub-back-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-/* Icon buttons in the header: the home screen's look (rounded square, the
-   tab switch's outline, no offset shadow), as tall as the tab switch beside them. */
-:root .utility-hub-header > button.small.pos-edit-btn.pos-edit-btn:not(.icon-btn),
-:root .utility-hub-header > button.small.utility-hub-back-icon.utility-hub-back-icon:not(.icon-btn) {
-  align-self: center;
-  width: 48px;
-  height: 48px;
-  aspect-ratio: auto;
-  border-radius: 14px;
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
-  color: var(--text-h);
-  box-shadow: none;
-}
-
-:root .utility-hub-header > .pos-edit-btn.pos-edit-btn:hover:not(:disabled),
-:root .utility-hub-header > .pos-edit-btn.pos-edit-btn:active:not(:disabled),
-:root .utility-hub-header > .utility-hub-back-icon.utility-hub-back-icon:hover:not(:disabled),
-:root .utility-hub-header > .utility-hub-back-icon.utility-hub-back-icon:active:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
 /* ---- Small buttons: the app's own look, only a little shorter ---- */
 
-:root .pos .secondary.small:not(.pos-edit-btn),
+:root .pos .secondary.small,
 :root .pos-checkout button.secondary.small,
 :root .pos-checkout button.danger.small,
 :root .pos-manage-header .secondary.small {
@@ -1405,16 +1311,6 @@
    (their layouts differ, so any overlap shows the old UI under the new). */
 :root[data-motion="on"][data-pos-vt] :is(.pos, .pos-checkout, .pos-manage) {
   view-transition-name: pos-stage;
-}
-
-/* The checkout takes the hub's header along: it fades as its own layer (no
-   layout transition while the swap runs), so the stage never follows a
-   moving header. The editor keeps the header: only the pencil slot fades,
-   back and tabs stand still. */
-:root[data-motion="on"][data-pos-vt="checkout"] .utility-hub-header,
-:root[data-motion="on"][data-pos-vt="manage"] .utility-hub-header > :is(.pos-edit-btn, .utility-hub-header-slot) {
-  view-transition-name: pos-header;
-  transition: none;
 }
 
 /* Groups stay at the old stage's box until it has faded (100ms), then jump
@@ -1519,10 +1415,6 @@
   animation: pos-line-in 200ms var(--ease-out) backwards;
 }
 
-:root[data-motion="on"] .pos-edit-btn {
-  animation: pos-view-in 200ms var(--ease-out) backwards;
-}
-
 :root[data-motion="on"] .pos-tile-qty,
 :root[data-motion="on"] .pos-chip-count {
   animation: pos-pop 220ms var(--ease-spring) backwards;
@@ -1573,7 +1465,7 @@
 }
 
 /* Inside a pill the ring sits just inside it, or the pill would clip it. */
-:root :is(.pos-chip, .utility-hub-header .mode-toggle button):focus-visible {
+:root .pos-chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
@@ -1788,7 +1680,6 @@
   text-underline-offset: 3px;
 }
 
-
 /* The scroll boxes clip focus rings (2px outline at 3px offset) on the first
    row and the left edge. Padding inside, the same amount of negative margin
    outside, so nothing moves. */
@@ -1874,20 +1765,7 @@
     grid-row: 3;
   }
 
-  /* The tabs stay phone-sized, centred on the wider page. */
-  :root .utility-hub-header.utility-hub-header--compact {
-    grid-template-columns: 1fr 280px 1fr;
-  }
-
-  .utility-hub-header--compact > .utility-hub-back-icon {
-    justify-self: start;
-  }
-
-  .utility-hub-header--compact > :last-child {
-    justify-self: end;
-  }
-
-  .pos-grid {
+    .pos-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
@@ -2054,19 +1932,6 @@
   box-shadow: none;
 }
 
-/* Narrow phones: the tab labels ("Point of Sale") stay on one line. */
-@media (max-width: 380px) {
-  .utility-hub-page .utility-hub-header .mode-toggle button {
-    padding-inline: 6px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  :root .utility-hub-header.utility-hub-header--compact {
-    gap: 6px;
-  }
-}
-
 /* ---- Row controls: one shape, size and inset ----
    The steppers, the receipt's remove cross and the editor's delete cross are
    the same 34px rounded square (the home screen's icon buttons are rounded
@@ -2128,7 +1993,7 @@
    of the panel rising in when the tab opens (.pos--fresh): they ran twice and
    out of step with it. A zero duration (not "none"): removing the override
    afterwards must not start them again. */
-:root[data-pos-vt] :is(.pos, .pos-checkout, .pos-manage, .pos-body, .pos-keypad, .pos-hero, .pos-edit-btn, .pos-line, .pos-tile-qty, .pos-chip-count),
+:root[data-pos-vt] :is(.pos, .pos-checkout, .pos-manage, .pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-chip-count),
 :root .pos--fresh :is(.pos-body, .pos-keypad, .pos-hero, .pos-line, .pos-tile-qty, .pos-chip-count, .pos-side-count) {
   animation-duration: 0s;
   animation-delay: 0s;
@@ -2182,7 +2047,6 @@
 .pos-chip.pos-toolbar-edit svg {
   transform: translateY(-4.375%);
 }
-
 
 /* ---- The till page on a wide screen (pos.spendrr.app) ----
    One top row across both columns: the view chips over the till, the owner and settings over the receipt. The
