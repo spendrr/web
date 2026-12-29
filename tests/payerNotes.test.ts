@@ -3,6 +3,7 @@ import type { Movement } from "@secondts/bark";
 import type { PaymentToFind } from "../src/lib/chat/chatProtocol";
 import { importCertKey, newCertKey, signNameCert, type NameCert } from "../src/lib/names/nameCert";
 import {
+  clearPayers,
   dropUntold,
   dueToFind,
   findPayerNames,
@@ -14,7 +15,7 @@ import {
   rememberPaid,
   type PayerDeps,
 } from "../src/lib/names/payerNotes";
-import { ownCert, registryKey, storeOwnCert } from "../src/lib/names/ownCert";
+import { clearOwnCert, ownCert, ownCertEra, registryKey, storeOwnCert } from "../src/lib/names/ownCert";
 import { paymentPerson } from "../src/lib/names/paymentPerson";
 
 const NOW = Date.UTC(2026, 11, 27, 12);
@@ -77,7 +78,8 @@ function deps(o: Partial<PayerDeps> = {}): PayerDeps {
     myPubkey: BOB,
     myCert: async () => cert,
     registryKeys: () => [registry.publicKey],
-    telling: true,
+    telling: () => true,
+    stopped: () => false,
     now: () => now,
     storage,
     ...o,
@@ -122,12 +124,35 @@ describe("telling whom we paid", () => {
 
   it("says nothing once switched off, not even what was waiting", async () => {
     rememberPaid(7, ALICE, NOW, storage);
-    const off = deps({ telling: false });
+    const off = deps({ telling: () => false });
     await leavePayerNotes([sent(7)], off);
     const on = deps();
     await leavePayerNotes([sent(7)], on);
     expect(off.leave).not.toHaveBeenCalled();
     expect(on.leave).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when switched off while the coins or the name are read", async () => {
+    for (const on of ["coins", "name"]) {
+      rememberPaid(7, ALICE, NOW, storage);
+      let telling = true;
+      const off = (when: string) => {
+        if (when !== on) return;
+        telling = false;
+        dropUntold(storage);
+      };
+      const d = deps({
+        telling: () => telling,
+        wallet: { spentCoinSecrets: async () => (off("coins"), ["s"]), receivedCoinSecrets: async () => [] },
+        myCert: async () => (off("name"), cert),
+      });
+      await leavePayerNotes([sent(7)], d);
+      expect(d.leave).not.toHaveBeenCalled();
+      // On again at once: what was dropped stays dropped.
+      telling = true;
+      await leavePayerNotes([sent(7)], d);
+      expect(d.leave).not.toHaveBeenCalled();
+    }
   });
 
   it("tries again later when no relay took it, and gives up after days", async () => {
@@ -284,6 +309,49 @@ describe("finding who paid", () => {
     }
   });
 
+  it("writes nothing back once the wallet is erased", async () => {
+    const d = deps({ find: vi.fn(async (p: PaymentToFind[]) => (clearPayers(storage), found(cert)(p))) });
+    expect(await findPayerNames([move(1)], d)).toBeNull();
+    expect(storage.getItem(PAYERS_KEY)).toBeNull();
+    rememberPaid(7, ALICE, NOW, storage);
+    await leavePayerNotes([sent(7)], deps({ leave: vi.fn(async () => (clearPayers(storage), 1)) }));
+    expect(storage.getItem(PAYERS_KEY)).toBeNull();
+  });
+
+  it("counts no look for a run another one took over", async () => {
+    let stopped = false;
+    const d = deps({ stopped: () => stopped, find: vi.fn(async (p: PaymentToFind[]) => ((stopped = true), { asked: 3, payers: p.map(() => null) })) });
+    await findPayerNames([move(1)], d);
+    expect(loadPayers(storage).looked).toEqual({});
+  });
+
+  it("keeps what it found while the storage is full, and writes it once it can", async () => {
+    const setItem = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    await findPayerNames([move(1)], deps({ find: found(cert) }));
+    rememberPaid(7, ALICE, NOW, storage);
+    expect(payerOf(move(1), loadPayers(storage).by)?.name).toBe("alice");
+    expect(loadPayers(storage).out).toHaveLength(1);
+    storage.setItem = setItem;
+    rememberPaid(8, ALICE, NOW, storage);
+    const written = JSON.parse(storage.getItem(PAYERS_KEY)!) as ReturnType<typeof loadPayers>;
+    expect(payerOf(move(1), written.by)?.name).toBe("alice");
+    expect(written.out.map((o) => o.movement)).toEqual([7, 8]);
+  });
+
+  it("comes to rest with more payments than it holds, named or not", async () => {
+    const many = Array.from({ length: 620 }, (_, i) => move(i, { createdAt: new Date(NOW - HOUR - i * MIN).toISOString() }));
+    for (const find of [found(cert), deps().find]) {
+      storage = memory();
+      const d = deps({ find });
+      for (let i = 0; i < 40; i++) await findPayerNames(many, d);
+      expect(dueToFind(many, loadPayers(storage), now)).toEqual([]);
+      expect(await findPayerNames(many, d)).not.toBe(0);
+    }
+  });
+
   it("asks about payments of many coins in parts", async () => {
     const h = [1, 2, 3, 4].map((i) => move(i, { outputVtxoIds: Array.from({ length: 20 }, (_, c) => `coin${i}:${c}`) }));
     const d = deps({ wallet: { spentCoinSecrets: async () => [], receivedCoinSecrets: async (ids) => ids.map((i) => [`a-${i}`, `b-${i}`, `c-${i}`]) } });
@@ -304,14 +372,21 @@ describe("finding who paid", () => {
 
 describe("the own signed name", () => {
   it("is kept from the registry's answer and used while it lasts", () => {
-    storeOwnCert({ cert, certKey: registry.publicKey }, storage);
+    storeOwnCert({ cert, certKey: registry.publicKey }, ownCertEra(), storage);
     expect(ownCert(ALICE, NOW, storage)).toEqual(cert);
     expect(registryKey(storage)).toBe(registry.publicKey);
     // Another chat key, or about to run out.
     expect(ownCert(BOB, NOW, storage)).toBeNull();
     expect(ownCert(ALICE, cert.exp * 1000 - HOUR, storage)).toBeNull();
-    storeOwnCert(null, storage);
+    storeOwnCert(null, ownCertEra(), storage);
     expect(ownCert(ALICE, NOW, storage)).toBeNull();
     expect(registryKey(storage)).toBe(registry.publicKey);
+  });
+
+  it("does not come back with an answer from before it was given up", () => {
+    const era = ownCertEra();
+    clearOwnCert(storage);
+    storeOwnCert({ cert, certKey: registry.publicKey }, era, storage);
+    expect(ownCert(ALICE, NOW, storage)).toBeNull();
   });
 });

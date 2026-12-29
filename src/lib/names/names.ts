@@ -8,7 +8,7 @@
 import type { WalletClient } from "../wallet/bark";
 import { checkHandle, isReservedName, normalizeHandle } from "./handle";
 import { currentClientNameSnapshot } from "./nameSnapshotClient";
-import { clearOwnCert, storeOwnCert } from "./ownCert";
+import { clearOwnCert, ownCertEra, storeOwnCert } from "./ownCert";
 import { isPhotoId, rememberPhoto } from "./photo";
 import { withTimeout } from "../wallet/walletCall";
 
@@ -272,13 +272,14 @@ export function fetchMyName(wallet: WalletClient, opts: { fresh?: boolean } = {}
 }
 
 async function readMyName(wallet: WalletClient): Promise<MyName | null> {
+  const era = ownCertEra();
   const { status, json } = await post("/api/names/mine", await mailboxProof(wallet));
   if (status === 404) {
-    storeOwnCert(null);
+    storeOwnCert(null, era);
     return null;
   }
   const j = json as { name?: unknown; address?: unknown; lnAddress?: unknown; chatPubkey?: unknown; photo?: unknown } | null;
-  if (status === 200) storeOwnCert(json);
+  if (status === 200) storeOwnCert(json, era);
   if (status === 200 && typeof j?.name === "string" && typeof j.address === "string") {
     return {
       name: j.name,

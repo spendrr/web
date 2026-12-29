@@ -31,6 +31,14 @@ const step = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${m
 const heard = { A: [], B: [] };
 
 async function names(wallet, label) {
+  // The list of registered names in production knows neither of the two: no list, so the app asks for the name.
+  // The key to check names with is ours too, and reading it counts as something our servers hear.
+  await wallet.context.route("https://data.spendrr.app/name*", async (route) => {
+    const headers = { "access-control-allow-origin": "*" };
+    if (!route.request().url().endsWith("/name-key.json")) return route.fulfill({ status: 200, headers, body: "none" });
+    heard[label].push("GET name-key.json");
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ key: await registry.certPublicKey() }) });
+  });
   await wallet.context.route("**/api/names/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/names/", "");
@@ -114,6 +122,8 @@ try {
   step(`names: ${[...data].filter(([k]) => k.startsWith("n:")).map(([k, v]) => `${k.slice(2)} ${v.chatPubkey ? "with a chat key" : "WITHOUT a chat key"}`).join(", ")}`);
 
   current = a.page;
+  // So that its absence below means something.
+  assert(heard.A.includes("GET name-key.json") && heard.B.includes("GET name-key.json"), "the key is read at the start");
   heard.B.length = 0;
   heard.A.length = 0;
   await payName(a.page, "@bobby", 5_000);

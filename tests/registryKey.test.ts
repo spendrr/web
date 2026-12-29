@@ -1,7 +1,7 @@
 // The key signed names are checked with (src/lib/names/registryKey.ts): read by the clock, never twice a day.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newCertKey } from "../src/lib/names/nameCert";
-import { storeOwnCert } from "../src/lib/names/ownCert";
+import { ownCertEra, storeOwnCert } from "../src/lib/names/ownCert";
 import { PUBLIC_KEY_KEY, REFRESH_KEY_MS, refreshPublicKey, registryKeys } from "../src/lib/names/registryKey";
 
 const NOW = 1_800_000_000_000;
@@ -34,7 +34,7 @@ describe("the registry's public key", () => {
 
   it("stands next to the one that came with our own name", async () => {
     const [own, open] = [(await newCertKey()).publicKey, (await newCertKey()).publicKey];
-    storeOwnCert({ certKey: own }, storage);
+    storeOwnCert({ certKey: own }, ownCertEra(), storage);
     answers({ key: open });
     await refreshPublicKey(NOW, storage);
     expect(registryKeys(storage)).toEqual([own, open]);

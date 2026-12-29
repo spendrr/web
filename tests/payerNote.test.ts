@@ -50,8 +50,12 @@ describe("payer envelope", () => {
     expect(openPayerNote(e, other, bob)).toBeNull();
     // Bob's own copy of what Alice wrote, wrapped again under another payment's label.
     const inner = unwrapGift(e, bob);
-    const moved = giftWrap(inner, eve, B, KIND_GIFT_WRAP, { label: other });
-    expect(openPayerNote(moved, other, bob)).toBeNull();
+    // Under Eve's seal it is not from Alice at all; under Alice's own, only the label inside gives it away.
+    for (const seal of [eve, alice]) {
+      const moved = giftWrap(inner, seal, B, KIND_GIFT_WRAP, { label: other });
+      expect(openPayerNote(moved, other, bob)).toBeNull();
+    }
+    expect(openPayerNote(giftWrap(inner, alice, B, KIND_GIFT_WRAP, { label: payerLabel(COIN, B) }), payerLabel(COIN, B), bob)?.from).toBe(A);
   });
 
   it("is not a chat message, and a chat message is not one", () => {

@@ -6,8 +6,10 @@ import { PAYER_RELAYS } from "./payerNote";
 const OPEN_MS = 5_000;
 const ANSWER_MS = 6_000;
 const SUB = "p";
-// A label is asked for by its exact value, so more than a few answers to one can only be junk.
-const MAX_EVENTS = 200;
+// A label is asked for by its exact value, so more than a few answers to one can only be junk. Past the first number that
+// label is let be and the others go on; past the second the relay is left.
+const MAX_PER_LABEL = 100;
+const MAX_EVENTS = 1000;
 const MAX_FRAME_CHARS = 30_000;
 
 function connect(url: string): Promise<WebSocket> {
@@ -36,6 +38,12 @@ function frameOf(data: unknown): unknown[] | null {
   } catch {
     return null;
   }
+}
+
+function labelOf(event: unknown): string {
+  const tags = (event as { tags?: unknown } | null)?.tags;
+  const tag: unknown = Array.isArray(tags) ? tags.find((t) => Array.isArray(t) && t[0] === "p") : undefined;
+  return Array.isArray(tag) && typeof tag[1] === "string" ? tag[1] : "";
 }
 
 // How many relays took it.
@@ -106,6 +114,7 @@ export async function fetchEnvelopes(
       const ok = await new Promise<boolean>((resolve) => {
         let eose = false;
         let events = 0;
+        const perLabel = new Map<string, number>();
         let timer = setTimeout(() => stop(), ANSWER_MS);
         const stop = () => {
           clearTimeout(timer);
@@ -120,6 +129,10 @@ export async function fetchEnvelopes(
           if (!f || f[1] !== SUB) return;
           if (f[0] === "EVENT") {
             if (++events > MAX_EVENTS) return stop();
+            const label = labelOf(f[2]);
+            const n = (perLabel.get(label) ?? 0) + 1;
+            perLabel.set(label, n);
+            if (n > MAX_PER_LABEL) return;
             // Something under our labels is an answer too.
             const last = () => {
               eose = true;

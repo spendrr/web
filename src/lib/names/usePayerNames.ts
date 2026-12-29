@@ -7,7 +7,7 @@ import { fetchMyName } from "./names";
 import { ownCert } from "./ownCert";
 import { REFRESH_KEY_MS, refreshPublicKey, registryKeys } from "./registryKey";
 import { hasHandleFlag } from "./nameTouch";
-import { useTellNameOn } from "./tellName";
+import { isTellNameOn, useTellNameOn } from "./tellName";
 import type { WalletClient } from "../wallet/bark";
 
 export function usePayerNames(): Readonly<Record<string, Payer>> {
@@ -37,7 +37,8 @@ export function useRunPayerNotes(wallet: WalletClient, history: readonly Movemen
       myPubkey: pubkey,
       myCert: async () => ownCert(pubkey, Date.now()),
       registryKeys,
-      telling,
+      telling: isTellNameOn,
+      stopped: () => stopped,
       now: Date.now,
     };
     // One run at a time; a change during a run starts one more.
@@ -68,6 +69,19 @@ export function useRunPayerNotes(wallet: WalletClient, history: readonly Movemen
         timer = window.setTimeout(() => void run(), Math.min(Math.max(wait, 1_000), MAX_TIMER_MS));
       }
     };
+    wake.current = () => void run();
+    void run();
+    return () => {
+      stopped = true;
+      wake.current = () => {};
+      window.clearTimeout(timer);
+    };
+  }, [wallet, ready, pubkey]);
+
+  // Apart from the above, so that the switch in Settings does not cut a search short.
+  useEffect(() => {
+    if (!ready) return;
+    let stopped = false;
     // What our servers are asked, at the start and by the clock: never because of a payment, which would tell them when
     // there was one. The own signed name normally comes with the weekly check (nameTouch.ts).
     let clock: number | undefined;
@@ -77,17 +91,13 @@ export function useRunPayerNotes(wallet: WalletClient, history: readonly Movemen
       if (telling && hasHandleFlag() && !ownCert(pubkey, Date.now())) await fetchMyName(wallet, { fresh: true }).catch(() => {});
       const fresh = await refreshPublicKey();
       if (stopped) return;
-      if (state() !== before) void run();
+      if (state() !== before) wake.current();
       const ready = fresh && (!telling || !hasHandleFlag() || ownCert(pubkey, Date.now()) !== null);
       clock = window.setTimeout(() => void prepare(), ready ? REFRESH_KEY_MS : RETRY_MS);
     };
     void prepare();
-    wake.current = () => void run();
-    void run();
     return () => {
       stopped = true;
-      wake.current = () => {};
-      window.clearTimeout(timer);
       window.clearTimeout(clock);
     };
   }, [wallet, ready, pubkey, telling]);

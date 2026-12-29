@@ -6,7 +6,11 @@ import { dropUntold } from "./payerNotes";
 const KEY = "btc-wallet-tell-name";
 const CHANGED = "btc-wallet-tell-name-change";
 
+// The choice when it could not be written: holds until the app is closed.
+let unwritten: boolean | null = null;
+
 export function isTellNameOn(): boolean {
+  if (unwritten !== null) return unwritten;
   try {
     return localStorage.getItem(KEY) !== "0";
   } catch {
@@ -18,8 +22,9 @@ export function setTellNameOn(on: boolean): void {
   try {
     if (on) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, "0");
+    unwritten = null;
   } catch {
-    // storage blocked: the switch just does not stick across reloads
+    unwritten = on;
   }
   if (!on) dropUntold();
   window.dispatchEvent(new Event(CHANGED));

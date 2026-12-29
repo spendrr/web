@@ -39,7 +39,7 @@ type Outgoing = { movement: number; to: string; at: number; tries: number; next:
 type Looked = { tries: number; next: number; at: number };
 type Store = {
   out: Outgoing[];
-  // By coin id, which no other payment can have. `t`: when it was found.
+  // By coin id, which no other payment can have. `t`: when the payment was made.
   by: Record<string, Payer & { t: number }>;
   // By coin id: payments still without a name, and when to look again. `tries` past the list: never.
   looked: Record<string, Looked>;
@@ -49,7 +49,13 @@ const EMPTY: Store = { out: [], by: {}, looked: {} };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// What could not be written (storage blocked or full), used until a write works again.
+let unwritten: { storage: Storage; store: Store } | null = null;
+// Goes up when the wallet is erased: a run from before must not write anything back.
+let erased = 0;
+
 export function loadPayers(storage: Storage = localStorage): Store {
+  if (unwritten?.storage === storage) return structuredClone(unwritten.store);
   try {
     const v: unknown = JSON.parse(storage.getItem(PAYERS_KEY) ?? "null");
     if (!isRecord(v)) return structuredClone(EMPTY);
@@ -73,17 +79,20 @@ function newest<T>(entries: Record<string, T>, time: (e: T) => number): Record<s
 }
 
 function save(store: Store, storage: Storage = localStorage): void {
-  const by = newest(store.by, (e) => e.t);
+  const kept: Store = { out: store.out.slice(-50), by: newest(store.by, (e) => e.t), looked: newest(store.looked, (e) => e.at) };
   try {
-    storage.setItem(PAYERS_KEY, JSON.stringify({ out: store.out.slice(-50), by, looked: newest(store.looked, (e) => e.at) }));
+    storage.setItem(PAYERS_KEY, JSON.stringify(kept));
+    unwritten = null;
   } catch {
-    // storage blocked or full: names of this session only
+    unwritten = { storage, store: structuredClone(kept) };
   }
-  shown = by;
+  shown = kept.by;
   for (const l of listeners) l();
 }
 
 export function clearPayers(storage: Storage = localStorage): void {
+  erased++;
+  unwritten = null;
   try {
     storage.removeItem(PAYERS_KEY);
   } catch {
@@ -130,8 +139,10 @@ export interface PayerDeps {
   myCert(): Promise<NameCert | null>;
   // The keys names are signed with (registryKey.ts). Whatever a note holds, it must not make the app ask anybody.
   registryKeys(): string[];
-  // Whether this wallet tells its name.
-  telling: boolean;
+  // Whether this wallet tells its name, asked again right before it does.
+  telling(): boolean;
+  // Whether another run has taken over: this one tells nothing more and counts no look.
+  stopped(): boolean;
   now(): number;
   storage?: Storage;
 }
@@ -145,15 +156,18 @@ export function dropUntold(storage: Storage = localStorage): void {
 // Leaves the envelopes that are due. One attempt each; what fails waits for the next run. Returns when that is, null
 // when nothing waits for a time.
 export async function leavePayerNotes(history: readonly Movement[], d: PayerDeps): Promise<number | null> {
+  const from = erased;
   const settle = (o: Outgoing, next?: Outgoing) => {
+    if (erased !== from) return;
     // Read again: something may have been added while the relays were asked.
     const s = loadPayers(d.storage);
     s.out = s.out.flatMap((x) => (x.movement === o.movement ? (next ? [next] : []) : [x]));
     save(s, d.storage);
   };
   for (const o of loadPayers(d.storage).out) {
+    if (d.stopped() || erased !== from) return null;
     const now = d.now();
-    if (!d.telling || o.to === d.myPubkey || now - o.at > LEAVE_FOR_MS) {
+    if (!d.telling() || o.to === d.myPubkey || now - o.at > LEAVE_FOR_MS) {
       settle(o);
       continue;
     }
@@ -177,6 +191,8 @@ export async function leavePayerNotes(history: readonly Movement[], d: PayerDeps
         later();
         continue;
       }
+      // Switched off, erased or taken over while the above was read.
+      if (d.stopped() || !d.telling() || !loadPayers(d.storage).out.some((x) => x.movement === o.movement)) continue;
       if ((await d.leave(o.to, secret, JSON.stringify(cert))) > 0) settle(o);
       else later();
     } catch {
@@ -187,22 +203,29 @@ export async function leavePayerNotes(history: readonly Movement[], d: PayerDeps
   return Number.isFinite(next) ? next : null;
 }
 
+// The payments that can still get a name, newest first. Only as many as the store holds, named ones included: one it had
+// to drop would come up as new again and again.
+function unnamed(history: readonly Movement[], store: Pick<Store, "by">, nowMs: number): Movement[] {
+  return history
+    .filter((m) => isArkReceive(m) && nowMs - madeAt(m) <= FIND_FOR_MS)
+    .sort((a, b) => madeAt(b) - madeAt(a))
+    .slice(0, PAYERS_MAX)
+    .filter((m) => !payerOf(m, store.by));
+}
+
 // The payments to look up now, newest first.
 export function dueToFind(history: readonly Movement[], store: Pick<Store, "by" | "looked">, nowMs: number): Movement[] {
-  return history
+  return unnamed(history, store, nowMs)
     .filter((m) => {
-      if (!isArkReceive(m) || payerOf(m, store.by)) return false;
-      const at = madeAt(m);
-      if (!Number.isFinite(at) || nowMs - at > FIND_FOR_MS) return false;
       const l = store.looked[m.outputVtxoIds[0]];
       return !l || (l.tries < FIND_AFTER_MS.length && l.next <= nowMs);
     })
-    .sort((a, b) => madeAt(b) - madeAt(a))
     .slice(0, FIND_BATCH);
 }
 
 // Looks for the envelopes that are due, all in one go. Returns when the next look is due, null when none is.
 export async function findPayerNames(history: readonly Movement[], d: PayerDeps): Promise<number | null> {
+  const from = erased;
   const keys = d.registryKeys();
   // Nothing to check a name with yet: whoever brings the key starts this again (usePayerNames.ts).
   if (keys.length === 0) return null;
@@ -221,13 +244,14 @@ export async function findPayerNames(history: readonly Movement[], d: PayerDeps)
     const young = due.some((m) => d.now() - madeAt(m) < LISTEN_IF_YOUNGER_MS);
     const { asked, payers } = labels === 0 ? { asked: 0, payers: [] } : await d.find(due.map((m, i) => ({ secrets: secrets[i], at: madeAt(m) })), young ? LISTEN_MS : 0, keys);
     const names = await Promise.all(due.map((m, i) => (payers[i] ? nameInNote(payers[i], madeAt(m), keys, d.myPubkey) : null)));
+    if (d.stopped() || erased !== from) return null;
     const store = loadPayers(d.storage);
     const now = d.now();
     due.forEach((m, i) => {
       const coin = m.outputVtxoIds[0];
       const name = names[i];
       if (name) {
-        store.by[coin] = { name: name.name, address: name.address, chatPubkey: name.chatPubkey, t: now };
+        store.by[coin] = { name: name.name, address: name.address, chatPubkey: name.chatPubkey, t: madeAt(m) };
         delete store.looked[coin];
         return;
       }
@@ -240,8 +264,7 @@ export async function findPayerNames(history: readonly Movement[], d: PayerDeps)
     save(store, d.storage);
   }
   const store = loadPayers(d.storage);
-  const nexts = history
-    .filter((m) => isArkReceive(m) && !payerOf(m, store.by) && d.now() - madeAt(m) <= FIND_FOR_MS)
+  const nexts = unnamed(history, store, d.now())
     .map((m) => store.looked[m.outputVtxoIds[0]])
     .map((l) => (!l ? 0 : l.tries < FIND_AFTER_MS.length ? l.next : Infinity));
   const next = Math.min(Infinity, ...nexts);

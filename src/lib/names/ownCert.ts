@@ -5,8 +5,17 @@ import { isCertKey, parseNameCert, type NameCert } from "./nameCert";
 export const OWN_CERT_KEY = "btc-wallet-name-cert";
 export const REGISTRY_KEY = "btc-wallet-registry-key";
 
+let cleared = 0;
+
+// Taken before the registry is asked and given to storeOwnCert with the answer: one from before the name changed, was
+// given up or the wallet was erased must not bring the old name back.
+export function ownCertEra(): number {
+  return cleared;
+}
+
 // The registry's answer, or null when the wallet has no name.
-export function storeOwnCert(answer: unknown, storage?: Storage): void {
+export function storeOwnCert(answer: unknown, era: number, storage?: Storage): void {
+  if (era !== cleared) return;
   try {
     const s = storage ?? localStorage;
     const a = answer as { cert?: unknown; certKey?: unknown } | null;
@@ -39,6 +48,7 @@ export function registryKey(storage?: Storage): string | null {
 }
 
 export function clearOwnCert(storage?: Storage): void {
+  cleared++;
   try {
     (storage ?? localStorage).removeItem(OWN_CERT_KEY);
   } catch {

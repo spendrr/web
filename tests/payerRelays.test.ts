@@ -115,14 +115,30 @@ describe("looking for envelopes", () => {
     expect(await run).toBe(0);
   });
 
+  it("junk under one label does not hide what is under another", async () => {
+    const other = { id: "cd", tags: [["p", "y"]] };
+    const urls = setup({
+      a: (_f, reply) => {
+        for (let i = 0; i < 300; i++) reply(["EVENT", "p", event]);
+        reply(["EVENT", "p", other]);
+        reply(["EOSE", "p"]);
+      },
+    });
+    const got = new Set<string>();
+    expect(await fetchEnvelopes(["x", "y"], 0, (e) => (got.add((e as NostrEvent).id), false), urls)).toBe(1);
+    expect([...got]).toEqual(["ab", "cd"]);
+  });
+
   it("does not let one relay flood it", async () => {
     let n = 0;
     const urls = setup({
       a: (_f, reply) => {
         for (let i = 0; i < 1000; i++) reply(["EVENT", "p", event]);
+        for (let i = 0; i < 5000; i++) reply(["EVENT", "p", { id: "e", tags: [["p", `l${i}`]] }]);
       },
     });
-    await fetchEnvelopes(["l"], 0, () => (n++, false), urls);
-    expect(n).toBeLessThanOrEqual(200);
+    // Not an answer: it was left before it got to the end.
+    expect(await fetchEnvelopes(["l"], 0, () => (n++, false), urls)).toBe(0);
+    expect(n).toBeLessThanOrEqual(1000);
   });
 });
