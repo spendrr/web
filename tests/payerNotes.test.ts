@@ -318,6 +318,15 @@ describe("finding who paid", () => {
     expect(storage.getItem(PAYERS_KEY)).toBeNull();
   });
 
+  it("asks no relay once erased or taken over while the coins were read", async () => {
+    let stopped = false;
+    for (const end of [() => clearPayers(storage), () => void (stopped = true)]) {
+      const d = deps({ stopped: () => stopped, wallet: { spentCoinSecrets: async () => [], receivedCoinSecrets: async () => (end(), [["a"]]) } });
+      expect(await findPayerNames([move(1)], d)).toBeNull();
+      expect(d.find).not.toHaveBeenCalled();
+    }
+  });
+
   it("counts no look for a run another one took over", async () => {
     let stopped = false;
     const d = deps({ stopped: () => stopped, find: vi.fn(async (p: PaymentToFind[]) => ((stopped = true), { asked: 3, payers: p.map(() => null) })) });

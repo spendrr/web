@@ -240,6 +240,7 @@ export async function findPayerNames(history: readonly Movement[], d: PayerDeps)
     secrets.push(own);
     labels += own.length;
   }
+  if (d.stopped() || erased !== from) return null;
   if (due.length > 0) {
     const young = due.some((m) => d.now() - madeAt(m) < LISTEN_IF_YOUNGER_MS);
     const { asked, payers } = labels === 0 ? { asked: 0, payers: [] } : await d.find(due.map((m, i) => ({ secrets: secrets[i], at: madeAt(m) })), young ? LISTEN_MS : 0, keys);
