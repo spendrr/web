@@ -67,6 +67,10 @@ import {
   lastNamedPaymentAt,
   type PinCheck,
 } from "../../lib/names/namePins";
+import { hasHandleFlag } from "../../lib/names/nameTouch";
+import { rememberPaid } from "../../lib/names/payerNotes";
+import { isTellNameOn } from "../../lib/names/tellName";
+import { isChatEnabled } from "../../lib/chat/chatEnabled";
 import { useBackLayer } from "../../lib/ui/backLayers";
 import { forgetLnAddress, logLnAddress, recentLnAddresses } from "../../lib/send/recentLnAddresses";
 import { hideRecentName, isRecentNameHidden } from "../../lib/send/recentHiddenNames";
@@ -132,7 +136,8 @@ type SendPlan = {
   // frozen with everything else, so the confirm screen can show who the payment
   // is for AND where it is really going. `pin` is what this wallet remembers
   // about the handle from earlier payments.
-  recipient?: { name: string; address: string; pin: PinCheck; photo?: string };
+  // `chatPubkey`: whom to tell that it was us (payerNotes.ts); the confirm screen has no use for it.
+  recipient?: { name: string; address: string; pin: PinCheck; photo?: string; chatPubkey?: string };
   // Set when the destination was typed as a BIP 353 name (user@domain). The
   // DNSSEC-validated record it resolved to is frozen in `destination`/`kind`
   // above; `name` is what the confirm screen shows as the payee, `validUntil`
@@ -192,7 +197,7 @@ const NAME_LOOKUP_RETRY_MS = 1_200;
 type NameResolution = {
   query: string;
 } & (
-  | { state: "found"; address: string; photo?: string }
+  | { state: "found"; address: string; photo?: string; chatPubkey?: string }
   // Resolved by the registry, not yet accepted by the SDK: shown, not payable.
   | { state: "checking"; address: string; photo?: string }
   | { state: "absent"; status: NameAbsentStatus }
@@ -729,7 +734,7 @@ export function SendPanel({
         return;
       }
       if (isKnownValidArkAddress(result.address)) {
-        setNameResolution({ query: nameQuery, state: "found", address: result.address, photo: result.photo });
+        setNameResolution({ query: nameQuery, state: "found", address: result.address, photo: result.photo, chatPubkey: result.chatPubkey });
         return;
       }
       // Who it is can show now; Send waits for the SDK's verdict below, which
@@ -747,7 +752,7 @@ export function SendPanel({
       if (valid) rememberValidArkAddress(result.address);
       setNameResolution(
         valid
-          ? { query: nameQuery, state: "found", address: result.address, photo: result.photo }
+          ? { query: nameQuery, state: "found", address: result.address, photo: result.photo, chatPubkey: result.chatPubkey }
           : { query: nameQuery, state: "bad-address" },
       );
     };
@@ -1176,12 +1181,13 @@ export function SendPanel({
           if (!plan.bip353) logLnAddress(trimmed);
         }
       } else if (planKind === "ark") {
-        await withTimeout(spender.sendArkoorPayment(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
+        const paymentId = await withTimeout(spender.sendArkoorPayment(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
         // Only now, once the money has gone: remember what this handle
         // resolved to, so a later change of address is flagged.
         if (plan.recipient) {
           pinName(plan.recipient.name, plan.recipient.address);
           logNamedPayment(plan.recipient.name, amountSats as number);
+          if (plan.recipient.chatPubkey && hasHandleFlag() && isTellNameOn() && isChatEnabled()) rememberPaid(paymentId, plan.recipient.chatPubkey);
         }
       } else {
         await withTimeout(spender.sendOnchain(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
@@ -1382,7 +1388,13 @@ export function SendPanel({
     const effectiveAmountSats = invoiceAmountSats ?? typedAmountSats;
     const recipient =
       resolved && nameQuery !== null
-        ? { name: nameQuery, address: resolved.address, pin: checkNamePin(nameQuery, resolved.address), photo: resolved.photo }
+        ? {
+            name: nameQuery,
+            address: resolved.address,
+            pin: checkNamePin(nameQuery, resolved.address),
+            photo: resolved.photo,
+            chatPubkey: resolved.chatPubkey,
+          }
         : undefined;
     const bip353 = bipFound && bipTarget ? { name: bipTarget.name, validUntil: bipFound.validUntil } : undefined;
     return { kind: planKind, destination: destinationArg, amountSats, effectiveAmountSats, recipient, bip353 };

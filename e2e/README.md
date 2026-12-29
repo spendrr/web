@@ -75,3 +75,6 @@ at any value. Delete that argument line in `testing/src/daemon/bitcoind/mod.rs` 
   the production esplora (the harness uses Blockstream's electrs, so fee estimates are unknown and some package
   calls fail).
 - UI selectors are the Czech labels (the context sets `locale: "cs-CZ"`), so a copy change breaks a test.
+- `sh e2e/run.sh e2e/probe-payer-names.mjs`: one wallet pays the other by @name, with the registry code answering in the
+  browser. Checks that the name arrives, that our server hears nothing around the payment, and the switch in Settings.
+  It leaves two encrypted envelopes on public relays, so it needs the internet and is not part of the default run.

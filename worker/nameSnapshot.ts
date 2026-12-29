@@ -49,6 +49,8 @@ export const NAME_SNAPSHOT_CONTENT_TYPE = "application/vnd.spendrr.name-snapshot
 // When the registry started taking the copy (ms, strictly increasing): what
 // publishNameSnapshot compares so an older copy never replaces a newer one.
 export const NAME_SNAPSHOT_TAKEN_HEADER = "x-snapshot-taken";
+// Comes with it, so publishing it costs no request of its own (writeNameKey in index.ts).
+export const NAME_CERT_KEY_HEADER = "x-name-cert-key";
 
 export { nameHash, encodeNameHashes, encodeNameSnapshot, NameSnapshot, decodeNameSnapshot } from "../src/lib/names/nameHashSet";
 

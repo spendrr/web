@@ -1,11 +1,13 @@
-// Who a payment was with, as far as this wallet knows by itself: the @name it paid, or the contact whose chat note
-// matches the payment (chat/arrived.ts). Nothing in a receipt says who sent it, so a receipt without a note has nobody,
-// and neither has one from a contact with no name we can vouch for: the name in a Nostr profile is theirs to write.
+// Who a payment was with, as far as this wallet knows by itself: the @name it paid, the Spendrr user who told us it was
+// them (payerNotes.ts), or the contact whose chat note matches the payment (chat/arrived.ts). Nothing in a receipt says
+// who sent it, so one with neither has nobody, and so has one from a contact with no name we can vouch for: the name in
+// a Nostr profile is theirs to write.
 import type { Movement } from "@secondts/bark";
 import type { Contact } from "../chat/chatClient";
 import type { ChatPaymentInfo } from "../chat/chatHistory";
 import { formatAddressValue } from "../send/movementAddress";
 import { nameForAny, nameForPayment } from "./namePins";
+import type { Payer } from "./payerNotes";
 
 export interface PaymentPerson {
   // What the row says: the user's own name for them, else the registered "@name".
@@ -36,12 +38,19 @@ export function paymentPerson(
   note: ChatPaymentInfo | undefined,
   contacts: Readonly<Record<string, Contact>>,
   storage?: Storage,
+  // Who left us an envelope for this payment (payerNotes.ts).
+  payer?: Payer,
 ): PaymentPerson | null {
   const outgoing = isOutgoing(m);
   const noted = note ? contacts[note.peer] : undefined;
   const open = (c: Contact | undefined) => (c && c.accepted && !c.blocked ? c.pubkey : undefined);
 
   if (!outgoing) {
+    if (payer) {
+      const known = contacts[payer.chatPubkey];
+      const title = known?.nickname ?? `@${payer.name}`;
+      return { title, handle: payer.name, seed: payer.address, peer: open(known) };
+    }
     const title = noted && titleOf(noted.nickname, noted.name);
     if (!noted || !title) return null;
     return { title, handle: noted.name, seed: noted.address ?? `nostr:${noted.pubkey}`, peer: open(noted) };

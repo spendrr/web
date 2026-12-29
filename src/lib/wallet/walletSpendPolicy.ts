@@ -69,6 +69,8 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "pendingExitsTotalSats",
   "estimateEmergencyExitFee",
   "syncExitLocks",
+  "spentCoinSecrets",
+  "receivedCoinSecrets",
   "mailboxIdentifier",
   "mailboxAuthorization",
   "getFirstExpiringVtxoBlockheight",

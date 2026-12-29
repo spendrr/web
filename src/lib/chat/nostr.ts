@@ -36,6 +36,8 @@ export const KIND_REACTION = 7;
 // client that does not know it drops the rumor instead of showing ten empty
 // bubbles.
 export const KIND_PHOTO_PART = 20016;
+// Who a payment came from (payerNote.ts).
+export const KIND_PAYER_NOTE = 20017;
 export const KIND_GIFT_WRAP = 1059;
 // A gift wrap in the ephemeral range: relays pass it to whoever is subscribed
 // right now and keep nothing. Carries the typing and read signals.
@@ -226,6 +228,9 @@ export function giftWrap(
   senderSecret: Uint8Array,
   recipientPubkey: string,
   wrapKind: typeof KIND_GIFT_WRAP | typeof KIND_EPHEMERAL_WRAP = KIND_GIFT_WRAP,
+  // `label`: what the relay sees in place of the recipient (payerNote.ts); it is
+  // still encrypted to them. `expires` (NIP-40): when relays may delete it.
+  outside: { label?: string; expires?: number } = {},
 ): NostrEvent {
   const seal = signEvent(
     {
@@ -243,7 +248,10 @@ export function giftWrap(
       // Nothing is stored for an ephemeral wrap, so there is no history to
       // blur, and a live subscription only matches a current time.
       created_at: wrapKind === KIND_EPHEMERAL_WRAP ? nowSeconds() : randomPastTimestamp(),
-      tags: [["p", recipientPubkey]],
+      tags: [
+        ["p", outside.label ?? recipientPubkey],
+        ...(outside.expires !== undefined ? [["expiration", String(outside.expires)]] : []),
+      ],
       content: nip44Encrypt(JSON.stringify(seal), conversationKey(ephemeral, recipientPubkey)),
     },
     ephemeral,

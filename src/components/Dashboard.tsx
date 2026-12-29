@@ -148,6 +148,7 @@ import { markSetupAfterOnboarding, markSetupAutoOpened, setupAutoOpenDue } from 
 import ReceiveScreen, { type ReceiveFormat } from "./ReceiveScreen";
 import { ChatButton } from "./chat/ChatButton";
 import { startChat, stopChat } from "../lib/chat/chatClient";
+import { useRunPayerNotes } from "../lib/names/usePayerNames";
 import { warmNetworkCard } from "../lib/send/fees";
 import { installChatPush, whenSlotPeer } from "../lib/chat/chatPush";
 import { takePendingOpen, takePendingSchedule } from "../lib/chat/pushSlots";
@@ -156,7 +157,7 @@ import { chatUsed, markChatUsed } from "../lib/chat/chatRead";
 import { useChatEnabled } from "../lib/chat/chatEnabled";
 import { fetchMyName } from "../lib/names/names";
 import { shouldTriggerBackup } from "../lib/backup/backupTrigger";
-import { getCachedName, hasHandleFlag, maybeTouchName, setCachedName, type CachedName } from "../lib/names/nameTouch";
+import { getCachedName, HANDLE_CHANGED, hasHandleFlag, maybeTouchName, setCachedName, type CachedName } from "../lib/names/nameTouch";
 import { useLnCommentSync } from "../lib/names/lnComments";
 import { lastLnAddressServiceOk, lnAddressServiceOk } from "../lib/names/lnAddrHealth";
 import { type ActionMenuItem } from "./ActionMenu";
@@ -460,8 +461,17 @@ export default function Dashboard({
   useEffect(() => {
     if (!chatOn) return;
     installChatPush();
-    if (hasHandleFlag() || chatUsed()) void startChat(wallet);
-    return () => stopChat();
+    const start = () => {
+      if (hasHandleFlag() || chatUsed()) void startChat(wallet);
+    };
+    start();
+    // A name taken just now: without the chat its key would not be behind it, and nobody could write to it or tell it
+    // who paid (payerNotes.ts) before the next unlock.
+    window.addEventListener(HANDLE_CHANGED, start);
+    return () => {
+      window.removeEventListener(HANDLE_CHANGED, start);
+      stopChat();
+    };
   }, [wallet, chatOn]);
   const [balance, setBalance] = useState<Balance | null>(null);
   // How much is in a VTXO refresh round, split by whether the headline
@@ -657,6 +667,8 @@ export default function Dashboard({
   // app (which retries on its own recurring schedule) kept working fine.
   const [addressError, setAddressError] = useState<string | null>(null);
   const [history, setHistory] = useState<Movement[]>([]);
+  // Tells the people we pay who we are, and finds out who paid us.
+  useRunPayerNotes(wallet, history);
   // Free and failed VTXO refreshes stay out of the history (they are in
   // Settings → Automatická obnova → Deník instead), see refreshHistory.ts.
   // Display only: the receive watchers keep reading the full history.

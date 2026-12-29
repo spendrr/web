@@ -180,6 +180,10 @@ export interface WalletClient {
   // (exitLocks.ts), and returns the exiting coins' expiry heights. Also run
   // by the worker itself right after startExitForEntireWallet and cancelExit.
   syncExitLocks(): Promise<ExitLockSync>;
+  // Worker-side (coinSecret.ts): what the payer and the recipient of an Ark payment both know about it. For a coin
+  // this wallet spent (null: unreadable), and for one it was paid with, every value it can have.
+  spentCoinSecrets(coinIds: string[]): Promise<(string | null)[]>;
+  receivedCoinSecrets(coinIds: string[]): Promise<string[][]>;
   // Worker-side: starts an exit for each coin separately (so one dust or
   // non-standard coin can't stop the rest) and locks them in the same queue
   // item. Needs a SpendAuth.

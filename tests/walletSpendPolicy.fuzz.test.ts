@@ -74,6 +74,8 @@ const WALLET_CLIENT_METHODS = [
   "cancelExit",
   "estimateEmergencyExitFee",
   "syncExitLocks",
+  "spentCoinSecrets",
+  "receivedCoinSecrets",
   "drainExits",
   "signExitClaimInputs",
   "broadcastTx",

@@ -11,11 +11,12 @@ import { parseNostrPubkey } from "./npub";
 import { avatarAddressHash, avatarPictureUrl } from "../names/avatarKey";
 import { cleanProfileName, ownProfileContent, profileNameFrom } from "./profile";
 import { fetchMyName, lookupName, publishChatPubkey } from "../names/names";
+import { ownCert } from "../names/ownCert";
 import { buildBackup, mergeBackup, parseBackup } from "./chatBackup";
 import { isReadReceiptsOn, clearNostrRetract, isNostrAppsOn, isNostrRetractPending } from "./chatEnabled";
 import { parseSignal, signalContent, type Signal } from "./signals";
 import { isSealed, open, seal } from "./chatStore";
-import type { ChatEvent, ChatRequest } from "./chatProtocol";
+import type { ChatEvent, ChatRequest, FoundPayers, PaymentToFind } from "./chatProtocol";
 import {
   clampText,
   fallbackText,
@@ -947,6 +948,7 @@ const PROFILE_REPUBLISH_MS = 30 * 24 * 60 * 60 * 1000;
 type OwnProfile = { pubkey: string; content: string; at: number };
 let ownProfileInFlight = false;
 let addressRefetchTried = false;
+let certRefetchTried = false;
 
 async function syncOwnProfile(pubkey: string, name: string | null, ln: boolean, address?: string): Promise<void> {
   if (ownProfileInFlight || !isNostrAppsOn()) return;
@@ -988,7 +990,11 @@ async function checkNameBinding(wallet: WalletClient, pubkey: string, force: boo
     // if that fails, the cached name is used as it is until the normal recheck.
     const needsAddress = cached.name !== null && !cached.address && !addressRefetchTried;
     if (needsAddress) addressRefetchTried = true;
-    const fresh = age >= 0 && age < (cached.name ? BOUND_RECHECK_MS : UNBOUND_RECHECK_MS) && !needsAddress;
+    // The signed name comes with the same answer. Asked for here, at the start, and not when a payment needs it: a
+    // request from both sides at that moment would tell the registry who paid whom.
+    const needsCert = cached.name !== null && !ownCert(pubkey, Date.now()) && !certRefetchTried;
+    if (needsCert) certRefetchTried = true;
+    const fresh = age >= 0 && age < (cached.name ? BOUND_RECHECK_MS : UNBOUND_RECHECK_MS) && !needsAddress && !needsCert;
     if (!force && fresh) {
       void syncOwnProfile(pubkey, cached.name, cached.ln ?? false, cached.address);
       return;
@@ -1006,6 +1012,8 @@ async function checkNameBinding(wallet: WalletClient, pubkey: string, force: boo
         console.error("[chat] publishing chat key failed", result.error);
         return;
       }
+      // Now that there is a key behind the name, the registry signs the two together.
+      await fetchMyName(wallet).catch(() => null);
     }
     writeJson(BINDING_KEY, {
       pubkey,
@@ -1512,6 +1520,15 @@ async function retryPhoto(key: string): Promise<void> {
 
 export function sendPayload(peer: string, payload: Payload): Promise<void> {
   return sendRaw(peer, fallbackText(payload), payload);
+}
+
+// Payer envelopes (payerNote.ts), for payerNotes.ts. Both reject while the chat is not running.
+export async function leavePayerNote(to: string, coinSecret: string, cert: string): Promise<number> {
+  return (await call({ type: "leavePayerNote", reqId: nextReqId++, to, coinSecret, cert })) as number;
+}
+
+export async function findPayers(payments: PaymentToFind[], listenMs: number, keys: string[]): Promise<FoundPayers> {
+  return (await call({ type: "findPayers", reqId: nextReqId++, payments, listenMs, keys })) as FoundPayers;
 }
 
 export type AddContactResult = { ok: true; contact: Contact } | { ok: false; error: "not-found" | "no-chat" | "network" };

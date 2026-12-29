@@ -69,6 +69,7 @@ import {
   useChatPushPreview,
   useReadReceiptsOn,
   type ChatPushPreview, setNostrAppsOn, useNostrAppsOn } from "../lib/chat/chatEnabled";
+import { setTellNameOn, useTellNameOn } from "../lib/names/tellName";
 import { applyNostrApps } from "../lib/chat/chatClient";
 import { isBumpPayEnabled, isBumpPayKillSwitchActive, isBumpPaySupported, setBumpPayEnabled, requestMotionPermission } from "../lib/bump/bump";
 import { isAutoLockEnabled, setAutoLockEnabled } from "../lib/vault/autoLock";
@@ -788,6 +789,13 @@ function AppearanceSection({ wallet, onNavigate }: { wallet: WalletClient; onNav
         {chatOn && (
           <NavRow label={t("Nastavení zpráv")} onClick={() => onNavigate("chat-settings")} />
         )}
+        {/* Travels the way messages do, so without them there is nothing to switch. */}
+        {chatOn && (
+          <div className="settings-row settings-row--inline">
+            <div className="settings-row-label">{t("Moje jméno u plateb")}</div>
+            <TellNameToggle />
+          </div>
+        )}
       </SettingsGroup>
     </div>
   );
@@ -1171,6 +1179,13 @@ function ChatPushPreviewSetting() {
       <p className="settings-row-note">{t("Vidět i na zamčené obrazovce.")}</p>
     </div>
   );
+}
+
+// Whether people paid by @name see who paid them (payerNotes.ts).
+function TellNameToggle() {
+  const t = useT();
+  const on = useTellNameOn();
+  return <BooleanSwitch checked={on} onChange={setTellNameOn} label={t("Moje jméno u plateb")} />;
 }
 
 function ChatToggle() {

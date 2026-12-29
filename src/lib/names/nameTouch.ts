@@ -29,9 +29,16 @@ export function hasHandleFlag(storage: Storage = localStorage): boolean {
   }
 }
 
+// Fired on the first name of this session, so what runs only for someone with a name can start without a relock.
+export const HANDLE_CHANGED = "btc-wallet-handle-change";
+
 export function setHasHandle(has: boolean, storage: Storage = localStorage): void {
   try {
-    if (has) storage.setItem(HAS_KEY, "1");
+    if (has) {
+      const first = storage.getItem(HAS_KEY) !== "1";
+      storage.setItem(HAS_KEY, "1");
+      if (first && typeof window !== "undefined") window.dispatchEvent(new Event(HANDLE_CHANGED));
+    }
     else {
       storage.removeItem(HAS_KEY);
       storage.removeItem(TOUCHED_KEY);

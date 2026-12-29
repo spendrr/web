@@ -42,6 +42,8 @@ export const CUTTABLE_WALLET_METHODS: ReadonlySet<string> = new Set([
   "mailboxIdentifier",
   "mailboxAuthorization",
   "getFirstExpiringVtxoBlockheight",
+  "spentCoinSecrets",
+  "receivedCoinSecrets",
 ]);
 
 // The onchain wallet's reads; a cut sync or scan just runs again (the scan's done flag is only set on success).

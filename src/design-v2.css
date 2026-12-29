@@ -508,6 +508,64 @@
   background: none;
   box-shadow: none;
 }
+/* A name that came a moment after the payment: the sign shrinks away on its disc, the face grows out of the same
+   spot, the word above the time gives way to the name. The amount does not move. */
+.history-list .history-icon.just-named {
+  background: var(--surface-2);
+  animation: history-ring-turn 0.42s ease both;
+}
+.history-list .history-icon.just-named > svg,
+.history-list .history-icon.just-named > img {
+  position: relative;
+  z-index: 1;
+  animation: history-face-in 0.46s var(--ease-spring) 0.07s both;
+}
+.history-list .history-icon.just-named > .history-icon-arrow-layer {
+  position: absolute;
+  animation: history-sign-out 0.18s ease-in both;
+}
+.history-name-swap {
+  display: grid;
+}
+.history-name-swap > span {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: history-name-in 0.34s var(--ease-out) 0.12s both;
+}
+.history-name-swap > span[aria-hidden] {
+  animation: history-name-out 0.16s ease-in both;
+}
+@keyframes history-ring-turn {
+  from { box-shadow: 0 0 0 1.5px var(--surface-2); }
+}
+@keyframes history-face-in {
+  from { opacity: 0; transform: scale(0.5); }
+  40% { opacity: 1; }
+}
+@keyframes history-sign-out {
+  to { opacity: 0; transform: scale(0.6); }
+}
+@keyframes history-name-in {
+  from { opacity: 0; transform: translateY(7px); }
+}
+@keyframes history-name-out {
+  to { opacity: 0; transform: translateY(-5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-list .history-icon.just-named,
+  .history-list .history-icon.just-named > svg,
+  .history-list .history-icon.just-named > img,
+  .history-name-swap > span {
+    animation: none;
+  }
+  .history-list .history-icon.just-named > .history-icon-arrow-layer,
+  .history-name-swap > span[aria-hidden] {
+    display: none;
+  }
+}
+
 /* Above HistoryIconRing, which brings the disc of a payment that waits. */
 .history-list .history-icon-arrow-layer {
   position: relative;

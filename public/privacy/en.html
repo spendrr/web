@@ -66,6 +66,9 @@
       <h3>Messages (only if you turn them on, beta)</h3>
       <p>Messages don't go through our server but through public Nostr relays (see below). With your @name we store and publish your chat key so others can write to you: anyone who knows your @name can find it. Notifications for new messages store nothing: your contacts get the delivery address encrypted with our key, valid for at most 60 days.</p>
 
+      <h3>Your name on payments (only if you have an @name)</h3>
+      <p>When you pay someone by their @name, your wallet sends them your @name so they can see who paid. The message is encrypted for the recipient and goes through public Nostr relays, not our server. The relays don't learn the sender's name, the recipient's or the amount, but they see IP addresses and can recognise a message of this kind. We never learn about it. Turn it off in Settings, Appearance &amp; behaviour.</p>
+
       <h3>Tap to pay</h3>
       <p>While two phones pair: your Ark address and the timing of the tap. Deleted within 15 minutes. Long term we keep only aggregate statistics with no addresses.</p>
 

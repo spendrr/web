@@ -18,6 +18,8 @@ import { clearEngineStates } from "../refreshEngine/runner";
 import { clearPushSlots } from "../chat/pushSlots";
 import { setChatPushSettings } from "../chat/chatEnabled";
 import { clearLnComments } from "../names/lnComments";
+import { clearPayers } from "../names/payerNotes";
+import { clearOwnCert } from "../names/ownCert";
 import { clearQuickPay } from "../send/quickPay";
 import { HOME_LINE_KEY } from "../home/homeLine";
 import { forgetLockFace } from "../ui/lockFace";
@@ -58,6 +60,9 @@ export async function clearAllLocalWalletState(): Promise<void> {
   clearEngineStates();
   // Messages payers attached to this wallet's Lightning payments.
   clearLnComments();
+  // Who paid this wallet, and its own signed name.
+  clearPayers();
+  clearOwnCert();
   // Quick pay setting and its daily budget.
   clearQuickPay();
   // A failed restore latches uploads off for the wallet it belonged to; the
