@@ -416,6 +416,8 @@ function App() {
   // only this plain `() => void`, invoked when it detects a real balance or
   // history change. Null when backups are unavailable for this session.
   const backupTriggerRef = useRef<ReturnType<typeof createBackupUploader> | null>(null);
+  // Stable: Dashboard's refresh() depends on it, and a new identity per App render restarts every receive watcher.
+  const triggerBackup = useCallback(() => backupTriggerRef.current?.trigger(), []);
 
   // The cloud-backup AES-GCM key, kept for a second use: encrypting each
   // outgoing gift link's one-time mnemonic at rest (giftStore.ts). Null when
@@ -475,16 +477,26 @@ function App() {
       // needing to re-run this effect.
       // A passwordless gift wallet has nothing to ask on unlock, so locking it would only reopen it.
       if (!isAutoLockEnabled() || loadVault() === null || criticalOpRef.current || giftClaimRef.current !== null || isEditingField()) {
+        window.clearTimeout(timer);
         timer = window.setTimeout(lock, 2000);
         return;
       }
       autoBiometricRef.current = true;
       setScreen({ kind: "unlock" });
     };
+    // Wall clock next to the timer: a timer does not run while the device sleeps or the tab is frozen, so on
+    // coming back (visibility or focus, which precede the first tap) the elapsed time is checked directly.
+    let lastActivityAt = Date.now();
     const scheduleLock = () => {
+      lastActivityAt = Date.now();
       window.clearTimeout(timer);
       timer = window.setTimeout(lock, AUTO_LOCK_MS);
     };
+    const checkElapsed = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastActivityAt >= AUTO_LOCK_MS) lock();
+    };
+    document.addEventListener("visibilitychange", checkElapsed);
+    window.addEventListener("focus", checkElapsed);
     // `scroll` is one of the few DOM events that does NOT bubble — scrolling
     // an inner element (a modal, the tx history list, Settings) only fires
     // on that element, never on `window`, unless the listener is registered
@@ -495,6 +507,8 @@ function App() {
     scheduleLock();
     return () => {
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkElapsed);
+      window.removeEventListener("focus", checkElapsed);
       ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, scheduleLock, { capture: e === "scroll" }));
     };
   }, [screen.kind]);
@@ -775,6 +789,10 @@ function App() {
       // whatever armed timer) belonged to a previous wallet in this session
       // before replacing the ref with one for this wallet's keys.
       backupTriggerRef.current?.cancel();
+      // Created before the one-shot below so that one can tell, once its settle wait is over, whether this
+      // wallet's session is still the current one (a reset or another open replaces the ref).
+      const uploader = createBackupUploader(backupKeys);
+      backupTriggerRef.current = uploader;
       // Not `uploadBackupNow(backupKeys)` directly: see
       // waitForLocalStateToSettle's own comment for the real incident this
       // fixes — Wallet.open's recovery scan resolving doesn't guarantee
@@ -796,6 +814,9 @@ function App() {
           wallet,
           sessionEngineMode() === "live" ? () => wallet.sync() : () => settleMaintenanceDelegated(wallet),
         );
+        // The settle wait ends early on a closed wallet (its vtxos() call throws). Uploading then would read
+        // whatever database is on disk now, under the keys of a wallet that has since been reset or replaced.
+        if (backupTriggerRef.current !== uploader) return;
         const uploaded = await uploadBackupNow(backupKeys);
         // The dashboard's first read no longer arms the uploader (it used to, by
         // accident, which was also a second try 30 s after every open). A failed
@@ -803,9 +824,8 @@ function App() {
         // cancelled with the wallet (a bare timer holding these keys could commit
         // another wallet's state under this wallet's key). Not when a conflict or a
         // failed restore has switched uploads off.
-        if (!uploaded && !isRestoreFailureLatched()) backupTriggerRef.current?.trigger();
+        if (!uploaded && !isRestoreFailureLatched()) uploader.trigger();
       })();
-      backupTriggerRef.current = createBackupUploader(backupKeys);
       // Reused (not re-derived) to encrypt the one-time mnemonic of each
       // outgoing gift link at rest in IndexedDB — see giftStore.ts. Same
       // non-extractable AES-GCM key that protects the cloud backup blob.
@@ -1313,7 +1333,7 @@ function App() {
               }}
               giftEncryptionKey={giftEncryptionKeyRef.current}
               giftClaimActive={true}
-              onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
+              onWalletStateChanged={triggerBackup}
             />
           </Suspense>
         ) : (
@@ -1736,7 +1756,7 @@ function App() {
           onShortcutConsumed={() => setShortcut(null)}
           payRequest={payRequestHandoff}
           onPayRequestConsumed={() => setPayRequestHandoff(null)}
-          onWalletStateChanged={() => backupTriggerRef.current?.trigger()}
+          onWalletStateChanged={triggerBackup}
         />
       </Suspense>
       {payRequestEl}

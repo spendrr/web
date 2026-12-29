@@ -2560,7 +2560,14 @@ function BiometricUnlock() {
     try {
       // Bytes, not a string, for the same reason as the password change
       // above — enrollBiometricUnlock only re-encrypts them.
-      const seedBytes = await decryptVaultBytes(vault, password);
+      let seedBytes: Uint8Array;
+      try {
+        seedBytes = await decryptVaultBytes(vault, password);
+      } catch {
+        // AES-GCM failure: a wrong password. Its DOMException message is empty in some browsers.
+        setError(t("Nesprávné heslo."));
+        return;
+      }
       try {
         await enrollBiometricUnlock(seedBytes);
       } finally {
@@ -2623,7 +2630,7 @@ function BiometricUnlock() {
         placeholder={t("Heslo")}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && enroll()}
+        onKeyDown={(e) => e.key === "Enter" && !busy && password && enroll()}
       />
       {error && (
         <div className="banner banner-danger">

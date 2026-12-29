@@ -222,6 +222,13 @@ export async function unlockWithBiometric(): Promise<BiometricUnwrap> {
   const vault = JSON.parse(raw) as BioVault;
   const credentialId = fromB64(vault.credentialIdB64);
   const salt = fromB64(vault.saltB64);
-  const unwrapKey = await derivePrfKey(credentialId, salt);
+  let unwrapKey: CryptoKey;
+  try {
+    unwrapKey = await derivePrfKey(credentialId, salt);
+  } catch (e) {
+    // A cancelled dialog is NotAllowedError whose English text ("...timed out or was not allowed")
+    // the error mapper would otherwise read as a lost connection.
+    throw new Error(describeWebAuthnError(e));
+  }
   return { unwrapKey, ivB64: vault.ivB64, cipherB64: vault.cipherB64 };
 }

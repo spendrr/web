@@ -537,16 +537,16 @@ export async function checkVtxoExpiry(
       ...(stage === "first" && currentPriceUsd ? { price: String(currentPriceUsd) } : {}),
     },
   });
-  if (!sendResult.ok) {
-    console.error("push send (expiry) failed", mailboxId, sendResult.status);
-    return; // Don't mark as sent, retry next time.
-  }
-
+  // Before the ok check: a 404/410 is never ok, so the other order never deletes.
   if (sendResult.shouldDeleteSubscription) {
     // Gone (404/410 from the push service): no point writing the dedup
     // markers first just to delete the whole record immediately after.
     await store.delete();
     return;
+  }
+  if (!sendResult.ok) {
+    console.error("push send (expiry) failed", mailboxId, sendResult.status);
+    return; // Don't mark as sent, retry next time.
   }
 
   const fresh = await store.get();

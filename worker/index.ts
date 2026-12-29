@@ -3379,6 +3379,14 @@ async function handleLnurlVerify(request: Request, url: URL, env: Env): Promise<
 // Schnorr signature by chatPubkey over sha256(CHAT_BIND_PREFIX + mailboxId):
 // the name may only claim a Nostr identity whose key it actually holds, since
 // NIP-05 below vouches for it to every Nostr client.
+// The owner's name read back through the registry, so a write that returns no name
+// (chat key, Lightning address switch) can still drop that name's cached lookup,
+// which carries both fields. Best effort: the entry expires by itself within the TTL.
+async function invalidateNameOfMailbox(env: Env, mailboxId: string): Promise<void> {
+  const mine = await callNameRegistry<{ name?: string } | null>(env, "/mine", { mailboxId });
+  if (mine && typeof mine.name === "string") await invalidateNameLookup(caches.default, mine.name);
+}
+
 async function handleNameChat(request: Request, env: Env): Promise<Response> {
   const parsed = await readAuthorizedNameWrite(request, env);
   if (parsed instanceof Response) return parsed;
@@ -3407,6 +3415,7 @@ async function handleNameChat(request: Request, env: Env): Promise<Response> {
   );
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(result.error === "no-name" ? 404 : 400, result.error);
+  await invalidateNameOfMailbox(env, mailboxId);
   return new Response(JSON.stringify({ chatPubkey: result.chatPubkey }), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -3463,6 +3472,7 @@ async function handleNameLnToggle(request: Request, env: Env): Promise<Response>
   );
   if (!result) return jsonError(502, "Name registry unavailable.");
   if (!result.ok) return jsonError(404, result.error);
+  await invalidateNameOfMailbox(env, mailboxId);
   return new Response(JSON.stringify({ lnAddress: result.lnAddress }), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store" },

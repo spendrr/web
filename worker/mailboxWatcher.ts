@@ -488,13 +488,17 @@ export class MailboxWatcher {
     if (height !== null && !(typeof height === "number" && Number.isInteger(height) && height > 0 && height <= MAX_PLAUSIBLE_BLOCKHEIGHT)) {
       return new Response(null, { status: 400 });
     }
-    const store = this.recordStoreFor(mailboxId);
-    const existing = await store.get();
-    if (!existing) return new Response(null, { status: 404 });
-    const next = applyHeightUpdate(existing, heightTokenHash, height, Math.floor(Date.now() / 1000));
-    if (!next) return new Response(null, { status: 403 });
-    await store.put(next);
-    return new Response(null, { status: 204 });
+    // Inside the mailbox's queue: the record also holds the payment checkpoint,
+    // and a read-modify-write racing a check would write back an old one.
+    return this.serialize(mailboxId, async () => {
+      const store = this.recordStoreFor(mailboxId);
+      const existing = await store.get();
+      if (!existing) return new Response(null, { status: 404 });
+      const next = applyHeightUpdate(existing, heightTokenHash, height, Math.floor(Date.now() / 1000));
+      if (!next) return new Response(null, { status: 403 });
+      await store.put(next);
+      return new Response(null, { status: 204 });
+    });
   }
 
   // Sets or clears this mailbox's payment reminder (reminder.ts). Inside the

@@ -2197,6 +2197,13 @@ export default function Dashboard({
       pendingReceive.status === "paid";
     if (arkArrived || invoicePaid) setReceiveDissolving(true);
   }, [pendingReceive, motionOn, view, receiveMode]);
+  // A paid invoice's screen only lives while Receive is open. Left in place it
+  // keeps startArkWatch from starting, and with no watch running nothing polls
+  // for the next incoming payment.
+  useEffect(() => {
+    if (view === "receive") return;
+    setPendingReceive((current) => (current?.kind === "lightning" && current.status === "paid" ? null : current));
+  }, [view, pendingReceive]);
   // v2 receive opens on the Lightning address every time; a hidden format
   // picked once must not stick. An invoice still waiting to be paid keeps
   // its screen.

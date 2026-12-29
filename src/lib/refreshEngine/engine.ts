@@ -1539,7 +1539,7 @@ export async function settleLocks(
       const m = await movementOf(b);
       if (m?.status === "pending") {
         const taken = new Set([...state.batches, ...keep].map((x) => x.roundId).filter((id) => id !== null));
-        const next = rounds.filter((x) => NON_FINAL.has(x.state ?? "") && x.id > (b.roundId ?? -1) && !taken.has(x.id));
+        const next = rounds.filter((x) => NON_FINAL.has(x.state ?? "") && x.id > (b.roundId ?? b.afterRoundId ?? -1) && !taken.has(x.id));
         const ids = m.inputIds.length > 0 ? m.inputIds.filter((id) => b.ids.includes(id)) : b.ids;
         const amountSats = ids.reduce((s, id) => s + (byId.get(id)?.amountSats ?? 0), 0);
         if (next.length === 1 || b.roundId !== null) {
