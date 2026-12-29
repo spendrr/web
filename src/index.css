@@ -39,6 +39,8 @@
   /* 85%: at least 4.5:1 on the page and on a card, in both themes. */
   --text-dim: color-mix(in srgb, var(--text) 85%, var(--bg));
   --muted: var(--text-dim);
+  /* Red text on --danger-bg: at least 4.5:1, in both themes. Defined once, as --text-dim is. */
+  --danger-text: color-mix(in srgb, var(--danger) 87%, var(--text-h));
   --accent: #5d38a3;
   --accent-ink: #ffffff;
   --accent-bg: #eae5f3;

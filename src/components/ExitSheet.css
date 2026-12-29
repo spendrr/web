@@ -309,7 +309,7 @@
   padding: 12px 14px;
   border-radius: 14px;
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 13px;
   line-height: 1.45;
   text-align: left;
@@ -433,7 +433,7 @@
 
 .ex-badge--bad {
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .ex-links {

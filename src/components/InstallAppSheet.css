@@ -87,7 +87,7 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--fee-medium) 70%, var(--text-h));
+  color: color-mix(in srgb, var(--fee-medium) 65%, var(--text-h));
 }
 
 /* --- The phone ----------------------------------------------------------- */

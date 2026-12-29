@@ -155,7 +155,7 @@ button.cht-icon-btn svg {
   border: var(--border-w) solid var(--danger);
   border-radius: 12px;
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 13px;
 }
 
@@ -1610,7 +1610,9 @@ input.cht-pay-note:focus {
   font-size: 48px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  /* As the headline balance (.balance-value). */
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
   color: var(--text-h);
 }
 

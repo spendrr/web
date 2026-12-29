@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePasswordless } from "../lib/vault/vaultAccess";
 import { SetPasswordPrompt } from "./SetPasswordPrompt";
 import { localeFor, useLang, useT, type Lang } from "../lib/i18n";
 import type { FiatCurrency } from "../lib/currency";
 import { niceFiat } from "../lib/send/fiatDisplay";
-import { acceptLimitText, parseLimitAmount } from "../lib/send/limitAmount";
+import { acceptLimitText, caretAfterDigits, groupSatsText, parseLimitAmount } from "../lib/send/limitAmount";
 import { fiatToSats, satsToFiat } from "../lib/price";
 import { MAX_LIMIT_SATS, applyChange, type SpendLimits } from "../lib/wallet/spendLimits";
 import { Collapse, Screen, Sheet, WaitingDots, useSheetClose } from "./sheet/PaySheet";
@@ -44,10 +44,14 @@ interface Props {
   onClose: () => void;
 }
 
+// How the field groups thousands. Sats follow the language. Fiat has spaces in both languages: there the field reads a
+// comma as a decimal one.
+const fieldFormat = (rate: number | null, lang: Lang) => new Intl.NumberFormat(rate === null ? localeFor(lang) : "cs-CZ", { maximumFractionDigits: 2 });
+
 // The current value as the field would show it: fiat to the cent when it has one, whole otherwise.
-function initialText(sats: number | null, rate: number | null): string {
+function initialText(sats: number | null, rate: number | null, lang: Lang): string {
   if (sats === null) return "";
-  const group = new Intl.NumberFormat("cs-CZ", { maximumFractionDigits: 2 });
+  const group = fieldFormat(rate, lang);
   if (rate === null) return group.format(sats);
   const v = niceFiat(satsToFiat(sats, rate));
   return group.format(v >= 10 ? Math.round(v) : Math.round(v * 100) / 100);
@@ -69,9 +73,9 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
   const seedFor = (rate: number | null): string => {
     if (current === null && kind === "hard") {
       const picks = rate === null ? PRESETS.hard.sats : PRESETS.hard.fiat[currency];
-      return new Intl.NumberFormat("cs-CZ").format(picks[2]);
+      return fieldFormat(rate, lang).format(picks[2]);
     }
-    return initialText(current, rate);
+    return initialText(current, rate, lang);
   };
   const [seedText, setSeedText] = useState(() => seedFor(btcRate));
   const [text, setText] = useState(seedText);
@@ -81,6 +85,15 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
   const [busy, setBusy] = useState(false);
   // Set synchronously, so a second Enter in the same render cannot start another save.
   const savingRef = useRef(false);
+  // Regrouping sats rewrites the field; the caret goes back after the same digit.
+  const inputRef = useRef<HTMLInputElement>(null);
+  const caretRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caretRef.current === null) return;
+    const at = caretAfterDigits(text, caretRef.current);
+    caretRef.current = null;
+    inputRef.current?.setSelectionRange(at, at);
+  }, [text]);
   const [error, setError] = useState<string | null>(null);
 
   // The field is typed in the unit known when it opened. If the price arrives (or goes) while the sheet is open, the
@@ -145,9 +158,7 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
     else setError(message);
   };
 
-  // The field groups with spaces in both languages: it reads a comma as a decimal one. What is only shown follows the
-  // language.
-  const typedNf = new Intl.NumberFormat("cs-CZ");
+  const typedNf = fieldFormat(btcRate, lang);
   const nf = new Intl.NumberFormat(localeFor(lang));
   const shownSats = untouched ? current : sats;
   const intro = kind === "noPassword" ? t("Od ní se chce heslo. Menší platby se sčítají do zamknutí.") : t("Strop všech odeslaných plateb za 24 h, i s heslem.");
@@ -191,8 +202,16 @@ export function SpendLimitSheet({ kind, limits, now, currency, btcRate, onSave, 
                 value={off ? "" : text}
                 placeholder={off ? t("vypnuto") : "0"}
                 disabled={off || busy}
+                ref={inputRef}
                 onChange={(e) => {
-                  setText((prev) => acceptLimitText(e.target.value, prev, allowDecimals));
+                  const { value, selectionStart } = e.target;
+                  if (allowDecimals) setText((prev) => acceptLimitText(value, prev, true));
+                  else {
+                    const next = groupSatsText(value, text, (n) => typedNf.format(n));
+                    // A refused edit leaves the caret where the browser puts it.
+                    if (next !== text) caretRef.current = value.slice(0, selectionStart ?? value.length).replace(/\D/g, "").length;
+                    setText(next);
+                  }
                   setError(null);
                 }}
                 onKeyDown={(e) => e.key === "Enter" && void save()}

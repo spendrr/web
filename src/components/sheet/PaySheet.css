@@ -496,8 +496,15 @@
   font-size: 34px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  /* As the headline balance (.balance-value). */
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
   color: var(--text-h);
+}
+
+/* Equal digits while it counts up, or the centred line trembles. */
+.sht-bigamount-sats.is-counting {
+  font-variant-numeric: tabular-nums;
 }
 
 .sht-bigamount-unit {

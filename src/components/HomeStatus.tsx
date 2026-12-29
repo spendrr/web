@@ -184,6 +184,7 @@ export default function HomeStatus({
             {first.action && (
               <button type="button" className="hst-do" onClick={first.action.run}>
                 {first.action.label}
+                <Chevron />
               </button>
             )}
           </div>
@@ -233,6 +234,7 @@ function StatusSheet({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
                     {r.action && (
                       <button type="button" className="hst-do" onClick={leaveFor(r.action.run)}>
                         {r.action.label}
+                        <Chevron />
                       </button>
                     )}
                   </div>

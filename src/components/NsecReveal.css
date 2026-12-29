@@ -29,10 +29,10 @@
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--surface));
   border-radius: 16px;
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .nsec-note.is-error svg {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .nsec-key {
   margin: 0;

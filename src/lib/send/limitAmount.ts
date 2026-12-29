@@ -36,6 +36,8 @@ export function sanitizeLimitText(raw: string, allowDecimals: boolean): string {
 // The typed amount as a number, or null for anything that is not a plain amount.
 export function parseLimitAmount(text: string, allowDecimals: boolean): number | null {
   const compact = text.replace(/[\s  ]/g, "");
+  // Sats have no decimals, so commas between full thousands are grouping (groupSatsText).
+  if (!allowDecimals && /^\d{1,3}(,\d{3}){1,2}$/.test(compact)) return Number(compact.replace(/,/g, ""));
   const m = allowDecimals ? /^(\d{1,9})(?:[.,](\d{1,2}))?$/.exec(compact) : /^(\d{1,9})$/.exec(compact);
   if (!m) return null;
   const value = Number(m[2] === undefined ? m[1] : `${m[1]}.${m[2]}`);
@@ -53,4 +55,29 @@ export function acceptLimitText(next: string, prev: string, allowDecimals: boole
   // Sanitising changed more than whitespace: the text was not a plain amount.
   if (strip(tidy) !== strip(next)) return prev;
   return tidy;
+}
+
+// The sats field after an edit, grouped the way the language does it. The commas that stood in the field are its own
+// grouping; it is rewritten after every edit, or "50,000" minus a digit would be left as "50,00". A comma that comes
+// with the edit is refused, unless the whole text is a grouped number.
+export function groupSatsText(next: string, prev: string, format: (n: number) => string): string {
+  if (next.trim() === "") return "";
+  let from = 0;
+  while (from < next.length && next[from] === prev[from]) from++;
+  let end = 0;
+  while (end < next.length - from && end < prev.length - from && next[next.length - 1 - end] === prev[prev.length - 1 - end]) end++;
+  const added = next.slice(from, next.length - end);
+  if (added.includes(",") && !/^\d{1,3}(,\d{3})+$/.test(next.trim())) return prev;
+  const value = parseLimitAmount(next.replace(/,/g, ""), false);
+  return value === null ? prev : format(value);
+}
+
+// Where the caret belongs in `text` after `digits` of its digits: grouping rewrites the field under it.
+export function caretAfterDigits(text: string, digits: number): number {
+  let seen = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (seen === digits) return i;
+    if (/\d/.test(text[i])) seen++;
+  }
+  return text.length;
 }

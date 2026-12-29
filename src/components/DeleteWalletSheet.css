@@ -7,7 +7,7 @@
   width: 100%;
   margin: 4px 0 0;
   overflow: hidden;
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-bg);
   touch-action: none;
   user-select: none;

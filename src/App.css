@@ -122,7 +122,7 @@ button.secondary {
 
 button.danger {
   border-color: transparent;
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-bg);
 }
 
@@ -464,7 +464,7 @@ textarea:focus {
 
 .banner-danger {
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .banner-success {

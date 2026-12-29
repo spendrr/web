@@ -2145,7 +2145,7 @@ button.qr-torch-a11y {
 }
 
 .kind-badge-invalid {
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--danger-bg);
 }
 

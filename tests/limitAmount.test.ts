@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptLimitText, parseLimitAmount, sanitizeLimitText } from "../src/lib/send/limitAmount";
+import { acceptLimitText, caretAfterDigits, groupSatsText, parseLimitAmount, sanitizeLimitText } from "../src/lib/send/limitAmount";
 
 describe("parseLimitAmount", () => {
   it("takes plain amounts, with a comma or a dot, and grouped with spaces", () => {
@@ -24,6 +24,12 @@ describe("parseLimitAmount", () => {
   it("takes no decimals in sats", () => {
     expect(parseLimitAmount("2500", false)).toBe(2500);
     expect(parseLimitAmount("2,5", false)).toBeNull();
+  });
+  it("reads commas between full thousands as grouping, in sats only", () => {
+    expect(parseLimitAmount("50,000", false)).toBe(50_000);
+    expect(parseLimitAmount("2,500,000", false)).toBe(2_500_000);
+    for (const bad of ["50,00", "50,0000", ",500", "5,,000", "1,000,000,000", "5000,000"]) expect(parseLimitAmount(bad, false), bad).toBeNull();
+    expect(parseLimitAmount("50,000", true)).toBeNull();
   });
 });
 
@@ -61,5 +67,47 @@ describe("acceptLimitText", () => {
     expect(acceptLimitText("", "42", true)).toBe("");
     // a trailing space is kept: it is how "5 000" is typed
     expect(acceptLimitText("  7  ", "", true)).toBe("7  ");
+  });
+});
+
+describe("groupSatsText", () => {
+  const en = (n: number) => new Intl.NumberFormat("en-US").format(n);
+  const cs = (n: number) => new Intl.NumberFormat("cs-CZ").format(n);
+  it("regroups after every edit", () => {
+    expect(groupSatsText("50,00", "50,000", en)).toBe("5,000");
+    expect(groupSatsText("50,0001", "50,000", en)).toBe("500,001");
+    expect(groupSatsText("50000", "50,000", en)).toBe("50,000");
+    expect(groupSatsText("5,00", "5,000", en)).toBe("500");
+    expect(groupSatsText("5000", "500", en)).toBe("5,000");
+    expect(groupSatsText("", "5", en)).toBe("");
+    expect(groupSatsText("0", "", en)).toBe("0");
+    expect(groupSatsText("50\u00a00001", "50\u00a0000", cs)).toBe(cs(500_001));
+  });
+  it("takes a pasted grouped number", () => {
+    expect(groupSatsText("2,500,000", "50,000", en)).toBe("2,500,000");
+    expect(groupSatsText("60 000", "50,000", en)).toBe("60,000");
+  });
+  it("refuses a comma that is not grouping, and everything that is not a plain amount", () => {
+    for (const bad of ["2,5", "50,000,", "50,,000", "50,0.00", "50,000.5", "1e3", "-5", "50,000,000,000", "1234567890"]) {
+      expect(groupSatsText(bad, "50,000", en), bad).toBe("50,000");
+    }
+    expect(groupSatsText("25,", "25", en)).toBe("25");
+  });
+  it("always leaves a text the parser reads as the same digits", () => {
+    let text = "";
+    for (const key of "1234567899") {
+      text = groupSatsText(text + key, text, en);
+      expect(en(parseLimitAmount(text, false)!)).toBe(text);
+    }
+    expect(text).toBe("123,456,789");
+  });
+});
+
+describe("caretAfterDigits", () => {
+  it("counts digits, not the grouping", () => {
+    expect(caretAfterDigits("5,000", 0)).toBe(0);
+    expect(caretAfterDigits("5,000", 1)).toBe(1);
+    expect(caretAfterDigits("5,000", 2)).toBe(3);
+    expect(caretAfterDigits("500,001", 9)).toBe(7);
   });
 });

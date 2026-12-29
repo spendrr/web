@@ -58,7 +58,9 @@
   font-weight: 600;
   letter-spacing: -0.03em;
   color: var(--text-h);
-  font-variant-numeric: tabular-nums;
+  /* As the headline balance (.balance-value). */
+  font-variant-numeric: proportional-nums;
+  font-kerning: none;
 }
 .limits-summary-amount--off {
   font-size: 30px;

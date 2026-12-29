@@ -648,7 +648,7 @@ export function BigAmount({
   const shown = useCountUp(sats, countUp);
   return (
     <div className="sht-bigamount">
-      <div className="sht-bigamount-sats">
+      <div className={`sht-bigamount-sats${shown === sats ? "" : " is-counting"}`}>
         <Sats text={fmt(shown)} unitClass="sht-bigamount-unit" />
       </div>
       {rate && currency && sats > 0 && <div className="sht-bigamount-fiat">≈ {formatFiat(satsToFiat(sats, rate), currency)}</div>}

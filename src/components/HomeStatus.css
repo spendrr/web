@@ -94,12 +94,15 @@ button:is(.hst-main, .hst-do):focus-visible {
   margin-left: -4px;
 }
 
-/* Something to do now: a box of its own with the button in it. */
+/* Something to do now: a box of its own with the action in it. Three lines of text make it taller than its slot: it
+   then grows into the empty space above and below, a little more down, where there is more of it. Nothing else moves. */
 .hst-line.has-action {
   box-sizing: border-box;
+  flex: none;
   width: 100%;
-  height: 48px;
-  padding: 0 5px 0 6px;
+  min-height: 48px;
+  translate: 0 calc((100% - 48px) * 0.2);
+  padding: 0 10px 0 6px;
   background: var(--surface);
   border: var(--border-w) solid var(--line);
   border-radius: 16px;
@@ -107,6 +110,7 @@ button:is(.hst-main, .hst-do):focus-visible {
 
 .hst-line.has-action .hst-main {
   flex: 1;
+  padding-block: 8px;
 }
 
 .hst-line.has-action .hst-side {
@@ -114,7 +118,7 @@ button:is(.hst-main, .hst-do):focus-visible {
   padding-right: 4px;
 }
 
-/* Three lines of this size fit the height: a warning is never cut short, and its money stays with it. */
+/* Small enough for three lines: a warning is never cut short, and its money stays with it. */
 .hst-line.is-danger .hst-main,
 .hst-line:has(.hst-under) .hst-main {
   font-size: 12.5px;
@@ -130,26 +134,46 @@ button:is(.hst-main, .hst-do):focus-visible {
   border-color: var(--danger);
 }
 
-/* The button sits in a box already, so it has no outline and no hard shadow; the gap is the same on three sides and
-   the corner runs parallel to the box's. */
+/* The action is words and a chevron, not a filled button: a button inside a box is a second box. */
 button.hst-do,
 button.hst-do:is(:hover, :active):not(:disabled) {
-  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
-  height: 36px;
-  min-height: 0;
+  min-height: 44px;
   margin: 0;
-  padding: 0 14px;
+  padding: 0 0 0 8px;
   border: 0;
-  border-radius: 9.5px;
+  border-radius: 10px;
+  background: none;
   box-shadow: none;
   transform: none;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
+  color: var(--accent-text);
+}
+
+button.hst-do .ui-chevron {
+  margin: 0;
+  stroke: currentColor;
 }
 
 button.hst-do:active:not(:disabled) {
-  filter: brightness(0.88);
+  opacity: 0.6;
+}
+
+/* Nothing else to tap on the line: all of it is the button. */
+.hst-line.has-action,
+.hst-sheet .sus-static {
+  position: relative;
+}
+
+div.hst-main + .hst-do::before,
+.hst-sheet .sus-static .hst-do::before {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 /* --- Sheet: the setup sheet's rows ---------------------------------------- */
@@ -191,7 +215,7 @@ button.hst-do:active:not(:disabled) {
   .hst-line.has-action .hst-main {
     font-size: 13px;
     gap: 6px;
-    padding: 0 6px;
+    padding-inline: 6px;
   }
   :root .hst-sheet .sus-list :is(.sus-static, button.sus-tap) {
     gap: 8px;
