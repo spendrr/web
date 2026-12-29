@@ -17,6 +17,8 @@ import { useEffect, useRef } from "react";
 interface Layer {
   handler: () => (() => void) | undefined;
   popped: boolean;
+  // Escape closes it like back does (sheets); other layers have their own key handling.
+  escape: boolean;
 }
 
 const stack: Layer[] = [];
@@ -41,6 +43,13 @@ function run() {
 }
 
 if (typeof window !== "undefined") {
+  // Escape is back for the topmost sheet: the same path, so a sheet that blocks back (mid-send) blocks Escape too. A sheet
+  // must not listen for Escape itself, or one press would go back twice.
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.repeat || e.isComposing || e.defaultPrevented) return;
+    if (!stack[stack.length - 1]?.escape || waiting || ops.length > 0) return;
+    window.history.back();
+  });
   window.addEventListener("popstate", () => {
     if (waiting) {
       window.clearTimeout(waitTimer);
@@ -64,14 +73,14 @@ if (typeof window !== "undefined") {
 
 // `active` while the layer is open. `onBack` closes it; undefined blocks
 // back for as long as it is undefined.
-export function useBackLayer(active: boolean, onBack: (() => void) | undefined) {
+export function useBackLayer(active: boolean, onBack: (() => void) | undefined, escape = false) {
   const ref = useRef(onBack);
   useEffect(() => {
     ref.current = onBack;
   });
   useEffect(() => {
     if (!active) return;
-    const layer: Layer = { handler: () => ref.current, popped: false };
+    const layer: Layer = { handler: () => ref.current, popped: false, escape };
     stack.push(layer);
     ops.push("push");
     run();
@@ -82,5 +91,5 @@ export function useBackLayer(active: boolean, onBack: (() => void) | undefined) 
       ops.push("back");
       run();
     };
-  }, [active]);
+  }, [active, escape]);
 }

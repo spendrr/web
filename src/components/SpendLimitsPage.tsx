@@ -25,6 +25,8 @@ interface Props {
   onEditNoPassword: () => void;
   onEditHard: () => void;
   onCancelPending: () => void;
+  // Canceling the waiting change did not work.
+  cancelFailed: boolean;
 }
 
 // A limit is stored in sats, so its fiat value is never round: from 10 units up, whole units ("122 Kč");
@@ -251,6 +253,11 @@ export function SpendLimitsPage(p: Props) {
               {t("Zrušit")}
             </button>
           </div>
+        )}
+        {pending && p.cancelFailed && (
+          <p className="sht-error limits-cancel-error" role="alert">
+            {t("Změnu se nepodařilo zrušit.")}
+          </p>
         )}
       </section>
 

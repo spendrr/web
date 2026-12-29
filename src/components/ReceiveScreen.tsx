@@ -245,10 +245,16 @@ export default function ReceiveScreen({
             ? `bitcoin:${value}`
             : value;
 
-  const copy = () => {
+  const copy = (then?: () => void) => {
     if (!value) return;
-    void navigator.clipboard?.writeText(value).catch(() => {});
-    markCopied();
+    // Only a write that went through reads as copied.
+    void navigator.clipboard?.writeText(value).then(
+      () => {
+        markCopied();
+        then?.();
+      },
+      () => {},
+    );
   };
   const share = async () => {
     if (!value) return;
@@ -364,7 +370,7 @@ export default function ReceiveScreen({
 
   const actions = (
     <div className="sht-actions rcv-actions">
-      <button type="button" className="secondary" onClick={copy} disabled={!value}>
+      <button type="button" className="secondary" onClick={() => copy()} disabled={!value}>
         {copied ? <CopiedIcon /> : <CopyIcon />}
         {copied ? t("Zkopírováno") : t("Kopírovat")}
       </button>
@@ -387,8 +393,7 @@ export default function ReceiveScreen({
         type="button"
         className={`qr-wrap qr-wrap-button${pulsing ? " qr-pulse" : ""}`}
         onClick={() => {
-          copy();
-          onQrCopied();
+          copy(onQrCopied);
           if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
           setPulsing(true);
           pulseTimer.current = window.setTimeout(() => setPulsing(false), 280);
@@ -451,12 +456,12 @@ export default function ReceiveScreen({
       <>
         {qr}
         {shown === "ln" ? (
-          <button type="button" className="rcv-ln" onClick={copy} title={t("Kopírovat")}>
+          <button type="button" className="rcv-ln" onClick={() => copy()} title={t("Kopírovat")}>
             <span className="rcv-ln-name">{lnName}</span>
             <span className="rcv-ln-domain">@{NAME_DOMAIN}</span>
           </button>
         ) : value ? (
-          <button type="button" className="rcv-addr address" onClick={copy} title={t("Kopírovat")}>
+          <button type="button" className="rcv-addr address" onClick={() => copy()} title={t("Kopírovat")}>
             <TruncatedAddress value={value} />
           </button>
         ) : null}

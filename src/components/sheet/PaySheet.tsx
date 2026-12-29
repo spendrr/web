@@ -111,7 +111,7 @@ export function Sheet({
   const { up: keyboardUp, inset: keyboardInset } = useSheetKeyboard(backdropRef);
   // System back dismisses like the backdrop; no backdrop action (mid-send)
   // means back does nothing. Released once the exit animation starts.
-  useBackLayer(!closing, onBackdrop);
+  useBackLayer(!closing, onBackdrop, true);
   // Where the page was scrolled, read before either hook changes it.
   const [scrollY] = useState(() => window.scrollY);
   useBodyScrollLock(scrollY);

@@ -182,14 +182,6 @@ export default function QrScannerModal({
     closeThen(onClose);
   }, [closing, closeThen, onClose]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose]);
-
   const retry = () => {
     setError(null);
     setLive(false);

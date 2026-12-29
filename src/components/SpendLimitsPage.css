@@ -300,6 +300,10 @@
   color: var(--text-dim);
 }
 
+.limits-cancel-error {
+  padding-bottom: 14px;
+}
+
 /* Rows */
 .limits-card--rows {
   padding: 2px 18px;

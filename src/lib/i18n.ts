@@ -84,6 +84,7 @@ const DICT: Record<string, string> = {
   // App.tsx
   "Načítám": "Loading",
   "Symbol částek": "Amount symbol",
+  "Změnu se nepodařilo zrušit.": "The change could not be canceled.",
   "Snazší start": "An easier start",
   "Detail platby": "Payment details",
   "Velké částky v detailu platby se zmenší a vejdou se na řádek.": "Large amounts in the payment details shrink to fit on one line.",

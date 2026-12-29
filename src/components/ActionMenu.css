@@ -57,7 +57,7 @@
   border: var(--border-w) solid var(--btn-line);
   background: var(--surface);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.26);
-  animation: amenu-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: amenu-in 0.28s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 /* Grows out of the corner of the button it belongs to. */

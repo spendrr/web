@@ -49,6 +49,7 @@ export function SpendLimitsSettings() {
     void refreshSpendLimits();
   }, [dueAt, now]);
 
+  const [cancelFailed, setCancelFailed] = useState(false);
   const apply = async (change: LimitChange, password: string): Promise<string | null> => {
     let auth;
     if (password !== "") {
@@ -86,7 +87,8 @@ export function SpendLimitsSettings() {
         }}
         onEditNoPassword={() => setSheet("noPassword")}
         onEditHard={() => setSheet("hard")}
-        onCancelPending={() => void apply({ kind: "cancelPending" }, "")}
+        onCancelPending={() => void apply({ kind: "cancelPending" }, "").then((problem) => setCancelFailed(problem !== null))}
+        cancelFailed={cancelFailed}
       />
       {sheet && (
         <SpendLimitSheet

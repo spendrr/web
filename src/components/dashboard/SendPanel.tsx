@@ -1044,11 +1044,14 @@ export function SendPanel({
     // Offline the SDK retries instead of failing, so the send would just hang
     // behind the confirm screen. Nothing has left yet: keep the plan and say so.
     if (isOffline()) {
+      refundQuickCharge();
+      setQuickSheet(false);
       if (sendPage) setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
       else surfaceError(new Error(t("Jsi offline. Platbu pošleš, až se připojíš.")), setError);
       return;
     }
     if (plan.bip353 && bip353Expired(plan.bip353.validUntil, Date.now())) {
+      refundQuickCharge();
       setPlan(null);
       if (sendPage) setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
       else surfaceError(new Error(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu.")), setError);
