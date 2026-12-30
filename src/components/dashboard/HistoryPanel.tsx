@@ -16,6 +16,7 @@ import { type FiatCurrency } from "../../lib/currency";
 import { useMotionOn } from "../../lib/ui/motion";
 import { localeFor, tf, useLang, useT, type Lang } from "../../lib/i18n";
 import { formatAddressValue } from "../../lib/send/movementAddress";
+import { isPendingLightningSend } from "../../lib/send/lightningTracker";
 import {
   withTimeout,
   WALLET_CALL_TIMEOUT_MS,
@@ -524,7 +525,12 @@ export const HistoryPanel = memo(function HistoryPanel({
     // is already marked by its cross, struck amount and tag.
     const tinted = statusTone && statusTone !== "confirmed" && ONCHAIN_STATUS_KINDS.has(movementKind(m));
     // A paid refresh still waiting for its round gets a "Probíhá" tag.
-    const refreshPending = isRefreshMovement(m) && m.status === "pending";
+    const pendingTag =
+      isRefreshMovement(m) && m.status === "pending"
+        ? t("Probíhá")
+        : isPendingLightningSend(m)
+          ? t("Zpracovává se")
+          : null;
     const justConfirmed = justConfirmedIds.has(m.id);
     // A failed movement moved nothing: show what was attempted, struck out, or
     // nothing when that is unknown.
@@ -550,7 +556,10 @@ export const HistoryPanel = memo(function HistoryPanel({
         ? canceled
           ? t("Platba zrušena")
           : t("Platba selhala")
-        : person
+        : // Not "sent": it may still fail.
+          isPendingLightningSend(m)
+          ? t("Odchozí platba")
+          : person
           ? person.title
           : payment && kind !== "board"
             ? positive
@@ -657,12 +666,12 @@ export const HistoryPanel = memo(function HistoryPanel({
               {canceled ? t("Zrušeno") : onchainStatusLabel(statusTone, t)}
             </span>
           </div>
-        ) : refreshPending ? (
+        ) : pendingTag ? (
           <div className="history-amount-col">
             {amountEl}
             <span className="onchain-status-tag onchain-status-tag--pending">
               <ClockIcon />
-              {t("Probíhá")}
+              {pendingTag}
             </span>
           </div>
         ) : (
@@ -929,6 +938,7 @@ function TxDetailModal({
   // it reads "Odesláno", which is all that is known.
   const onchainTone = onchainStatusTone(m.status);
   const statusCell = (() => {
+    if (isPendingLightningSend(m)) return <strong>{t("Zpracovává se")}</strong>;
     if (!isOnchainKind) return <strong>{movementStatusLabel(m.status, t)}</strong>;
     if (onchainTone !== "confirmed") return <strong>{onchainStatusLabel(onchainTone, t, true)}</strong>;
     if (onchainDetail === undefined) return <span className="txd-skeleton" aria-label={t("Načítám…")} />;

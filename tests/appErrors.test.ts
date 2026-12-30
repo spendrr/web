@@ -114,6 +114,13 @@ describe("describeError", () => {
 
   it("a refused send names the daily limit, an unknown failure only says it did not go out", () => {
     const send = (e: unknown) => describeSendError(e, (cs) => cs, "cs");
+    expect(send(new Error("PAYMENT_NOT_STARTED"))).toBe(
+      "Platba se neodeslala. Peněženka byla zaneprázdněná, zkus to znovu.",
+    );
+    expect(describeError(new Error("PAYMENT_NOT_STARTED"), en, "en")).toEqual({
+      text: __I18N_DICT["Platba se neodeslala. Peněženka byla zaneprázdněná, zkus to znovu."],
+      raw: null,
+    });
     expect(send(new Error("HARD_LIMIT_EXCEEDED:1500"))).toMatch(/^Denní limit je vyčerpaný\. Zbývá 1\s500 sats\.$/);
     expect(send(new Error("something odd"))).toBe("Platbu se nepodařilo odeslat.");
     expect(send(new Error(""))).toBe("Platbu se nepodařilo odeslat.");

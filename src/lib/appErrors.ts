@@ -25,12 +25,19 @@ type T = (cs: string) => string;
 interface KnownError {
   test: RegExp;
   text: (m: RegExpMatchArray, t: T, lang: Lang) => string;
+  // True only when the bark SDK throws this before any server cosign, HTLC, or broadcast.
+  safePaymentRejection?: boolean;
 }
 
 const btcToSats = (btc: string) => Math.round(Number(btc) * 1e8);
 
 // Order matters: the first match wins, so narrower patterns come first.
 const KNOWN: KnownError[] = [
+  {
+    // Worker withdrew a queued payment before it started (walletSession.ts).
+    test: /^PAYMENT_NOT_STARTED$/,
+    text: (_m, t) => t("Platba se neodeslala. Peněženka byla zaneprázdněná, zkus to znovu."),
+  },
   {
     // The refresh fee ceiling (refreshFeeCeiling.ts).
     test: /^REFRESH_FEE_TOO_HIGH/,
@@ -68,18 +75,22 @@ const KNOWN: KnownError[] = [
   {
     test: /insufficient (money|funds)|insufficientfunds|not enough money|inputs only amount to/i,
     text: (_m, t) => t("Nemáš dost prostředků (včetně poplatku)."),
+    safePaymentRejection: true,
   },
   {
     test: /fee \(.*\) exceeds amount|feeexceedsamount/i,
     text: (_m, t) => t("Poplatek by byl vyšší než samotná částka."),
+    safePaymentRejection: true,
   },
   {
     test: /below (the )?dust|dust limit|amountafterfeebelowdust/i,
     text: (_m, t) => t("Částka je příliš malá."),
+    safePaymentRejection: true,
   },
   {
     test: /invoice has already been paid/i,
     text: (_m, t) => t("Tahle faktura už je zaplacená."),
+    safePaymentRejection: true,
   },
   {
     test: /payment operation already in progress/i,
@@ -88,34 +99,42 @@ const KNOWN: KnownError[] = [
   {
     test: /cannot pay invoice for 0 sats/i,
     text: (_m, t) => t("Faktura je na 0 sats, takovou zaplatit nejde."),
+    safePaymentRejection: true,
   },
   {
     test: /invoice.*expired|expired.*invoice/i,
     text: (_m, t) => t("Faktura už vypršela. Požádej o novou."),
+    safePaymentRejection: true,
   },
   {
     test: /invoiceamountmismatch/i,
     text: (_m, t) => t("Částka nesedí s částkou ve faktuře."),
+    safePaymentRejection: true,
   },
   {
     test: /wrong network|different network|networkmismatch/i,
     text: (_m, t) => t("Adresa nebo faktura je pro jinou bitcoinovou síť."),
+    safePaymentRejection: true,
   },
   {
     test: /different server|servermismatch/i,
     text: (_m, t) => t("Tahle Ark adresa patří k jinému Ark serveru."),
+    safePaymentRejection: true,
   },
   {
     test: /invalidlightningaddress/i,
     text: (_m, t) => t("Neplatná Lightning adresa."),
+    safePaymentRejection: true,
   },
   {
     test: /invalidlnurl/i,
     text: (_m, t) => t("Neplatný LNURL odkaz."),
+    safePaymentRejection: true,
   },
   {
     test: /invalidinvoice|invalid amount in hrp|bolt11|malformedhrp/i,
     text: (_m, t) => t("Neplatná faktura. Zkontroluj, že je celá."),
+    safePaymentRejection: true,
   },
   {
     test: /not spendable|already spent|must be refreshed|exit depth/i,
@@ -144,6 +163,11 @@ const KNOWN: KnownError[] = [
     text: (_m, t) => t("Nepodařilo se připojit. Zkontroluj internet a zkus to znovu."),
   },
 ];
+
+// SDK errors verified to fail before any server cosign, HTLC, or broadcast.
+export const SAFE_PAYMENT_SDK_ERROR_PATTERNS: readonly RegExp[] = KNOWN.filter(
+  (entry) => entry.safePaymentRejection,
+).map((entry) => entry.test);
 
 // Czech letters that don't occur in English: an error carrying them was
 // written by this app (a Czech sentence thrown on purpose), not by the SDK.

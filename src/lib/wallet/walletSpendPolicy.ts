@@ -77,6 +77,14 @@ export const WALLET_READ_METHODS: ReadonlySet<string> = new Set([
   "reconnectServer",
 ]);
 
+// checkLightningPayment moves a Lightning send that was already authorized and charged one step, exactly as sync()
+// does: it settles it or takes the money back, and cannot start one. Allowed only for a 32-byte payment hash in hex;
+// sanitizeWalletCallArgs forces wait: false, since waiting would hold the worker's queue until the payment ends.
+export function isLightningCheckCall(args: unknown[]): boolean {
+  const hash = (args[0] as { paymentHash?: unknown } | null | undefined)?.paymentHash;
+  return typeof hash === "string" && /^[0-9a-f]{64}$/i.test(hash);
+}
+
 // Move the user's OWN funds only — board on-chain coins into the Ark
 // balance, or refresh a VTXO through a round. The destination is always the
 // user's own wallet, so this is not a theft route and is left frictionless,
@@ -294,6 +302,11 @@ export const MAILBOX_AUTH_MAX_SECS = 31 * 24 * 60 * 60;
 
 export function sanitizeWalletCallArgs(method: string, args: unknown[]): unknown[] {
   if (method === "progressExits") return [{}];
+  if (method === "checkLightningPayment") {
+    // isLightningCheckCall has already refused anything without a proper hash.
+    const { paymentHash } = args[0] as { paymentHash: string };
+    return [{ paymentHash, wait: false }];
+  }
   if (method === "mailboxAuthorization") {
     const [secs] = args;
     const ok = typeof secs === "number" && Number.isFinite(secs) && secs >= 1;
@@ -322,6 +335,7 @@ export function classifyWalletCall(
   if (WALLET_OWN_FUNDS_METHODS.has(method)) return { kind: "allow" };
   if (WALLET_READ_METHODS.has(method)) return { kind: "allow" };
   if (WALLET_LOCK_METHODS.has(method)) return isEngineLockCall(method, args) ? { kind: "allow" } : { kind: "denied" };
+  if (method === "checkLightningPayment") return isLightningCheckCall(args) ? { kind: "allow" } : { kind: "denied" };
   if (method === "refreshVtxosDelegatedAndLock") return isEngineRefreshAndLockCall(args) ? { kind: "allow" } : { kind: "denied" };
   return { kind: "denied" };
 }

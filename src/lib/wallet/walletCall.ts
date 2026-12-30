@@ -19,6 +19,35 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
   });
 }
 
+// Like withTimeout, but starts the clock only once `onStart` resolves (for a
+// queued payment, when the worker posts its "started" ack). If `promise`
+// settles before `onStart`, the timer never arms.
+export function withTimeoutAfterStart<T>(
+  promise: Promise<T>,
+  onStart: Promise<void>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      fn();
+    };
+    void onStart.then(() => {
+      if (settled) return;
+      timer = setTimeout(() => finish(() => reject(makeTimeoutError(message))), ms);
+    });
+    promise.then(
+      (v) => finish(() => resolve(v)),
+      (e: unknown) => finish(() => reject(e)),
+    );
+  });
+}
+
 // wallet.worker.ts runs every wallet.* call through one strict FIFO queue
 // (see its own comment) — this timer starts the moment the call is made, not
 // when the worker actually starts processing it, so a call merely waiting
@@ -83,10 +112,10 @@ export const ONCHAIN_SYNC_TIMEOUT_MS = 20 * 60_000;
 // boardAll(), and the exit-claim drain/sign/broadcast trio) used to run with
 // none of the protection above at all — no withTimeout, and critically no
 // pushWorkerWatchdogOverride (bark.ts). bark.ts's own crash-recovery
-// watchdog defaults to 25s per request: a Lightning payment sent with
-// `wait: true` genuinely waits for the payment to settle (routing retries
-// across the network can easily take longer than that on a slow path), and
-// boardAll()/an Ark send can likewise mean waiting on round participation.
+// watchdog defaults to 25s per request: starting a Lightning payment means
+// several round trips to the Ark server that can take longer than that on a
+// slow path, and boardAll()/an Ark send can likewise mean waiting on round
+// participation.
 // Without an override in place, a call that was never actually stuck — just
 // legitimately slow — tripped the watchdog exactly like a truly hung one
 // would: it terminated the worker mid-payment, rejected the in-flight call,

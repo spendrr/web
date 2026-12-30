@@ -8,7 +8,7 @@
 // error handling (form left filled so the user can correct and retry).
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { isWalletCallTimeout, withTimeout } from "../src/lib/wallet/walletCall";
+import { isWalletCallTimeout, withTimeout, withTimeoutAfterStart } from "../src/lib/wallet/walletCall";
 
 describe("isWalletCallTimeout", () => {
   it("classifies withTimeout's own expiry as a timeout", async () => {
@@ -41,5 +41,34 @@ describe("isWalletCallTimeout", () => {
         expect(isWalletCallTimeout(value)).toBe(false);
       }),
     );
+  });
+});
+
+describe("withTimeoutAfterStart", () => {
+  it("does not time out before onStart resolves, and starts the full window once it does", async () => {
+    let start!: () => void;
+    const started = new Promise<void>((r) => (start = r));
+    let settled = false;
+    const p = withTimeoutAfterStart(new Promise(() => {}), started, 30, "Počkej chvíli…").catch((e: unknown) => {
+      settled = true;
+      return e;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settled).toBe(false);
+    start();
+    const err = await p;
+    expect(isWalletCallTimeout(err)).toBe(true);
+  });
+
+  it("propagates a rejection that arrives before onStart without arming the timer", async () => {
+    const err = await withTimeoutAfterStart(
+      Promise.reject(new Error("PAYMENT_NOT_STARTED")),
+      new Promise(() => {}),
+      5,
+      "Počkej chvíli…",
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("PAYMENT_NOT_STARTED");
+    expect(isWalletCallTimeout(err)).toBe(false);
   });
 });

@@ -16,6 +16,7 @@ import type {
   ArkInfo,
   Balance,
   Bolt11InvoiceArgs,
+  CheckLightningPaymentArgs,
   DrainExitsArgs,
   EmergencyExitFeeEstimate,
   ExitCancelResult,
@@ -47,8 +48,13 @@ import type { LimitChange, LimitChangeOutcome, SpendLimitsStatus } from "./spend
 import type { SealedReceipt } from "../names/receiptSeal";
 import type { ExitLockSync, ExitStartResult } from "../exit/exitLocks";
 import { createDelegatedMaintenanceScheduler, createSettleMaintenance } from "../maintenance/delegatedMaintenance";
-import { isWalletCallTimeout } from "./walletCall";
-import { callDeadlineMs, watchdogDelayFor } from "./workerWatchdog";
+import {
+  isWalletCallTimeout,
+  SEND_WATCHDOG_MS,
+  TIMEOUT_MESSAGE,
+  withTimeoutAfterStart,
+} from "./walletCall";
+import { callDeadlineMs, isPaymentCall, PAYMENT_QUEUE_WAIT_MS, watchdogDelayFor } from "./workerWatchdog";
 import { classifyGiftScan, type GiftScan } from "../gift/giftScanReport";
 import { recordProgressKilled } from "../exit/exitProgressGuard";
 import {
@@ -124,6 +130,8 @@ export interface WalletClient {
   cancelLightningReceive(paymentHash: string): Promise<void>;
   payLightningInvoice(args: PayLightningInvoiceArgs): Promise<LightningSendStatus>;
   payLightningOffer(args: PayLightningOfferArgs): Promise<LightningSendStatus>;
+  // Moves an existing Lightning send one step and returns its state; it never starts one.
+  checkLightningPayment(args: CheckLightningPaymentArgs): Promise<LightningSendStatus>;
   validateArkoorAddress(address: string): Promise<boolean>;
   // bark 0.8: the movement id; the app does not read either result.
   sendArkoorPayment(arkAddress: string, amountSats: number): Promise<number>;
@@ -272,6 +280,8 @@ export const WORKER_RESTARTED_MESSAGE = "Wallet worker restarted after becoming 
 
 function resetWorker(reason: string): void {
   console.error(`[bark] resetting wallet worker: ${reason}`);
+  sessionOpen = false;
+  sessionCloseCount++;
   if (worker) {
     worker.terminate();
     worker = null;
@@ -290,6 +300,7 @@ function resetWorker(reason: string): void {
   const err = new Error(WORKER_RESTARTED_MESSAGE);
   for (const [id, pending] of pendingRequests) {
     window.clearTimeout(pending.timer);
+    if (pending.withdrawTimer) window.clearTimeout(pending.withdrawTimer);
     pendingRequests.delete(id);
     pending.reject(err);
   }
@@ -301,6 +312,27 @@ function resetWorker(reason: string): void {
 // moved, so it is never "failed" and never an invitation to try again.
 export function isPaymentOutcomeUnknown(e: unknown): boolean {
   return isWalletCallTimeout(e) || (e instanceof Error && e.message === WORKER_RESTARTED_MESSAGE);
+}
+
+// Bounds a payment call by SEND_WATCHDOG_MS measured from the worker's
+// "started" ack rather than from when the call was queued. If the call settles
+// before starting (e.g. withdrawn with PAYMENT_NOT_STARTED or worker reset),
+// the screen timer never fires.
+export function awaitPayment<T>(call: Promise<T>, ms: number = SEND_WATCHDOG_MS): Promise<T> {
+  const started = requestStarted.get(call)?.promise ?? Promise.resolve();
+  return withTimeoutAfterStart(call, started, ms, TIMEOUT_MESSAGE);
+}
+
+// Resolves when the worker posts its "started" ack for this call (at once for untracked promises).
+export function whenCallStarted(call: Promise<unknown>): Promise<void> {
+  return requestStarted.get(call)?.promise ?? Promise.resolve();
+}
+
+// True once the worker has posted its "started" ack for this call. Defaults to
+// true for untracked promises so callers never treat an unknown call as pre-start.
+export function hasCallStarted(call: Promise<unknown>): boolean {
+  const state = requestStarted.get(call);
+  return state ? state.started : true;
 }
 
 export { WALLET_LOCKED_MESSAGE } from "./walletSession";
@@ -316,6 +348,7 @@ function dropWorkerForLock(halted: Worker): void {
   for (const [id, pending] of pendingRequests) {
     if (pending.sentTo !== halted) continue;
     window.clearTimeout(pending.timer);
+    if (pending.withdrawTimer) window.clearTimeout(pending.withdrawTimer);
     pendingRequests.delete(id);
     pending.reject(err);
   }
@@ -353,12 +386,17 @@ function getWorker(): Worker {
       // request has only been *waiting*, so restart the clock: see
       // armWatchdog for why the two phases need different deadlines.
       if (started) {
+        if (pending.withdrawTimer) {
+          window.clearTimeout(pending.withdrawTimer);
+          pending.withdrawTimer = 0;
+        }
         pending.started = true;
         pending.onStarted?.();
         armWatchdog(id, pending);
         return;
       }
       window.clearTimeout(pending.timer);
+      if (pending.withdrawTimer) window.clearTimeout(pending.withdrawTimer);
       pendingRequests.delete(id);
       if (ok) pending.resolve(result);
       else pending.reject(new Error(error));
@@ -400,6 +438,7 @@ interface PendingRequest {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: number;
+  withdrawTimer: number;
   payload: Record<string, unknown>;
   effectiveTimeoutMs: number;
   // False while the request is still sitting in the worker's FIFO queue,
@@ -411,6 +450,7 @@ interface PendingRequest {
 }
 
 const pendingRequests = new Map<number, PendingRequest>();
+const requestStarted = new WeakMap<Promise<unknown>, { promise: Promise<void>; started: boolean }>();
 let nextRequestId = 1;
 
 // (Re)arms one request's watchdog. Arming nothing while the tab is hidden is
@@ -958,7 +998,12 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
     notifyCallLog();
     scheduleCallLogDbWrite(logEntry);
   };
-  return new Promise((resolve, reject) => {
+  let markStarted!: () => void;
+  const startedPromise = new Promise<void>((r) => {
+    markStarted = r;
+  });
+  const startedState = { promise: startedPromise, started: false };
+  const promise = new Promise((resolve, reject) => {
     // If the tab is already hidden when this request goes out, don't arm a
     // timer at all — the visibilitychange listener above only reacts to the
     // *transition* to hidden, so a request started while already hidden
@@ -977,11 +1022,14 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
       resolve: loggedResolve,
       reject: loggedReject,
       timer: 0,
+      withdrawTimer: 0,
       payload,
       effectiveTimeoutMs,
       started: false,
       onStarted: () => {
+        startedState.started = true;
         logEntry.queueMs = Math.round(performance.now() - startedAt);
+        markStarted();
       },
       sentTo: null,
     };
@@ -992,6 +1040,17 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
         const target = getWorker();
         pending.sentTo = target;
         target.postMessage({ id, ...payload }, transfer);
+        // A payment still queued past PAYMENT_QUEUE_WAIT_MS asks the worker to
+        // withdraw it. Only the worker decides; the client waits for its reply.
+        if (isPaymentCall(payload)) {
+          pending.withdrawTimer = window.setTimeout(() => {
+            pending.withdrawTimer = 0;
+            if (pendingRequests.get(id) !== pending || pending.started) return;
+            if (pending.sentTo && pending.sentTo === worker) {
+              pending.sentTo.postMessage({ type: "withdrawPayment", targetId: id });
+            }
+          }, PAYMENT_QUEUE_WAIT_MS);
+        }
       } catch (e) {
         // A payload the structured-clone algorithm refuses (the biometric
         // unlock posts a CryptoKey, for instance). Without this the pending
@@ -999,6 +1058,7 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
         // later tear down a perfectly healthy worker over a request that was
         // never actually sent.
         window.clearTimeout(pending.timer);
+        if (pending.withdrawTimer) window.clearTimeout(pending.withdrawTimer);
         pendingRequests.delete(id);
         loggedReject(e);
       }
@@ -1011,6 +1071,8 @@ function request(payload: Record<string, unknown>, timeoutMs?: number, transfer:
         if (pendingRequests.has(id)) send();
       });
   });
+  requestStarted.set(promise, startedState);
+  return promise;
 }
 
 // Shares OPEN_TIMEOUT_MS with prepareSession/openHeldWallet below: this is request #1,
@@ -1162,6 +1224,15 @@ const OPEN_TIMEOUT_MS = 20 * 60_000;
 // never end up with a second bark instance on the same IndexedDB. Held until
 // closeWallet() or a worker reset.
 let sessionEpoch = 0;
+let sessionOpen = false;
+let sessionCloseCount = 0;
+
+// Active wallet session id: positive epoch while open, 0 before any open,
+// or -1 once closed/reset until the next openHeldWallet().
+export function currentWalletSession(): number {
+  if (sessionOpen) return sessionEpoch;
+  return sessionEpoch === 0 ? 0 : -1;
+}
 
 // Money chat (beta): asks the wallet worker to post the open session's chat key
 // into `port`. chatClient.ts passes a port whose other end is the chat worker,
@@ -1255,10 +1326,13 @@ export async function openHeldWallet(useFallbackChainSource?: boolean, exitChain
   // Beta, refresh engine "live": the SDK daemon's own interactive round joins
   // would compete with the engine for the same coins, so it doesn't run.
   const runDaemon = beginSessionEngineMode() !== "live";
+  const epoch = sessionEpoch;
+  const closes = sessionCloseCount;
   const { fingerprint, address } = (await request(
     { type: "openHeld", useFallbackChainSource, exitChain, runDaemon },
     OPEN_TIMEOUT_MS,
   )) as { fingerprint: string; address?: string | null };
+  if (epoch === sessionEpoch && closes === sessionCloseCount) sessionOpen = true;
   const onchainWallet = makeProxyClient<OnchainWalletClient>("onchain");
   // openedAddress is always an own key, even when null: the proxy answers any
   // missing property with a worker-call function.
@@ -1274,6 +1348,8 @@ export async function closeWallet(_client?: WalletClient): Promise<void> {
   // Any gift op mid-flight is on its own disposable worker — drop it too so
   // a lock/reset doesn't leave a stray WASM instance running.
   terminateGiftWorker();
+  sessionOpen = false;
+  sessionCloseCount++;
   const epoch = sessionEpoch;
   try {
   // A lock terminates the worker, which drops the keys and everything still

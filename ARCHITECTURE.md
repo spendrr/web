@@ -31,7 +31,9 @@ The build must stay reproducible (no timestamps or machine values).
   it, calling no wallet method: `chatKey`, `chatNsec`, `limits`, `receipts`, and `lockHalt` (a lock: no queued call starts, the
   reply waits only for a running call that must finish, `lockDrain.ts`). Do not add concurrency. Keep the `busyRef` style guards in `Dashboard.tsx` (coalescing and UI state, not crash guards).
 - One hung call wedges the queue: `bark.ts` watchdog (two phases: queued vs running, `workerWatchdog.ts`)
-  resets the worker and forces unlock. Do not remove without an equivalent recovery path.
+  resets the worker and forces unlock. Do not remove without an equivalent recovery path. A queued payment that does
+  not start within 60 s is withdrawn by the worker (`PAYMENT_NOT_STARTED`) before it runs, and a running payment
+  always has a fixed 4 min watchdog ceiling regardless of shared overrides.
 - Wrap UI wallet calls in `withTimeout`. A timeout is NOT a failure (the call may still complete): never
   turn it into a fallback that has side effects (see `src/lib/send/arkAddress.ts`, `newAddress()` burns a key index).
 - Import runtime values from `@secondts/bark/web`, never the bare package.
@@ -50,6 +52,7 @@ The build must stay reproducible (no timestamps or machine values).
   need auth. One exception: a wallet with no password takes the user's confirmation instead (`exitWithoutPassword`), only
   for these steps and never in a session opened with the password; its destination is tagged with the device key. `progressExits` args are sanitized in the worker.
 - The confirm screen renders a frozen `SendPlan`; `send(plan)` uses exactly that. Do not re-derive inside `send()`.
+- All user payments go only through `pay()` in `src/lib/send/pay.ts`.
 - bark's IndexedDB (`btc-wallet-mainnet`) is input with the same trust as `postMessage`: the main thread shares the origin.
   Pending actions (`bark.v1.5`, `bark.v1.14`) are MAC-sealed in the worker (`recordSeal.ts`), including a check that each
   out-of-line primary key matches `pk`; never add a code path that makes unverified records readable to bark or lets the

@@ -145,6 +145,8 @@ export function exitActionErrorText(code: ExitActionErrorCode, t: T): string {
       return t("Nesprávné heslo.");
     case "no-address":
       return t("Není nastavená cílová adresa. Nastav ji níž v „Cílová adresa“.");
+    case "invalid-address":
+      return t("Neplatná bitcoinová adresa.");
     case "unverified-address":
       return t(
         "Cílová adresa není potvrzená, takže nejde ověřit, že ji nikdo nezměnil. Zadej ji prosím znovu.",
@@ -157,6 +159,8 @@ export function exitActionErrorText(code: ExitActionErrorCode, t: T): string {
       return t("Adresu se nepodařilo zabezpečit. Zkus to prosím znovu.");
     case "nothing-to-claim":
       return t("Teď není co vyzvednout.");
+    case "claim-in-progress":
+      return t("Výplata už běží.");
     case "round-inputs-unknown":
       return t("Nepodařilo se zjistit, které mince jsou právě v obnově, tak exit nespouštím. Zkus to za chvíli znovu.");
     case "coins-changed":

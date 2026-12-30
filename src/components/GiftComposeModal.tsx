@@ -1,19 +1,12 @@
-import { useState } from "react";
-import { deriveGiftFundingAddress, generateMnemonic, isPaymentOutcomeUnknown, type WalletClient } from "../lib/wallet/bark";
-import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
+import { useRef, useState } from "react";
+import { deriveGiftFundingAddress, generateMnemonic, type WalletClient } from "../lib/wallet/bark";
 import { buildGiftUrl, generateGiftId, type GiftLinkParams } from "../lib/gift/giftLink";
 import { deleteGift, encryptGiftMnemonic, putGift, type OutgoingGift } from "../lib/gift/giftStore";
 import { reclaimGift } from "../lib/gift/giftReclaim";
-import {
-  SPEND_AUTH_FAILED,
-  SPEND_AUTH_REQUIRED,
-  SPEND_LIMIT_EXCEEDED,
-  hardLimitRemaining,
-} from "../lib/wallet/walletSession";
 import { getNoPasswordSats } from "../lib/wallet/spendLimitsClient";
-import { withTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
 import { getFiatCurrency, type FiatCurrency } from "../lib/currency";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
+import { pay, paymentErrorText, paymentUnknownText } from "../lib/send/pay";
 import {
   AmountField,
   BigAmount,
@@ -29,7 +22,6 @@ import { GiftCardResult } from "./GiftCardResult";
 import { GiftDoneRow } from "./GiftReadySheet";
 import { useDesignVersion } from "../lib/ui/designVersion";
 import { surfaceError } from "../lib/appErrors";
-import { isOffline } from "../lib/connectivity/connectivity";
 
 // "Poslat dárkem" — send bitcoin as a link. Rebuilt on the shared sheet
 // (sheet/PaySheet.tsx) that tap-to-pay uses, so entering an amount here is
@@ -44,7 +36,7 @@ const GIFT_MAX_SATS = 100_000;
 const MESSAGE_MAX = 140;
 const EXPIRY_DAYS = 7;
 
-type Phase = "compose" | "confirm" | "sending" | "result" | "error" | "indeterminate" | "cancelled" | "taken";
+type Phase = "compose" | "confirm" | "sending" | "result" | "save-failed" | "error" | "indeterminate" | "cancelled" | "taken";
 
 export default function GiftComposeModal({
   wallet,
@@ -52,12 +44,14 @@ export default function GiftComposeModal({
   encryptionKey,
   rates,
   onClose,
+  onCriticalOpChange,
 }: {
   wallet: WalletClient;
   spendable: number | undefined;
   encryptionKey: CryptoKey;
   rates: Record<FiatCurrency, number> | null;
   onClose: () => void;
+  onCriticalOpChange?: (active: boolean) => void;
 }) {
   const t = useT();
   const lang = useLang();
@@ -67,6 +61,7 @@ export default function GiftComposeModal({
 
   const { closing, closeThen } = useSheetClose();
   const [phase, setPhase] = useState<Phase>("compose");
+  const payingRef = useRef(false);
   const [message, setMessage] = useState("");
   const [password, setPassword] = useState("");
   // The worker asked for the password on an amount under the threshold: the
@@ -102,132 +97,136 @@ export default function GiftComposeModal({
   };
 
   const create = async () => {
-    // Offline the SDK retries instead of failing, so the funding send would
-    // hang for SEND_WATCHDOG_MS and end on "Nevíme, jestli platba prošla".
-    // Nothing has been written or sent yet: stay on the confirm screen.
-    if (isOffline()) {
-      setErrorMsg(t("Jsi offline. Dárek vytvoříš, až se připojíš."));
-      return;
-    }
+    if (payingRef.current) return;
+    payingRef.current = true;
     setErrorMsg(null);
     setPhase("sending");
     const id = generateGiftId();
     const now = Date.now();
-    // Whether this attempt got as far as writing its "creating" record, i.e.
-    // whether there is one for the catch below to take back.
+    const trimmedMessage = message.trim() || undefined;
     let recordWritten = false;
+    let giftMnemonic = "";
+    let mnemonicCipher: OutgoingGift["mnemonicCipher"] | null = null;
+
     try {
-      // Before anything is written: a missing vault is known up front and
-      // must not leave a record behind.
-      let spender = wallet;
-      if (needsPassword) {
-        const vault = loadVaultOrPrompt();
-        if (!vault) throw new Error(t(missingVaultText()));
-        spender = wallet.withAuth({ vault, password });
-      }
-
-      const giftMnemonic = await generateMnemonic();
-      const fundingAddress = await deriveGiftFundingAddress(giftMnemonic, id);
-
-      // Persist the reclaim seed (encrypted) *before* the funds move, in a
-      // "creating" state — so a crash between here and the send leaves a
-      // recoverable record rather than orphaned funds.
-      const mnemonicCipher = await encryptGiftMnemonic(encryptionKey, giftMnemonic);
-      await putGift({
-        id,
-        createdAt: now,
-        expiresAt: now + EXPIRY_DAYS * 86_400_000,
-        amountSats,
-        message: message.trim() || undefined,
-        state: "creating",
-        mnemonicCipher,
-      });
-      recordWritten = true;
-
-      await withTimeout(
-        spender.sendArkoorPayment(fundingAddress, amountSats),
-        SEND_WATCHDOG_MS,
-        t(TIMEOUT_MESSAGE),
+      const result = await pay(
+        wallet,
+        async () => {
+          giftMnemonic = await generateMnemonic();
+          const fundingAddress = await deriveGiftFundingAddress(giftMnemonic, id);
+          // Persist the reclaim seed before funds move so a crash leaves a recoverable record.
+          mnemonicCipher = await encryptGiftMnemonic(encryptionKey, giftMnemonic);
+          await putGift({
+            id,
+            createdAt: now,
+            expiresAt: now + EXPIRY_DAYS * 86_400_000,
+            amountSats,
+            message: trimmedMessage,
+            state: "creating",
+            mnemonicCipher,
+          });
+          recordWritten = true;
+          return { kind: "ark", address: fundingAddress, amountSats };
+        },
+        { password: needsPassword ? password : undefined, onCritical: onCriticalOpChange },
       );
 
-      const unclaimed: OutgoingGift = {
-        id,
-        createdAt: now,
-        expiresAt: now + EXPIRY_DAYS * 86_400_000,
-        amountSats,
-        message: message.trim() || undefined,
-        state: "unclaimed",
-        mnemonicCipher,
-      };
-      await putGift(unclaimed);
-      setMade(unclaimed);
-
-      const params: GiftLinkParams = {
-        mnemonic: giftMnemonic,
-        amountSats,
-        message: message.trim() || undefined,
-        id,
-        // The recipient's new wallet starts without a password (deviceVault.ts).
-        passwordless: true,
-      };
-      setLink(buildGiftUrl(window.location.origin, params));
-      setPhase("result");
-    } catch (e) {
-      // A timeout here is not a failure — the funding sendArkoorPayment may
-      // still be running in the worker and may yet settle (see
-      // isWalletCallTimeout's own comment). The "error" phase's "Zpět"
-      // button returns to "compose" with the amount/message untouched, and
-      // Potvrdit there calls create() again with a brand-new id/mnemonic —
-      // a genuine second funding payment stacked on top of a first one that
-      // hasn't resolved. Both can settle: real double spend of the user's
-      // own balance. Route a timeout to its own phase instead, with no path
-      // back into compose/confirm — only closing the sheet. The gift record
-      // this attempt already wrote stays in its "creating" state either
-      // way; giftReclaim.ts's grace-period sweep reclaims it if the send
-      // never lands.
-      if (isPaymentOutcomeUnknown(e)) {
-        setErrorMsg(
-          t(
-            "Nevíme, jestli se dárek odeslal. Zkontroluj historii peněženky, než to zkusíš znovu, druhý pokus by mohl poslat bitcoiny podruhé.",
-          ),
-        );
-        setPhase("indeterminate");
-        return;
-      }
-      // Refused by the wallet worker's spend gate, which runs before the SDK
-      // is called at all (enforceSpendPolicy in walletWorkerImpl.ts): nothing
-      // left the wallet, so the "creating" record describes a gift that will
-      // never exist. Left in place it read "nedokončeno" for a week, and the
-      // auto-return sweep opened its empty gift wallet on every app start.
-      // Only these refusals, and the daily limit (HARD_LIMIT_EXCEEDED, the same
-      // gate): any other error may come from inside the SDK, where a failed send
-      // is not proof that nothing moved.
-      const message = e instanceof Error ? e.message : "";
-      if (hardLimitRemaining(message) !== null) {
-        // The daily limit has no password to type to get past it: say how much is left and end the attempt.
-        if (recordWritten) await deleteGift(id).catch(() => {});
-        surfaceError(e, setErrorMsg);
-        setPhase("error");
-        return;
-      }
-      if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED || message === SPEND_LIMIT_EXCEEDED) {
-        if (recordWritten) await deleteGift(id).catch(() => {});
-        if (message === SPEND_AUTH_FAILED) {
-          setErrorMsg(t("Nesprávné heslo."));
-        } else {
-          setForcePassword(true);
-          setErrorMsg(
-            message === SPEND_LIMIT_EXCEEDED
-              ? t("Denní limit plateb bez hesla je vyčerpaný. Potvrď prosím platbu heslem.")
-              : t("Potvrď prosím platbu heslem."),
-          );
+      switch (result.kind) {
+        case "sent": {
+          const unclaimed: OutgoingGift = {
+            id,
+            createdAt: now,
+            expiresAt: now + EXPIRY_DAYS * 86_400_000,
+            amountSats,
+            message: trimmedMessage,
+            state: "unclaimed",
+            mnemonicCipher: mnemonicCipher!,
+          };
+          // giftReclaim assumes a "creating" record was never handed out, so only show
+          // the link after the record is persisted as "unclaimed".
+          let saved = false;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              await putGift(unclaimed);
+              saved = true;
+              break;
+            } catch (e) {
+              console.error("[gift] failed to mark gift unclaimed", e);
+            }
+          }
+          if (!saved) {
+            setPhase("save-failed");
+            return;
+          }
+          setMade(unclaimed);
+          const params: GiftLinkParams = {
+            mnemonic: giftMnemonic,
+            amountSats,
+            message: trimmedMessage,
+            id,
+            // The recipient's new wallet starts without a password (deviceVault.ts).
+            passwordless: true,
+          };
+          setLink(buildGiftUrl(window.location.origin, params));
+          setPhase("result");
+          return;
         }
-        setPassword("");
-        setPhase("confirm");
-        return;
+        // A gift is funded over Ark, where "processing", "same-payment" and "lightning-failed" cannot happen.
+        case "processing":
+        case "unknown":
+          setErrorMsg(paymentUnknownText(t));
+          setPhase("indeterminate");
+          return;
+        case "not-sent": {
+          // Delete the creating record only when the SDK was never called.
+          if (result.beforeStart && recordWritten) {
+            await deleteGift(id).catch(() => {});
+          }
+          setErrorMsg(paymentErrorText(result.reason, t, lang));
+          switch (result.reason.kind) {
+            case "in-progress":
+            case "offline":
+            case "busy":
+            case "same-payment":
+              setPhase("confirm");
+              return;
+            case "wrong-password":
+              setPassword("");
+              setPhase("confirm");
+              return;
+            case "needs-password":
+            case "no-password-limit":
+              setForcePassword(true);
+              setPassword("");
+              setPhase("confirm");
+              return;
+            case "daily-limit":
+            case "no-vault":
+            case "insufficient":
+            case "coins-refreshing":
+            case "rejected":
+            case "prepare-failed":
+            case "locked":
+            case "lightning-failed":
+            case "other":
+              setPhase("error");
+              return;
+            default: {
+              const _exhaustive: never = result.reason;
+              return _exhaustive;
+            }
+          }
+        }
+        default: {
+          const _exhaustive: never = result;
+          return _exhaustive;
+        }
       }
-      surfaceError(e, setErrorMsg);
-      setPhase("error");
+    } catch (e) {
+      console.error("[gift] post-send error", e);
+      setPhase("save-failed");
+    } finally {
+      payingRef.current = false;
     }
   };
 
@@ -356,6 +355,17 @@ export default function GiftComposeModal({
         )}
         {errorMsg && <p className="sht-error">{errorMsg}</p>}
         <GiftDoneRow onDone={close} onCancelGift={cancelGift} />
+      </Screen>
+    );
+  } else if (phase === "save-failed") {
+    body = (
+      <Screen>
+        <StatusMark state="warn" />
+        <h2 className="sht-title">{t("Odkaz se nepodařilo uložit")}</h2>
+        <p className="sht-sub">{t("Peníze se ti samy vrátí.")}</p>
+        <button type="button" className="primary sht-wide" onClick={close}>
+          {t("Zavřít")}
+        </button>
       </Screen>
     );
   } else if (phase === "cancelled") {

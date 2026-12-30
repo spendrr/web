@@ -46,6 +46,7 @@ const WALLET_CLIENT_METHODS = [
   "cancelLightningReceive",
   "payLightningInvoice",
   "payLightningOffer",
+  "checkLightningPayment",
   "validateArkoorAddress",
   "sendArkoorPayment",
   "sendOnchain",
@@ -88,12 +89,12 @@ const WALLET_CLIENT_METHODS = [
   "refreshVtxosDelegatedAndLock",
 ];
 
-// A well-formed call for the lock methods, which are only allowed under the
-// refresh engine's own holder.
-const ENGINE_LOCK_ARGS: Record<string, unknown[]> = {
+// A well-formed call for the methods that are only allowed with the right arguments.
+const WELL_FORMED_ARGS: Record<string, unknown[]> = {
   lockVtxos: [{ vtxoIds: ["a:0"], holder: { type: "action", id: "spendrr-refresh" } }],
   unlockVtxos: [{ vtxoIds: ["a:0"], expectedHolder: { type: "action", id: "spendrr-refresh" } }],
   refreshVtxosDelegatedAndLock: [["a:0"], "spendrr-refresh"],
+  checkLightningPayment: [{ paymentHash: "ab".repeat(32) }],
 };
 
 // Mirrors the OnchainWalletClient interface in src/lib/wallet/bark.ts.
@@ -181,7 +182,7 @@ describe("classifyWalletCall — allowlist", () => {
 
   it("classifies every WalletClient interface method (none left denied)", () => {
     for (const method of WALLET_CLIENT_METHODS) {
-      const verdict = classifyWalletCall(method, ENGINE_LOCK_ARGS[method] ?? []);
+      const verdict = classifyWalletCall(method, WELL_FORMED_ARGS[method] ?? []);
       expect(verdict.kind, `${method} should be on the allowlist`).not.toBe("denied");
     }
   });
@@ -215,6 +216,31 @@ describe("classifyWalletCall — allowlist", () => {
     expect(classifyWalletCall("refreshVtxosDelegatedAndLock", [["a:0"], "lightning"]).kind).toBe("denied");
     expect(classifyWalletCall("refreshVtxosDelegatedAndLock", [[1], "spendrr-refresh"]).kind).toBe("denied");
     expect(classifyWalletCall("refreshVtxosDelegatedAndLock", []).kind).toBe("denied");
+  });
+
+  it("checkLightningPayment takes a 32-byte hex hash only and never waits", () => {
+    const hash = "0123456789abcdefABCDEF".padEnd(64, "0");
+    expect(classifyWalletCall("checkLightningPayment", [{ paymentHash: hash, wait: true }]).kind).toBe("allow");
+    for (const args of [
+      [],
+      [null],
+      [hash],
+      [{}],
+      [{ paymentHash: "" }],
+      [{ paymentHash: hash.slice(1) }],
+      [{ paymentHash: `${hash}0` }],
+      [{ paymentHash: `${hash}\n` }],
+      [{ paymentHash: "g".repeat(64) }],
+      [{ paymentHash: [hash] }],
+      [{ paymentHash: { toString: () => hash } }],
+    ]) {
+      expect(classifyWalletCall("checkLightningPayment", args).kind, JSON.stringify(args)).toBe("denied");
+    }
+    for (const wait of [true, 1, "yes", undefined]) {
+      expect(sanitizeWalletCallArgs("checkLightningPayment", [{ paymentHash: hash, wait, extra: 1 }, "more"])).toEqual([
+        { paymentHash: hash, wait: false },
+      ]);
+    }
   });
 
   it("denies SDK methods the app never calls", () => {

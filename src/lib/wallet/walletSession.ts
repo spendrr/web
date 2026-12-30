@@ -165,6 +165,13 @@ export const REFRESH_INPUTS_UNAVAILABLE = "REFRESH_INPUTS_UNAVAILABLE";
 // engine drops such a tick without a log entry and never counts a submit
 // that died this way as sent.
 export const WALLET_NOT_OPEN = "Wallet not open";
+
+// A rejection that means this session's wallet is locked or closed.
+export function isWalletGoneMessage(message: string): boolean {
+  return (
+    message === WALLET_LOCKED_MESSAGE || message === WALLET_NOT_OPEN || message.startsWith(`${WALLET_NOT_OPEN} (`)
+  );
+}
 // LNURL-auth outcomes (walletWorkerImpl.ts lnurlLogin). REFUSED may be followed by ": <the site's reason>".
 export const LNURL_AUTH_BAD_REQUEST = "LNURL_AUTH_BAD_REQUEST";
 export const LNURL_AUTH_UNREACHABLE = "LNURL_AUTH_UNREACHABLE";
@@ -186,6 +193,10 @@ export const METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED";
 // doing it would be trying to re-point the seed-hash binding that spend
 // authorization is checked against, while leaving the victim's wallet open.
 export const WALLET_ALREADY_OPEN = "WALLET_ALREADY_OPEN";
+
+// A queued payment did not start in time and the worker withdrew it before it
+// ever ran (no password check, no limits charged, no SDK call). Safe to retry.
+export const PAYMENT_NOT_STARTED = "PAYMENT_NOT_STARTED";
 
 // The hard (daily) spend limit would be exceeded. The message carries what is left in the window:
 // `HARD_LIMIT_EXCEEDED:<sats>`; hardLimitRemaining() reads it back.

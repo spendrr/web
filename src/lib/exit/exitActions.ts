@@ -5,7 +5,8 @@
 // takes.
 import { pendingRoundInputIds } from "../wallet/roundInputs";
 import type { ExitCancelFailure } from "@secondts/bark";
-import { extractTxFromPsbt, pushWorkerWatchdogOverride, type WalletClient } from "../wallet/bark";
+import { extractTxFromPsbt, hasCallStarted, pushWorkerWatchdogOverride, type WalletClient } from "../wallet/bark";
+import { isValidMainnetBitcoinAddress } from "../send/bitcoinAddress";
 import { computeValueTag, loadVault, verifyValueTag, verifyVaultPassword } from "../vault/crypto";
 import { computeDeviceTag, hasDeviceVault, verifyDeviceTag } from "../vault/deviceVault";
 import { loadVaultOrPrompt } from "../vault/vaultAccess";
@@ -24,12 +25,19 @@ import { classifyBroadcastError, type ExitClaimRecord } from "./exitModel";
 import { EXIT_ROUND_INPUTS_UNKNOWN, planExitStart, type ExitStartPlan, type ExitStartResult } from "./exitLocks";
 import { releaseEngineBatchesFor } from "../refreshEngine/runner";
 import { SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../wallet/walletCall";
-import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED, type CallAuth } from "../wallet/walletSession";
+import {
+  SPEND_AUTH_FAILED,
+  SPEND_AUTH_REQUIRED,
+  WALLET_LOCKED_MESSAGE,
+  WALLET_NOT_OPEN,
+  type CallAuth,
+} from "../wallet/walletSession";
 
 export type ExitActionErrorCode =
   | "no-vault"
   | "wrong-password"
   | "no-address"
+  | "invalid-address"
   // The stored address has no tag: it may have been rewritten and the tag
   // deleted. Set it again (password-gated) before claiming.
   | "unverified-address"
@@ -37,6 +45,7 @@ export type ExitActionErrorCode =
   | "address-mismatch"
   | "tag-failed"
   | "nothing-to-claim"
+  | "claim-in-progress"
   // Couldn't read which coins are inputs of a pending round.
   | "round-inputs-unknown"
   // The coins are not the ones the confirmation was about.
@@ -53,6 +62,14 @@ export class ExitActionError extends Error {
 function isAuthError(e: unknown): boolean {
   const m = e instanceof Error ? e.message : String(e);
   return m === SPEND_AUTH_FAILED || m === SPEND_AUTH_REQUIRED;
+}
+
+// True only when broadcastTx is guaranteed never to have reached bark: the
+// wallet was not open, or a lock rejected the call before it left the queue.
+// Anything else (timeout, worker restart, lock after start) stays "unknown".
+function isDefinitelyNotBroadcast(message: string, started: boolean): boolean {
+  if (message === WALLET_NOT_OPEN || message.startsWith(`${WALLET_NOT_OPEN} (`)) return true;
+  return message === WALLET_LOCKED_MESSAGE && !started;
 }
 
 // How the user stands behind an action: the password, or in a wallet that has none (null) their confirmation on the
@@ -87,6 +104,7 @@ export async function saveExitDestination(address: string, password: string | nu
 }
 
 async function storeDestination(address: string, proof: Proof): Promise<void> {
+  if (!(await isValidMainnetBitcoinAddress(address))) throw new ExitActionError("invalid-address");
   let tag: string;
   try {
     tag = await proof.tag(address);
@@ -225,6 +243,9 @@ export type ClaimOutcome =
   // A node refused it. Nothing went out; the coins can be claimed again.
   | { kind: "rejected"; message: string };
 
+// Prevents concurrent claimExits calls from draining and broadcasting twice.
+let claimInFlight = false;
+
 // Builds, signs and broadcasts one claim of `vtxoIds` to the stored address.
 export async function claimExits(
   wallet: WalletClient,
@@ -232,68 +253,79 @@ export async function claimExits(
   vtxoIds: readonly string[],
   amountSats: number,
 ): Promise<ClaimOutcome> {
-  // Nothing to claim (bark-ffi refuses an empty list too).
-  if (vtxoIds.length === 0) throw new ExitActionError("nothing-to-claim");
-  const proof = await prove(password);
-  const check = await checkDestination(proof);
-  if (check.kind === "no-address") throw new ExitActionError("no-address");
-  if (check.kind === "unverified") throw new ExitActionError("unverified-address");
-  if (check.kind === "mismatch") throw new ExitActionError("address-mismatch");
-  const address = check.address;
-
-  const claimer = wallet.withAuth(proof.auth);
-  const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
+  if (claimInFlight) throw new ExitActionError("claim-in-progress");
+  claimInFlight = true;
   try {
-    let signedPsbt: string;
-    let feeSats: number;
+    // Nothing to claim (bark-ffi refuses an empty list too).
+    if (vtxoIds.length === 0) throw new ExitActionError("nothing-to-claim");
+    const proof = await prove(password);
+    const check = await checkDestination(proof);
+    if (check.kind === "no-address") throw new ExitActionError("no-address");
+    if (check.kind === "unverified") throw new ExitActionError("unverified-address");
+    if (check.kind === "mismatch") throw new ExitActionError("address-mismatch");
+    const address = check.address;
+
+    const claimer = wallet.withAuth(proof.auth);
+    const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
     try {
-      const drain = await withTimeout(claimer.drainExits({ vtxoIds: [...vtxoIds], address }), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
-      feeSats = drain.feeSats;
-      // drainExits already signs (bark's drain_exits); this is a no-op kept
-      // so a wrapper that stops doing that doesn't produce an unsigned tx.
-      signedPsbt = await withTimeout(claimer.signExitClaimInputs(drain.psbtBase64), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
-    } catch (e) {
-      if (isAuthError(e)) throw new ExitActionError("wrong-password");
-      throw e;
-    }
-    const txHex = await withTimeout(extractTxFromPsbt(signedPsbt), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
-    // Written before the broadcast: from here on the app knows a claim may
-    // be out there even if it never hears back.
-    const record: ExitClaimRecord = {
-      vtxoIds: [...vtxoIds],
-      address,
-      amountSats,
-      feeSats,
-      txid: null,
-      attemptedAt: Date.now(),
-      sentAt: null,
-    };
-    upsertExitClaim(record);
-    try {
-      const txid = await withTimeout(claimer.broadcastTx(txHex), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
-      const sent = { ...record, txid, sentAt: Date.now() };
-      upsertExitClaim(sent);
-      return { kind: "sent", txid, record: sent };
-    } catch (e) {
-      if (isAuthError(e)) {
-        removeExitClaim(record.attemptedAt);
-        throw new ExitActionError("wrong-password");
+      let signedPsbt: string;
+      let feeSats: number;
+      try {
+        const drain = await withTimeout(claimer.drainExits({ vtxoIds: [...vtxoIds], address }), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+        feeSats = drain.feeSats;
+        // drainExits already signs (bark's drain_exits); this is a no-op kept
+        // so a wrapper that stops doing that doesn't produce an unsigned tx.
+        signedPsbt = await withTimeout(claimer.signExitClaimInputs(drain.psbtBase64), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+      } catch (e) {
+        if (isAuthError(e)) throw new ExitActionError("wrong-password");
+        throw e;
       }
-      const message = e instanceof Error ? e.message : String(e);
-      switch (classifyBroadcastError(message)) {
-        case "already-sent": {
-          const sent = { ...record, sentAt: Date.now() };
-          upsertExitClaim(sent);
-          return { kind: "sent", txid: null, record: sent };
-        }
-        case "rejected":
+      const txHex = await withTimeout(extractTxFromPsbt(signedPsbt), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+      // Written before the broadcast: from here on the app knows a claim may
+      // be out there even if it never hears back.
+      const record: ExitClaimRecord = {
+        vtxoIds: [...vtxoIds],
+        address,
+        amountSats,
+        feeSats,
+        txid: null,
+        attemptedAt: Date.now(),
+        sentAt: null,
+      };
+      upsertExitClaim(record);
+      const broadcastCall = claimer.broadcastTx(txHex);
+      try {
+        const txid = await withTimeout(broadcastCall, WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+        const sent = { ...record, txid, sentAt: Date.now() };
+        upsertExitClaim(sent);
+        return { kind: "sent", txid, record: sent };
+      } catch (e) {
+        if (isAuthError(e)) {
           removeExitClaim(record.attemptedAt);
-          return { kind: "rejected", message };
-        default:
-          return { kind: "unknown", record };
+          throw new ExitActionError("wrong-password");
+        }
+        const message = e instanceof Error ? e.message : String(e);
+        if (isDefinitelyNotBroadcast(message, hasCallStarted(broadcastCall))) {
+          removeExitClaim(record.attemptedAt);
+          throw e;
+        }
+        switch (classifyBroadcastError(message)) {
+          case "already-sent": {
+            const sent = { ...record, sentAt: Date.now() };
+            upsertExitClaim(sent);
+            return { kind: "sent", txid: null, record: sent };
+          }
+          case "rejected":
+            removeExitClaim(record.attemptedAt);
+            return { kind: "rejected", message };
+          default:
+            return { kind: "unknown", record };
+        }
       }
+    } finally {
+      popWatchdog();
     }
   } finally {
-    popWatchdog();
+    claimInFlight = false;
   }
 }

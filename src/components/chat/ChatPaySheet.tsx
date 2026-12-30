@@ -3,26 +3,18 @@
 // tap-to-pay (BumpOverlay.tsx): the recipient address is the contact's, frozen
 // when the sheet opens, the worker's spend policy decides about the password,
 // and nothing is re-derived after the user saw it.
-import { useMemo, useState } from "react";
-import { isPaymentOutcomeUnknown, type WalletClient } from "../../lib/wallet/bark";
+import { useMemo, useRef, useState } from "react";
+import type { WalletClient } from "../../lib/wallet/bark";
 import type { Contact, Schedule } from "../../lib/chat/chatClient";
 import { addSchedule, markSchedulePaid, sendPayload } from "../../lib/chat/chatClient";
 import { MAX_NOTE_CHARS, clampText, describeIntervalT, type Interval } from "../../lib/chat/messages";
 import { nextDue } from "../../lib/chat/recurrence";
-import { loadVaultOrPrompt, missingVaultText } from "../../lib/vault/vaultAccess";
 import type { FiatCurrency } from "../../lib/currency";
-import { describeSendError } from "../../lib/appErrors";
-import { isOffline } from "../../lib/connectivity/connectivity";
 import { hapticSuccess } from "../../lib/ui/haptics";
 import { localeFor, tf, useLang, useT } from "../../lib/i18n";
 import { checkNamePin, logNamedPayment, pinName } from "../../lib/names/namePins";
-import { SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, withTimeout } from "../../lib/wallet/walletCall";
-import {
-  SPEND_AUTH_FAILED,
-  SPEND_AUTH_REQUIRED,
-  SPEND_LIMIT_EXCEEDED,
-} from "../../lib/wallet/walletSession";
 import { getNoPasswordSats } from "../../lib/wallet/spendLimitsClient";
+import { pay, paymentErrorText } from "../../lib/send/pay";
 import { displayName } from "../../lib/chat/contactName";
 import { ContactAvatar } from "./ContactSheet";
 import { BooleanSwitch } from "../BooleanSwitch";
@@ -92,6 +84,7 @@ export default function ChatPaySheet({
   const [password, setPassword] = useState("");
   const [forcePassword, setForcePassword] = useState(false);
   const [phase, setPhase] = useState<"compose" | "sending" | "uncertain">("compose");
+  const payingRef = useRef(false);
   // Frozen at open: the address this sheet pays is the one it was opened with.
   const [address] = useState(contact.address ?? null);
   const pin = useMemo(() => (contact.name && address ? checkNamePin(contact.name, address) : "new"), [contact, address]);
@@ -135,62 +128,65 @@ export default function ChatPaySheet({
       setError(t("Kontakt nemá adresu."));
       return;
     }
-    // Offline the SDK retries instead of failing: the payment would hang and end as "uncertain" with nothing sent.
-    if (isOffline()) {
-      setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
-      return;
-    }
+    if (payingRef.current) return;
+    payingRef.current = true;
     setPhase("sending");
-    onCriticalOpChange?.(true);
     try {
-      let spender = wallet;
-      if (needsPassword) {
-        const vault = loadVaultOrPrompt();
-        if (!vault) throw new Error(t(missingVaultText()));
-        spender = wallet.withAuth({ vault, password });
+      const result = await pay(
+        wallet,
+        { kind: "ark", address, amountSats: sats },
+        { password: needsPassword ? password : undefined, onCritical: onCriticalOpChange },
+      );
+      switch (result.kind) {
+        case "sent":
+          break;
+        // Chat pays over Ark only, where "processing" cannot happen.
+        case "processing":
+        case "unknown":
+          setPhase("uncertain");
+          return;
+        case "not-sent":
+          setPhase("compose");
+          if (result.reason.kind === "no-password-limit" || result.reason.kind === "needs-password") {
+            setForcePassword(true);
+          }
+          setError(paymentErrorText(result.reason, t, lang));
+          return;
+        default: {
+          const _exhaustive: never = result;
+          return _exhaustive;
+        }
       }
-      await withTimeout(spender.sendArkoorPayment(address, sats), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
+      try {
+        if (contact.name) {
+          pinName(contact.name, address);
+          logNamedPayment(contact.name, sats);
+        }
+        if (schedule) markSchedulePaid(schedule.id);
+        hapticSuccess();
+      } catch (e) {
+        console.error("[chat] post-send bookkeeping failed", e);
+      }
+      // No success screen: the payment bubble in the conversation (and the
+      // island) is the confirmation.
+      closeThen(onClose);
+      onPaid?.();
+      // The money has moved; the messages are a courtesy and must not turn a
+      // completed payment into an error.
+      try {
+        await sendPayload(contact.pubkey, { t: "payment", sats, to: address, ...(cleanNote ? { note: cleanNote } : {}) });
+        if (every && !schedule) {
+          addSchedule({ peer: contact.pubkey, kind: "send", sats, every, ...(cleanNote ? { note: cleanNote } : {}) }, nextDue(Date.now(), every));
+          await sendPayload(contact.pubkey, { t: "schedule", sats, every, ...(cleanNote ? { note: cleanNote } : {}) });
+        }
+      } catch (e) {
+        console.error("[chat] payment note not sent", e);
+      }
     } catch (e) {
-      onCriticalOpChange?.(false);
-      if (isPaymentOutcomeUnknown(e)) {
-        setPhase("uncertain");
-        return;
-      }
-      const message = e instanceof Error ? e.message : String(e);
-      setPhase("compose");
-      if (message === SPEND_LIMIT_EXCEEDED || (message === SPEND_AUTH_REQUIRED && !needsPassword)) {
-        setForcePassword(true);
-        setError(t("Tuto platbu je potřeba potvrdit heslem."));
-      } else if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED) {
-        setError(t("Nesprávné heslo."));
-      } else if (/insufficient|not enough|balance/i.test(message)) {
-        setError(t("Nedostatek prostředků."));
-      } else {
-        setError(describeSendError(e, t, lang));
-      }
-      return;
-    }
-    onCriticalOpChange?.(false);
-    if (contact.name) {
-      pinName(contact.name, address);
-      logNamedPayment(contact.name, sats);
-    }
-    if (schedule) markSchedulePaid(schedule.id);
-    hapticSuccess();
-    // No success screen: the payment bubble in the conversation (and the
-    // island) is the confirmation.
-    closeThen(onClose);
-    onPaid?.();
-    // The money has moved; the messages are a courtesy and must not turn a
-    // completed payment into an error.
-    try {
-      await sendPayload(contact.pubkey, { t: "payment", sats, to: address, ...(cleanNote ? { note: cleanNote } : {}) });
-      if (every && !schedule) {
-        addSchedule({ peer: contact.pubkey, kind: "send", sats, every, ...(cleanNote ? { note: cleanNote } : {}) }, nextDue(Date.now(), every));
-        await sendPayload(contact.pubkey, { t: "schedule", sats, every, ...(cleanNote ? { note: cleanNote } : {}) });
-      }
-    } catch (e) {
-      console.error("[chat] payment note not sent", e);
+      console.error("[chat] post-send error", e);
+      closeThen(onClose);
+    } finally {
+      payingRef.current = false;
     }
   };
 

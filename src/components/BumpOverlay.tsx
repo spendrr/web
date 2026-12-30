@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { headlineSats } from "../lib/wallet/headlineBalance";
 import { BUMP_EMOJI, BumpSession, findBumpArrival, maxMovementId, type BumpOutcome, type FlowView } from "../lib/bump/bump";
-import {
-  SPEND_AUTH_FAILED,
-  SPEND_AUTH_REQUIRED,
-  SPEND_LIMIT_EXCEEDED,
-} from "../lib/wallet/walletSession";
 import { getNoPasswordSats } from "../lib/wallet/spendLimitsClient";
-import { withTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
-import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
+import { withTimeout, TIMEOUT_MESSAGE } from "../lib/wallet/walletCall";
 import { hapticNotify, hapticSuccess, hapticTap } from "../lib/ui/haptics";
 import type { FiatCurrency } from "../lib/currency";
-import { localeFor, tf, useLang, useT, type Lang } from "../lib/i18n";
-import { describeSendError } from "../lib/appErrors";
+import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { Movement } from "@secondts/bark";
-import { isPaymentOutcomeUnknown, pushWorkerWatchdogOverride, type WalletClient } from "../lib/wallet/bark";
+import type { WalletClient } from "../lib/wallet/bark";
+import { pay as sendPayment, PaymentPrepareError, paymentErrorText } from "../lib/send/pay";
 import { setBumpReceiving, setPaymentPriority } from "../lib/wallet/paymentPriority";
 import {
   AmountField,
@@ -448,84 +442,79 @@ export default function BumpOverlay({
     payingRef.current = true;
     const peerAddress = outcome.peerAddress;
     const sats = amountSats;
-    const auth = needsPassword ? password : null;
+    const auth = needsPassword ? password : undefined;
     // Whether the screen still belongs to this pairing. Closing or replacing
     // it stops (or swaps) the session, so a stopped or foreign session means
     // nobody is looking at this payment any more.
     const current = () => sessionRef.current === session && !session.closed;
-    let critical = false;
-    let popWatchdog: (() => void) | null = null;
+    let announced = false;
+    let abortedBeforeSend = false;
     setSendBusy(true);
     setSendError(null);
     setSentSats(sats);
     try {
-      // Receiver sees "Přichází …" from here. Refused = the other phone
-      // cancelled or the pair expired; the session has already switched the
-      // screen to that outcome, so just don't pay.
-      let accepted: boolean;
-      try {
-        accepted = await session.announceSending(sats);
-      } catch {
-        if (current()) shake(t("Nepodařilo se spojit s druhým telefonem. Zkus to znovu."));
-        return;
-      }
-      if (!accepted) return;
-      // Accepted, but the screen moved on while the announcement was in
-      // flight (a notice closed it, or the overlay unmounted): no payment
-      // nobody can see the result of. Put the receiver back on the amount.
-      if (!current()) {
-        session.abandonSending();
-        return;
-      }
-      committedRef.current = true;
-      // Defers App.tsx's inactivity auto-lock for the duration of the actual
-      // wallet call (see the prop's comment).
-      critical = true;
-      onCriticalOpChange?.(true);
-      // As in SendPanel: a slow payment must not hit the worker's default watchdog (walletCall.ts).
-      popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
-      try {
-        let spender = wallet;
-        if (auth !== null) {
-          const vault = loadVaultOrPrompt();
-          if (!vault) throw new Error(t(missingVaultText()));
-          spender = wallet.withAuth({ vault, password: auth });
+      const result = await sendPayment(
+        wallet,
+        async () => {
+          // Receiver sees "Přichází …" from here. Refused = the other phone
+          // cancelled or the pair expired; the session has already switched the
+          // screen to that outcome, so just don't pay.
+          let accepted: boolean;
+          try {
+            accepted = await session.announceSending(sats);
+          } catch {
+            throw new PaymentPrepareError(t("Nepodařilo se spojit s druhým telefonem. Zkus to znovu."));
+          }
+          if (!accepted) {
+            abortedBeforeSend = true;
+            throw new Error("bump-not-accepted");
+          }
+          // Accepted, but the screen moved on while the announcement was in
+          // flight (a notice closed it, or the overlay unmounted): no payment
+          // nobody can see the result of. Put the receiver back on the amount.
+          if (!current()) {
+            session.abandonSending();
+            abortedBeforeSend = true;
+            throw new Error("bump-not-current");
+          }
+          announced = true;
+          committedRef.current = true;
+          return { kind: "ark", address: peerAddress, amountSats: sats };
+        },
+        { password: auth, onCritical: onCriticalOpChange },
+      );
+      switch (result.kind) {
+        case "sent": {
+          session.reportSendResult(true);
+          setSendResult("sent");
+          try {
+            const refreshed = await onSent();
+            onSentBump?.(refreshed ? headlineSats(refreshed.balance) : undefined);
+          } catch (e) {
+            console.error("[bump] post-send refresh failed", e);
+          }
+          break;
         }
-        await withTimeout(spender.sendArkoorPayment(peerAddress, sats), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
-        session.reportSendResult(true);
-        setSendResult("sent");
-        const result = await onSent();
-        onSentBump?.(result ? headlineSats(result.balance) : undefined);
-      } catch (e) {
-        if (isPaymentOutcomeUnknown(e)) {
+        // Tap to pay goes over Ark, where "processing" cannot happen.
+        case "processing":
+        case "unknown":
           setSendResult("timeout");
-          return;
-        }
-        session.reportSendResult(false);
-        const message = e instanceof Error ? e.message : String(e);
-        // The worker's spend gate refused the call before any money moved
-        // (walletWorkerImpl.ts's enforceSpendPolicy). Matched exactly, like
-        // SendPanel does, never by a regex over the text.
-        if (message === SPEND_LIMIT_EXCEEDED || (message === SPEND_AUTH_REQUIRED && auth === null)) {
-          // Needs the password after all: bring the field up on this very
-          // screen and keep the amount, so it's one more tap, not a retype.
-          setForcePassword(true);
-          shake(
-            t(
-              message === SPEND_LIMIT_EXCEEDED
-                ? "Denní limit plateb bez hesla je vyčerpaný. Potvrď prosím platbu heslem."
-                : "Tuto platbu je potřeba potvrdit heslem.",
-            ),
-          );
-        } else if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED) {
-          shake(t("Nesprávné heslo."));
-        } else {
-          shake(friendlySendError(e, t, lang));
+          break;
+        case "not-sent":
+          if (abortedBeforeSend) return;
+          if (announced) session.reportSendResult(false);
+          if (result.beforeStart) committedRef.current = false;
+          if (result.reason.kind === "no-password-limit" || result.reason.kind === "needs-password") {
+            setForcePassword(true);
+          }
+          if (current() || announced) shake(paymentErrorText(result.reason, t, lang));
+          break;
+        default: {
+          const _exhaustive: never = result;
+          return _exhaustive;
         }
       }
     } finally {
-      popWatchdog?.();
-      if (critical) onCriticalOpChange?.(false);
       setSendBusy(false);
       payingRef.current = false;
     }
@@ -860,15 +849,6 @@ function noticeCopy(outcome: BumpOutcome, t: (s: string) => string): [string, st
     default:
       return ["", null];
   }
-}
-
-// The SDK's own errors are English and technical ("bad user input: …");
-// the common one gets a real sentence, anything else a generic one.
-function friendlySendError(e: unknown, t: (s: string) => string, lang: Lang): string {
-  const raw = e instanceof Error ? e.message : String(e);
-  if (/insufficient|not enough|balance/i.test(raw)) return t("Nedostatek prostředků.");
-  if (/password|decrypt|auth/i.test(raw)) return t("Nesprávné heslo.");
-  return describeSendError(e, t, lang);
 }
 
 // --- Building blocks ---------------------------------------------------------

@@ -55,6 +55,7 @@ import {
   LNURL_AUTH_BAD_REQUEST,
   METHOD_NOT_ALLOWED,
   NO_HELD_MNEMONIC,
+  PAYMENT_NOT_STARTED,
   SPEND_AUTH_FAILED,
   SPEND_AUTH_REQUIRED,
   SPEND_LIMIT_EXCEEDED,
@@ -93,6 +94,7 @@ import { refreshAndRelease, submitNextRound } from "./refreshSubmit";
 import { paidWithSecrets, spentCoinSecret } from "./coinSecret";
 import { createLockHalt } from "./lockDrain";
 import { createWorkerRole } from "./workerRole";
+import { isPaymentCall } from "./workerWatchdog";
 import { REFRESH_FEE_TOO_HIGH, REFRESH_FEE_TOO_HIGH_EARLY, refreshFeeCeiling } from "./refreshFeeCeiling";
 import { pendingRoundInputIds } from "./roundInputs";
 
@@ -124,6 +126,8 @@ export type Request =
   | { id: number; type: "close" }
   // A lock (bark.ts closeWallet): answered outside the queue once the worker may be terminated (createLockHalt).
   | { id: number; type: "lockHalt" }
+  // Withdraws a queued payment that has not started yet. Handled outside the queue without touching the wallet or WASM.
+  | { type: "withdrawPayment"; targetId: number }
   // Money chat (beta): posts the session's chat key into `port`. See
   // sessionChatKey below for what that does and does not protect.
   | { id: number; type: "chatKey"; port: MessagePort }
@@ -1112,10 +1116,79 @@ async function lnurlLoginSignature(url: unknown): Promise<{ sig: string; key: st
 }
 
 // A lock terminates this worker (bark.ts closeWallet). Decided here, where "running" is known exactly: once halted,
-// no queued call starts, and lockHalt is answered as soon as nothing that must not be cut halfway is running.
+// no queued call starts, and lockHalt is answered only after every must-finish call has finished and posted its
+// response.
 const lockHalt = createLockHalt();
 
+// Posts a response without throwing so an unclonable payload or dead port can
+// never stall lockHalt or poison the FIFO queue.
+function postResponse(response: Response): void {
+  try {
+    self.postMessage(response);
+  } catch (err) {
+    if (response.ok) {
+      try {
+        self.postMessage({
+          id: response.id,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          ...(response.seal !== undefined ? { seal: response.seal } : {}),
+          ...(response.feeBlocked !== undefined ? { feeBlocked: response.feeBlocked } : {}),
+        } satisfies Response);
+      } catch {
+        // Best-effort; lockHalt still releases once track() finishes.
+      }
+    }
+  }
+}
+
+// Runs `fn` and posts its success or error response INSIDE lockHalt.track(), so
+// the response is always posted BEFORE lockHalt can release and let the main
+// thread terminate the worker.
+function trackAndReply(
+  msg: Exclude<Request, { type: "withdrawPayment" }>,
+  fn: () => Promise<unknown>,
+  withSealAndFee = false,
+): Promise<void> {
+  return lockHalt.track(msg, async () => {
+    const sealMark = withSealAndFee ? recordSeal.violationCount() : 0;
+    try {
+      const result = await fn();
+      const response: Response = withSealAndFee
+        ? { id: msg.id, ok: true, result, seal: recordSeal.violationCount(), feeBlocked: refreshFeeCeiling.blocked }
+        : { id: msg.id, ok: true, result };
+      postResponse(response);
+    } catch (err) {
+      // A record that failed its MAC during this request: bark reports it as a generic storage error.
+      const sealed = withSealAndFee ? recordSeal.violationCount() > sealMark : false;
+      const response: Response = withSealAndFee
+        ? {
+            id: msg.id,
+            ok: false,
+            error: sealed ? RECORD_UNVERIFIED : err instanceof Error ? err.message : String(err),
+            seal: recordSeal.violationCount(),
+            feeBlocked: refreshFeeCeiling.blocked,
+          }
+        : { id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+      postResponse(response);
+    }
+  });
+}
+
+// Payments still waiting in the FIFO queue. Removed as soon as they start or
+// are withdrawn so a withdraw message can only cancel a payment that never ran.
+const queuedPayments = new Map<number, { withdrawn: boolean }>();
+
 export function handleMessage(msg: Request) {
+  if (msg.type === "withdrawPayment") {
+    if (lockHalt.halted || typeof msg.targetId !== "number") return;
+    const entry = queuedPayments.get(msg.targetId);
+    if (!entry) return;
+    queuedPayments.delete(msg.targetId);
+    entry.withdrawn = true;
+    self.postMessage({ id: msg.targetId, ok: false, error: PAYMENT_NOT_STARTED } satisfies Response);
+    return;
+  }
   if (msg.type === "lockHalt") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
     lockHalt.halt(() => self.postMessage({ id: msg.id, ok: true, result: undefined } satisfies Response));
@@ -1142,29 +1215,26 @@ export function handleMessage(msg: Request) {
   }
   if (msg.type === "chatNsec") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
-    lockHalt.track(msg, () => exportChatNsec(msg.auth)).then(
-      (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
-      (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
-    );
+    void trackAndReply(msg, () => exportChatNsec(msg.auth));
     return;
   }
   if (msg.type === "receipts") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
-    lockHalt.track(msg, () => runReceiptsOp(msg.op)).then(
-      (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
-      (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
-    );
+    void trackAndReply(msg, () => runReceiptsOp(msg.op));
     return;
   }
   if (msg.type === "limits") {
     self.postMessage({ id: msg.id, started: true } satisfies StartedNotice);
-    lockHalt.track(msg, () => runLimitsOp(msg.op)).then(
-      (result) => self.postMessage({ id: msg.id, ok: true, result } satisfies Response),
-      (err) => self.postMessage({ id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Response),
-    );
+    void trackAndReply(msg, () => runLimitsOp(msg.op));
     return;
   }
+  const queuedPayment = isPaymentCall(msg) ? { withdrawn: false } : null;
+  if (queuedPayment) queuedPayments.set(msg.id, queuedPayment);
   queue = queue.then(async () => {
+    if (queuedPayment) {
+      if (queuedPayment.withdrawn) return;
+      if (queuedPayments.get(msg.id) === queuedPayment) queuedPayments.delete(msg.id);
+    }
     if (lockHalt.halted) {
       self.postMessage({ id: msg.id, ok: false, error: WALLET_LOCKED_MESSAGE } satisfies Response);
       return;
@@ -1173,22 +1243,6 @@ export function handleMessage(msg: Request) {
     // "queued" to "running", and the client rearms its watchdog on it.
     const started: StartedNotice = { id: msg.id, started: true };
     self.postMessage(started);
-    const sealMark = recordSeal.violationCount();
-    try {
-      const result = await lockHalt.track(msg, () => runRequest(msg).finally(stopRefusedRetries));
-      const response: Response = { id: msg.id, ok: true, result, seal: recordSeal.violationCount(), feeBlocked: refreshFeeCeiling.blocked };
-      self.postMessage(response);
-    } catch (err) {
-      // A record that failed its MAC during this request: bark reports it as a generic storage error.
-      const sealed = recordSeal.violationCount() > sealMark;
-      const response: Response = {
-        id: msg.id,
-        ok: false,
-        error: sealed ? RECORD_UNVERIFIED : err instanceof Error ? err.message : String(err),
-        seal: recordSeal.violationCount(),
-        feeBlocked: refreshFeeCeiling.blocked,
-      };
-      self.postMessage(response);
-    }
+    await trackAndReply(msg, () => runRequest(msg).finally(stopRefusedRetries), true);
   });
 }

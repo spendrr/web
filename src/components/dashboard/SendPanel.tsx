@@ -7,24 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Balance, FeeEstimate, LightningSendStatus, Movement } from "@secondts/bark";
-import {
-  pushWorkerWatchdogOverride,
-  type WalletClient,
-} from "../../lib/wallet/bark";
-import { effectiveEngineMode } from "../../lib/refreshEngine/mode";
-import { isRefreshNoteSafe } from "../../lib/refreshEngine/runner";
+import type { Balance, FeeEstimate, Movement } from "@secondts/bark";
+import type { WalletClient } from "../../lib/wallet/bark";
 import { formatFiat, satsToFiat } from "../../lib/price";
 import { type FiatCurrency } from "../../lib/currency";
 import { hapticError, hapticSuccess } from "../../lib/ui/haptics";
 import { shake, useMotionOn } from "../../lib/ui/motion";
-import { localeFor, tf, useLang, useT, type Lang } from "../../lib/i18n";
-import { loadVaultOrPrompt, missingVaultText } from "../../lib/vault/vaultAccess";
-import {
-  SPEND_AUTH_FAILED,
-  SPEND_AUTH_REQUIRED,
-  SPEND_LIMIT_EXCEEDED,
-} from "../../lib/wallet/walletSession";
+import { localeFor, tf, useLang, useT } from "../../lib/i18n";
 import { decodeBolt11Amount, decodeBolt11Expiry, normalizeDestination } from "../../lib/send/destination";
 import { classifyStatic, isArkAddressShape, parseScannedPayload } from "../../lib/send/destinationCheck";
 import { isKnownValidArkAddress, rememberValidArkAddress } from "../../lib/send/validArkAddresses";
@@ -34,18 +23,16 @@ import type { Bip353ErrorCode } from "../../lib/bip353/errors";
 import { bip353Expired, bip353Target, isExplicitBip353, pickBip353Method, type Bip353Pick } from "../../lib/send/bip353Destination";
 import {
   withTimeout,
-  isWalletCallTimeout,
   WALLET_CALL_TIMEOUT_MS,
-  SEND_WATCHDOG_MS,
   TIMEOUT_MESSAGE,
 } from "../../lib/wallet/walletCall";
 import { lnurlFailureText, requestLnurlInvoice } from "../../lib/lnurl/lnurlClient";
 import { loadAmountUnit, saveAmountUnit } from "../../lib/ui/amountUnitPref";
 import { chargeQuick, refundQuick, loadQuickState, quickDecision, scanAutoQuick, type QuickReason } from "../../lib/send/quickPay";
+import { pay, PaymentPrepareError, paymentErrorText, paymentUnknownText, type PaymentRequestInput } from "../../lib/send/pay";
 import { getNoPasswordSats, getSpendLimitsStatus, refreshSpendLimits, useSpendLimitsStatus } from "../../lib/wallet/spendLimitsClient";
 import { surfaceError } from "../../lib/appErrors";
 import { parseLnurlAuth, type LnurlAuthRequest } from "../../lib/auth/lnurlAuthRequest";
-import { isOffline } from "../../lib/connectivity/connectivity";
 import { SendConfirmSheet } from "../sheet/SendConfirmSheet";
 import { NAME_DOMAIN, handleFromProfileUrl, parseHandleDestination } from "../../lib/names/handle";
 import { cachedLookup, lookupName, type LookupOutcome, type NameAbsentStatus } from "../../lib/names/names";
@@ -299,42 +286,6 @@ function pageKindLabel(kind: Exclude<DestinationKind, null | "invalid">): string
   return KIND_LABELS[kind];
 }
 
-export function describeSendStatus(
-  status: LightningSendStatus,
-  t: (cs: string) => string,
-  lang: Lang,
-): { ok: boolean; indeterminate?: boolean; text: string } {
-  if (status.type === "paid") {
-    return {
-      ok: true,
-      text: tf(t("Lightning platba zaplacena. Preimage: {preimage}…"), {
-        preimage: status.preimage.slice(0, 16),
-      }),
-    };
-  }
-  if (status.type === "inProgress") {
-    return {
-      ok: true,
-      text: tf(t("Platba se zpracovává ({amount} sats)…"), {
-        amount: status.send.amountSats.toLocaleString(localeFor(lang)),
-      }),
-    };
-  }
-  // status.type === "unknown": the SDK submitted the payment but genuinely
-  // can't tell whether it settled — it may still complete. This must NOT be
-  // handled like a plain failure that leaves the form filled: the user then
-  // taps Odeslat again, and for a Lightning address / LNURL that fetches a
-  // *fresh* invoice each time, so the retry is a second real payment on top
-  // of a first one that may well go through. Flagged so send() clears the
-  // form (any retry has to be re-entered deliberately) and refreshes history
-  // instead of claiming either success or failure.
-  return {
-    ok: false,
-    indeterminate: true,
-    text: t("Nevíme, jestli platba prošla. Zkontroluj historii. Pokud tam platba není, zkus to za chvíli znovu."),
-  };
-}
-
 // Whether a plan gets SendPanel's long confirm-arm delay: only a @name whose
 // address changed. On-chain and password-sized sends arm as fast as any other.
 function isLongArm(plan: SendPlan): boolean {
@@ -427,6 +378,7 @@ export function SendPanel({
     saveAmountUnit(u);
   }, []);
   const [busy, setBusy] = useState(false);
+  const payingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // The pending send, or null when the form is showing. This IS the send:
   // every field on it is passed verbatim to the matching SDK method by
@@ -886,287 +838,167 @@ export function SendPanel({
   // Takes the plan as an argument rather than reading component state, so
   // the values sent are provably the values that were confirmed.
   const send = useCallback(async (plan: SendPlan) => {
-    // Frozen at the tap, before any await: the optimistic bump on the success
-    // path must not read these back after the send, since a send can take
-    // minutes and both the ~4s balance poll and the debounced fee estimate
-    // keep running behind the confirm screen.
+    // Frozen at the tap before any await so the optimistic bump matches this send.
     const spendableAtSend = spendable;
     const inRoundAtSend = inRoundSats ?? 0;
     const feeSatsAtSend = feeEstimate?.feeSats;
-    // Offline the SDK retries instead of failing, so the send would just hang
-    // behind the confirm screen. Nothing has left yet: keep the plan and say so.
-    if (isOffline()) {
-      refundQuickCharge();
-      setQuickSheet(false);
-      setError(t("Jsi offline. Platbu pošleš, až se připojíš."));
-      return;
-    }
     if (plan.bip353 && bip353Expired(plan.bip353.validUntil, Date.now())) {
       refundQuickCharge();
       setPlan(null);
       setError(t("Ověření jména vypršelo. Chvíli počkej a zkus znovu."));
       return;
     }
+    if (payingRef.current) return;
+    payingRef.current = true;
     setBusy(true);
     setError(null);
-    onCriticalOpChange?.(true);
-    // See SEND_WATCHDOG_MS's own comment (walletCall.ts): none of the actual
-    // payment calls below have any protection against bark.ts's 25s
-    // crash-recovery watchdog by default — a legitimately slow (not stuck)
-    // Lightning payment or Ark send would otherwise get the worker torn down
-    // and the whole app forced back to "unlock" mid-payment.
-    const popWatchdog = pushWorkerWatchdogOverride(SEND_WATCHDOG_MS);
-    // The outcome for "the payment may or may not have gone through" — the
-    // SDK reporting type:"unknown", or our own withTimeout giving up on a
-    // call that is still running in the worker. Neither is a failure, so
-    // neither may leave the form filled: a still-filled form invites a blind
-    // second tap, and for a Lightning address / LNURL that resolves a
-    // *fresh* invoice, making the retry a second real payment on top of a
-    // first one that may well settle. Clear exactly like the success path so
-    // any retry has to be re-entered deliberately, and refresh so it shows
-    // up in history if it did land — but don't claim success, don't fire the
-    // "-{amount} sats" toast, and don't buzz.
-    const finishIndeterminate = (text: string) => {
-      setDestination("");
-      setAmount("");
-      setResolvedKind(null);
-      setPlan(null);
-      setConfirmPassword("");
-      onSentToast(text, "danger");
-      onSent();
-    };
-    try {
-      // Destructured from the plan, not re-derived — buildPlan() already
-      // normalized the destination, parsed the amount and ran
-      // validationError(). Re-deriving any of it here is exactly the
-      // UI/call divergence the plan exists to rule out.
-      const { kind: planKind, destination: trimmed, amountSats, effectiveAmountSats } = plan;
+    const { kind: planKind, destination: trimmed, amountSats, effectiveAmountSats } = plan;
+    const request: PaymentRequestInput =
+      planKind === "lightning-invoice"
+        ? { kind: "invoice", invoice: trimmed, amountSats }
+        : planKind === "lightning-address" || planKind === "lnurl"
+          ? async () => {
+              const fetched = await requestLnurlInvoice(trimmed, amountSats as number);
+              if (!fetched.ok) throw new PaymentPrepareError(lnurlFailureText(fetched.failure, t));
+              return { kind: "invoice", invoice: fetched.invoice };
+            }
+          : planKind === "lightning-offer"
+            ? { kind: "offer", offer: trimmed, amountSats }
+            : planKind === "ark"
+              ? { kind: "ark", address: trimmed, amountSats: amountSats as number }
+              : { kind: "onchain", address: trimmed, amountSats: amountSats as number };
 
-      // Large sends need the password re-entered, not just the confirm
-      // screen — an unlocked device left unattended within the auto-lock
-      // window otherwise lets anyone holding it move funds with a single
-      // tap. Small/everyday sends stay frictionless. Gated on the plan's
-      // effective amount, which for a BOLT11 invoice is the amount decoded
-      // out of the invoice (the `amount` field is always empty for that
-      // kind, and gating on it alone silently skipped this check for every
-      // invoice payment).
-      //
-      // The password is no longer *checked* here, only collected and handed
-      // across: the wallet worker verifies it against the seed the open
-      // wallet was actually opened with, and refuses the call otherwise
-      // (see SpendAuth in walletSession.ts). Verifying on this side too
-      // would mean a second 600k-iteration PBKDF2 per payment for an answer
-      // that no longer decides anything — this thread is the one an
-      // attacker would be running in, so its opinion of the password was
-      // never worth much.
-      let spender = wallet;
-      if (planNeedsPassword(plan) || spendLimitReached) {
-        const vault = loadVaultOrPrompt();
-        if (!vault) throw new Error(t(missingVaultText()));
-        spender = wallet.withAuth({ vault, password: confirmPassword });
-      }
-
-      // Every payment call below used to run with pushWorkerWatchdogOverride
-      // above but no withTimeout of its own — the one worker-level
-      // protection but nothing at the UI level. That was fine only as long
-      // as SEND_WATCHDOG_MS was the *widest* override anything could ever be
-      // running concurrently; it stopped being fine the moment another
-      // caller (the onchain-balance poll, initialScan()) could push a wider
-      // one, since watchdogOverrideMs (bark.ts) is shared and takes the max
-      // of every currently-active push, not just this call's own. Queued
-      // behind one of those, a send had nothing to ever reject it — the
-      // button just spun forever with no error, reported as "the payment
-      // will not send". Bounding each call here at the UI level closes that
-      // regardless of what else is currently widening the shared watchdog.
-      //
-      // Set (only) when a Lightning call came back type:"unknown" — see
-      // describeSendStatus. Handled after the dispatch below as its own
-      // outcome, neither success nor a thrown error.
-      let indeterminateText: string | null = null;
-      if (planKind === "lightning-invoice") {
-        const status = await withTimeout(
-          spender.payLightningInvoice({ invoice: trimmed, amountSats, wait: true }),
-          SEND_WATCHDOG_MS,
-          t(TIMEOUT_MESSAGE),
-        );
-        const outcome = describeSendStatus(status, t, lang);
-        if (outcome.indeterminate) indeterminateText = outcome.text;
-        else if (!outcome.ok) throw new Error(outcome.text);
-      } else if (planKind === "lightning-address" || planKind === "lnurl") {
-        // The lnurl worker fetches the invoice and the wallet only pays it. Until
-        // that call nothing has moved, so a failure here is a plain failure.
-        const fetched = await requestLnurlInvoice(trimmed, amountSats as number);
-        if (!fetched.ok) {
-          refundQuickCharge();
-          throw new Error(lnurlFailureText(fetched.failure, t));
-        }
-        const status = await withTimeout(
-          spender.payLightningInvoice({ invoice: fetched.invoice, wait: true }),
-          SEND_WATCHDOG_MS,
-          t(TIMEOUT_MESSAGE),
-        );
-        const outcome = describeSendStatus(status, t, lang);
-        if (outcome.indeterminate) indeterminateText = outcome.text;
-        else if (!outcome.ok) throw new Error(outcome.text);
-        else {
-          // Only once the money has gone, like a name pin: offered in Recent next time.
-          logLnAddress(trimmed);
-        }
-      } else if (planKind === "lightning-offer") {
-        const status = await withTimeout(
-          spender.payLightningOffer({ offer: trimmed, amountSats, wait: true }),
-          SEND_WATCHDOG_MS,
-          t(TIMEOUT_MESSAGE),
-        );
-        const outcome = describeSendStatus(status, t, lang);
-        if (outcome.indeterminate) indeterminateText = outcome.text;
-        else if (!outcome.ok) throw new Error(outcome.text);
-        else {
-          // A reusable offer goes to Recent (a ₿name is kept as the name instead, below).
-          if (!plan.bip353) logLnAddress(trimmed);
-        }
-      } else if (planKind === "ark") {
-        const paymentId = await withTimeout(spender.sendArkoorPayment(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
-        // Only now, once the money has gone: remember what this handle
-        // resolved to, so a later change of address is flagged.
-        if (plan.recipient) {
-          pinName(plan.recipient.name, plan.recipient.address);
-          logNamedPayment(plan.recipient.name, amountSats as number);
-          if (plan.recipient.chatPubkey && hasHandleFlag() && isTellNameOn() && isChatEnabled()) rememberPaid(paymentId, plan.recipient.chatPubkey);
-        }
-      } else {
-        await withTimeout(spender.sendOnchain(trimmed, amountSats as number), SEND_WATCHDOG_MS, t(TIMEOUT_MESSAGE));
-      }
-      if (indeterminateText !== null) {
-        finishIndeterminate(indeterminateText);
-        return;
-      }
-      // A BIP 353 name that was paid is offered in Recent next time, like a
-      // Lightning address (whichever method its record resolved to).
-      if (plan.bip353) logLnAddress(`\u20bf${plan.bip353.name}`);
-      if (effectiveAmountSats !== undefined) {
-        onSentToast(
-          tf(t("Platba odeslána: -{amount} sats"), { amount: effectiveAmountSats.toLocaleString(localeFor(lang)) }),
-          "danger",
-          { title: t("Platba odeslána"), amountSats: effectiveAmountSats, direction: "out" },
-        );
-        // Fires right alongside the toast, using a locally-computed
-        // estimate rather than waiting on refresh()'s real network
-        // round-trip — that used to mean the roll only started once
-        // wallet.sync() + maintenance() had both finished, sometimes
-        // seconds after the toast already showed. Includes feeEstimate
-        // (already computed for the confirm screen) where this plan has
-        // one — Ark sends have no separate fee, so effectiveAmountSats
-        // alone is exact there; onchain's estimate is for this exact
-        // destination/amount, so it should match too. Lightning's routing
-        // fee can still genuinely differ once the real payment settles —
-        // any such small correction folds in silently through the
-        // quiet-catch-up path once onSent() below resolves, without a
-        // second roll (see that path's own comment).
-        if (spendableAtSend !== undefined) {
-          // Clamped — a concurrent receive/refresh landing between reading
-          // `spendable` and this running, or a fee estimate that ran high,
-          // could otherwise send a negative number into the headline for
-          // one frame (a real "-1 234 sats" would render, briefly, since
-          // RollingDigits has no notion that a balance can't go negative).
-          onSentBump?.(Math.max(0, spendableAtSend - effectiveAmountSats - (feeSatsAtSend ?? 0)) + inRoundAtSend);
-        }
-      }
+    const clearForm = () => {
       setDestination("");
       setAmount("");
       setResolvedKind(null);
       setPlan(null);
       setConfirmPassword("");
       quickChargeRef.current = null;
-      hapticSuccess();
-      onSent();
-      onSendComplete?.();
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      // SEND_WATCHDOG_MS elapsed. withTimeout can't cancel anything, so the
-      // payment is still being attempted inside the worker and may yet
-      // settle — this says the UI stopped waiting, not that the money stayed
-      // put. Reporting it as an error (which is what the generic branch at
-      // the bottom does, leaving destination and amount filled) is what made
-      // a slow-but-successful Lightning payment one tap away from being paid
-      // twice. Same outcome as a type:"unknown" status: possibly sent, so
-      // don't invite a blind retry.
-      //
-      // Deliberately narrow — only withTimeout's own rejection qualifies. A
-      // rejection that came from the call itself has a verdict attached (a
-      // refused address, insufficient funds, an unspendable VTXO), the money
-      // definitively didn't move, and keeping the form filled so the user
-      // can correct it and retry is the right behaviour there.
-      //
-      // The other "no verdict" case, bark.ts's watchdog terminating the
-      // worker mid-send, needs nothing here: it fires onWorkerLost, which
-      // App.tsx turns into a forced return to the unlock screen, so this
-      // whole component unmounts and there is no filled form left to tap.
-      if (isWalletCallTimeout(e)) {
-        finishIndeterminate(
-          t("Nevíme, jestli platba prošla. Zkontroluj historii. Pokud tam platba není, zkus to za chvíli znovu."),
-        );
-        return;
-      }
-      // The worker rejected the authorization rather than the payment. Stay
-      // on the confirm screen with the plan intact so the password can be
-      // retried without re-entering the destination and amount — the same
-      // behaviour the (now removed) main-thread password check had, just
-      // decided one realm further in.
-      if (message === SPEND_AUTH_FAILED || message === SPEND_AUTH_REQUIRED) {
-        refundQuickCharge();
-        // The worker wants a password the screen did not ask for (limits not loaded yet, or unreadable): the field
-        // appears now, on the sheet the user is already looking at, and a quick sheet turns into a normal one.
-        if (message === SPEND_AUTH_REQUIRED && !(planNeedsPassword(plan) || spendLimitReached)) {
-          setSpendLimitReached(true);
-          setQuickSheet(false);
-          setError(t("Potvrď platbu heslem."));
+    };
+    let didSend = false;
+
+    try {
+      const result = await pay(wallet, request, {
+        password: planNeedsPassword(plan) || spendLimitReached ? confirmPassword : undefined,
+        onCritical: onCriticalOpChange,
+        ...(planKind === "ark" || planKind === "onchain"
+          ? {}
+          : { lightning: { recipient: plan.bip353?.name ?? trimmed, amountSats: effectiveAmountSats } }),
+      });
+
+      switch (result.kind) {
+        // "processing" left the wallet like a sent payment; its verdict is announced later (lightningTracker.ts).
+        case "sent":
+        case "processing": {
+          didSend = true;
+          try {
+            if (planKind === "lightning-address" || planKind === "lnurl") {
+              logLnAddress(trimmed);
+            } else if (planKind === "lightning-offer") {
+              if (!plan.bip353) logLnAddress(trimmed);
+            } else if (planKind === "ark" && plan.recipient) {
+              pinName(plan.recipient.name, plan.recipient.address);
+              logNamedPayment(plan.recipient.name, amountSats as number);
+              if (
+                result.kind === "sent" &&
+                result.paymentId !== undefined &&
+                plan.recipient.chatPubkey &&
+                hasHandleFlag() &&
+                isTellNameOn() &&
+                isChatEnabled()
+              ) {
+                rememberPaid(result.paymentId, plan.recipient.chatPubkey);
+              }
+            }
+            if (plan.bip353) logLnAddress(`\u20bf${plan.bip353.name}`);
+          } catch (e) {
+            console.error("[send] post-send bookkeeping failed", e);
+          }
+          clearForm();
+          if (effectiveAmountSats !== undefined) {
+            const amount = effectiveAmountSats.toLocaleString(localeFor(lang));
+            const processing = result.kind === "processing";
+            onSentToast(
+              tf(processing ? t("Platba se zpracovává: {amount} sats") : t("Platba odeslána: -{amount} sats"), { amount }),
+              "danger",
+              {
+                title: processing ? t("Platba se zpracovává") : t("Platba odeslána"),
+                amountSats: effectiveAmountSats,
+                direction: "out",
+              },
+            );
+            if (spendableAtSend !== undefined) {
+              onSentBump?.(Math.max(0, spendableAtSend - effectiveAmountSats - (feeSatsAtSend ?? 0)) + inRoundAtSend);
+            }
+          }
+          if (result.kind === "sent") hapticSuccess();
+          onSent();
+          onSendComplete?.();
           return;
         }
-        setQuickSheet(false);
-        setError(t("Nesprávné heslo."));
-        return;
+        case "unknown":
+          clearForm();
+          onSentToast(paymentUnknownText(t), "danger");
+          onSent();
+          return;
+        case "not-sent": {
+          if (result.beforeStart) refundQuickCharge();
+          setError(paymentErrorText(result.reason, t, lang));
+          switch (result.reason.kind) {
+            case "in-progress":
+            case "offline":
+            case "busy":
+            case "wrong-password":
+            case "same-payment":
+              setQuickSheet(false);
+              return;
+            // A sure verdict stays on the sheet, next to the payment it is about, and not in the island.
+            case "lightning-failed":
+              setQuickSheet(false);
+              setConfirmPassword("");
+              return;
+            case "needs-password":
+            case "no-password-limit":
+              setSpendLimitReached(true);
+              setQuickSheet(false);
+              return;
+            case "daily-limit":
+            case "no-vault":
+            case "insufficient":
+            case "coins-refreshing":
+            case "rejected":
+            case "prepare-failed":
+            case "locked":
+            case "other":
+              setQuickSheet(false);
+              setPlan(null);
+              setConfirmPassword("");
+              return;
+            default: {
+              const _exhaustive: never = result.reason;
+              return _exhaustive;
+            }
+          }
+        }
+        default: {
+          const _exhaustive: never = result;
+          return _exhaustive;
+        }
       }
-      if (message === SPEND_LIMIT_EXCEEDED) {
-        refundQuickCharge();
-        setQuickSheet(false);
-        // Sub-threshold sends are capped per rolling day precisely so a
-        // compromised page can't drain a wallet in small pieces. Reaching
-        // it legitimately just means this payment needs the password too,
-        // so keep the plan on screen — spendLimitReached makes the field
-        // appear on the very screen the user is already looking at.
-        setSpendLimitReached(true);
-        setError(t("Denní limit plateb bez hesla je vyčerpaný. Potvrď prosím platbu heslem."));
-        return;
-      }
-      // Beta, refresh engine live: coins in a refresh are locked, so a send
-      // that needed them fails as "not enough funds" while the note under the
-      // balance still shows them. Say why, in the same breath.
-      if (
-        effectiveEngineMode() === "live" &&
-        /insufficient (money|funds)|insufficientfunds|not enough money|inputs only amount to/i.test(message) &&
-        isRefreshNoteSafe()
-      ) {
-        setError(t("Na tuhle platbu nestačí volné mince. Část je právě v obnově a uvolní se po kole serveru, do ~1 hodiny."));
+    } catch (e) {
+      console.error("[send] post-send error", e);
+      if (didSend) {
+        clearForm();
+      } else {
         setPlan(null);
         setConfirmPassword("");
-        return;
       }
-      surfaceError(e, setError);
-      setPlan(null);
-      setConfirmPassword("");
     } finally {
       setBusy(false);
-      onCriticalOpChange?.(false);
-      popWatchdog();
+      payingRef.current = false;
       void refreshSpendLimits();
     }
-    // spendable / feeEstimate?.feeSats / onSentBump feed the optimistic
-    // balance bump above and belong here: without them the bump ran against
-    // whatever `spendable` was when this callback was last built, and rolled
-    // the headline to a number that was simply wrong until the real refresh()
-    // corrected it. Not a cost worth avoiding — SendPanel re-renders on every
-    // balance poll regardless, `spendable` being one of its own props.
   }, [
     wallet,
     onSent,

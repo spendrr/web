@@ -68,11 +68,12 @@ export function mustFinishBeforeLock(payload: { type?: unknown; target?: unknown
 type LockPayload = { type?: unknown; target?: unknown; method?: unknown };
 
 // The worker side of a lock. Once halted, nothing queued may start (the caller checks `halted`), and each halt
-// callback fires as soon as no running request must finish first: a request that never started has done nothing.
+// callback fires only after every running must-finish request has finished and posted its response: a request that
+// never started has done nothing.
 export interface LockHalt {
   readonly halted: boolean;
   halt(onSafeToTerminate: () => void): void;
-  // Wraps a request from the moment it starts running until it settles.
+  // Wraps a request from the moment it starts running until its response has been posted.
   track<T>(payload: LockPayload, run: () => Promise<T>): Promise<T>;
 }
 
@@ -96,11 +97,19 @@ export function createLockHalt(): LockHalt {
       waiters.push(onSafeToTerminate);
       release();
     },
-    track(payload, run) {
+    track<T>(payload: LockPayload, run: () => Promise<T>) {
       // A fresh object per call, so the same payload running twice is counted twice.
       const entry = { ...payload };
       running.add(entry);
-      return run().finally(() => {
+      let promise: Promise<T>;
+      try {
+        promise = run();
+      } catch (err) {
+        running.delete(entry);
+        release();
+        return Promise.reject(err);
+      }
+      return promise.finally(() => {
         running.delete(entry);
         release();
       });

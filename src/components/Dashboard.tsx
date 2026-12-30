@@ -178,6 +178,8 @@ import {
   HistoryIcon,
 } from "./dashboard/icons";
 import { BigActionButton } from "./dashboard/BigActionButton";
+import { lightningPayments } from "../lib/send/lightningTracker";
+import { lightningIslands } from "./dashboard/lightningIsland";
 import { type ToastDetail, type NetIsland, NET_ISLAND_COPY, toastTone, ToastIslandIcon, ToastCopyButton } from "./dashboard/toastIsland";
 import { SendPanel } from "./dashboard/SendPanel";
 import { HistoryPanel, HistorySkeleton, ChatTxDetail } from "./dashboard/HistoryPanel";
@@ -1813,9 +1815,22 @@ export default function Dashboard({
     [showToast, requestBalanceBump, t, lang],
   );
 
+  // Lightning sends that had no verdict when their screen let go (or that were pending when the wallet was opened)
+  // are announced from here, each once, whatever view is open.
+  const announceLightning = useCallback(
+    (result: { history: Movement[] }) => {
+      const events = lightningPayments.observe(wallet.fingerprint, result.history, Date.now());
+      for (const island of lightningIslands(events, t, lang)) showToast(island.message, "danger", island.detail);
+    },
+    [wallet, showToast, t, lang],
+  );
+
   useLayoutEffect(() => {
-    onFreshReadRef.current = checkPendingReceive;
-  }, [checkPendingReceive]);
+    onFreshReadRef.current = (result) => {
+      checkPendingReceive(result);
+      announceLightning(result);
+    };
+  }, [checkPendingReceive, announceLightning]);
 
   // Backgrounded tabs get their timers throttled hard by the browser (often
   // to roughly once a minute, sometimes suspended outright), so the 8s
@@ -3440,6 +3455,7 @@ export default function Dashboard({
             encryptionKey={giftEncryptionKey}
             rates={rates}
             onClose={() => setGiftOpen(false)}
+            onCriticalOpChange={onCriticalOpChange}
           />
         </Suspense>
       )}

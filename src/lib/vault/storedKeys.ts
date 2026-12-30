@@ -35,6 +35,7 @@ const EXACT: Readonly<Record<string, KeyOwner>> = {
   "btc-wallet-ln-asked": "wallet",
   "btc-wallet-ln-comments": "wallet",
   "btc-wallet-ln-payers": "wallet",
+  "btc-wallet-ln-pending": "wallet",
   "spendrr-photos-seen": "wallet",
   "spendrr-remind-sent-v2": "wallet",
 
