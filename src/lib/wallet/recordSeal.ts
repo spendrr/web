@@ -24,6 +24,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
+import { decodeBolt11Amount } from "../send/destination";
 
 // bark 0.9.3 / SDK 0.30.1: store `bark.v1.<partition>`. 5 = round state, 14 = wallet action checkpoints, 18 = boards
 // of the board service (the funding PSBT bark broadcasts, the exit signature, the VTXO it stores), 19 = HTLC preimages
@@ -131,32 +132,188 @@ export interface UnverifiedRecord {
   store: string;
   id: string;
   kind: string | null;
+  amountSats?: number;
+  // On top of amountSats, always set together with it: what is spent is the two together.
+  feeSats?: number;
+  invoicePreview?: string;
 }
 
 // The only record kinds the sheet names. `kind` comes from the record itself, which is exactly what a forged record
 // controls, so anything else is shown as no kind at all instead of attacker-chosen text in a security dialog.
 export const KNOWN_RECORD_KINDS: readonly string[] = ["LightningSend", "LightningReceive"];
+const LIGHTNING_SEND_STORE = "bark.v1.14";
 const MAX_ID_CHARS = 80;
+const MAX_RECORD_DATA_BYTES = 256 * 1024;
+const MAX_INVOICE_CHARS = 4096;
+const MAX_SATS = 2_100_000_000_000_000;
+const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const BECH32_CONST = 1;
+// 35-bit timestamp + 520-bit signature + 6-word checksum: shortest valid BOLT11 data part.
+const BOLT11_MIN_WORDS = 7 + 104 + 6;
+// Matches the prefixes decodeBolt11Amount accepts; rejects leading zeros in amount digits.
+const BOLT11_HRP_RE = /^ln(?:bc|tb|bcrt)(?:([1-9]\d*)([munp])?)?$/;
+const INVOICE_PREVIEW_HEAD = 12;
+const INVOICE_PREVIEW_TAIL = 6;
 
-export function describeRecord(store: string, rec: unknown): UnverifiedRecord {
-  const r = (rec ?? {}) as Record<string, unknown>;
-  const pk = bytesOf(r.pk);
-  const data = bytesOf(r.data);
-  let kind: string | null = null;
-  if (data) {
-    try {
-      const parsed = JSON.parse(new TextDecoder().decode(data)) as unknown;
-      if (parsed && typeof parsed === "object") {
-        const first = Object.keys(parsed as object)[0];
-        kind = first !== undefined && KNOWN_RECORD_KINDS.includes(first) ? first : null;
-      }
-    } catch {
-      kind = null;
+function bech32Polymod(values: number[]): number {
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) {
+      if ((top >>> i) & 1) chk ^= gen[i];
     }
   }
-  // Printable ASCII only and bounded: the id is shown, and it is what accept() matches on, so listing and accepting agree.
-  const id = pk ? new TextDecoder().decode(pk.subarray(0, MAX_ID_CHARS * 4)).slice(0, MAX_ID_CHARS).replace(/[^\x20-\x7e]/g, "?") : "?";
-  return { store, id, kind };
+  return chk >>> 0;
+}
+
+function bech32HrpExpand(hrp: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < hrp.length; i++) out.push(hrp.charCodeAt(i) >>> 5);
+  out.push(0);
+  for (let i = 0; i < hrp.length; i++) out.push(hrp.charCodeAt(i) & 31);
+  return out;
+}
+
+function parseBolt11(raw: unknown): { normalized: string; hasAmount: boolean } | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INVOICE_CHARS) return null;
+  const lower = raw.toLowerCase();
+  // BIP173 forbids mixed case.
+  if (raw !== lower && raw !== raw.toUpperCase()) return null;
+  const sep = lower.lastIndexOf("1");
+  if (sep < 4 || sep + 1 + BOLT11_MIN_WORDS > lower.length) return null;
+  const hrp = lower.slice(0, sep);
+  const hrpMatch = BOLT11_HRP_RE.exec(hrp);
+  if (!hrpMatch) return null;
+  const digits = hrpMatch[1];
+  const mult = hrpMatch[2];
+  if (digits !== undefined) {
+    // BOLT11 forbids sub-msat amounts (pico-BTC must end with 0) and huge digits lose precision in Number.
+    if (mult === "p" && !digits.endsWith("0")) return null;
+    const num = Number(digits);
+    if (!Number.isSafeInteger(num) || String(num) !== digits) return null;
+  }
+  const words: number[] = [];
+  for (let i = sep + 1; i < lower.length; i++) {
+    const w = BECH32_CHARSET.indexOf(lower[i]);
+    if (w === -1) return null;
+    words.push(w);
+  }
+  if (bech32Polymod(bech32HrpExpand(hrp).concat(words)) !== BECH32_CONST) return null;
+  return { normalized: lower, hasAmount: digits !== undefined };
+}
+
+function shortenInvoice(normalizedBolt11: string): string {
+  return `${normalizedBolt11.slice(0, INVOICE_PREVIEW_HEAD)}\u2026${normalizedBolt11.slice(-INVOICE_PREVIEW_TAIL)}`;
+}
+
+// Extracts only safe, unambiguous fields from an untrusted bark.v1.14 LightningSend payload:
+// - `invoicePreview`: shortened BOLT11, checked only for its form, never for who signed it (omitted if invalid or contradicted by original_payment_method)
+// - `amountSats`: integer sats only when invoice, original_payment_method (type "invoice") and payment_amount agree
+//   (or payment_amount alone for an amountless BOLT11 invoice). Never exposes free text or descriptions.
+// - `feeSats`: bark spends payment_amount + fee, so without a readable fee the amount is not shown either: a small
+//   amount alone would make a record with a huge fee look harmless.
+function parseLightningSendDetail(raw: unknown): { amountSats?: number; feeSats?: number; invoicePreview?: string } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const payload = raw as Record<string, unknown>;
+  const rawInvoice = Object.hasOwn(payload, "invoice") ? payload.invoice : undefined;
+  const inv = parseBolt11(rawInvoice);
+  if (inv === null) return {};
+
+  const rawMethod = Object.hasOwn(payload, "original_payment_method") ? payload.original_payment_method : undefined;
+  const pm = rawMethod !== null && typeof rawMethod === "object" && !Array.isArray(rawMethod) ? (rawMethod as Record<string, unknown>) : null;
+  const pmIsInvoice = pm !== null && Object.hasOwn(pm, "type") && pm.type === "invoice";
+  const pmValue = pm !== null && Object.hasOwn(pm, "value") ? pm.value : undefined;
+  const pmMatchesInvoice =
+    pmIsInvoice &&
+    typeof pmValue === "string" &&
+    (pmValue === pmValue.toLowerCase() || pmValue === pmValue.toUpperCase()) &&
+    pmValue.toLowerCase() === inv.normalized;
+
+  if (pmIsInvoice && !pmMatchesInvoice) return {};
+
+  const invoicePreview = shortenInvoice(inv.normalized);
+  const rawAmount = Object.hasOwn(payload, "payment_amount") ? payload.payment_amount : undefined;
+  // Verified against bark 0.9.3 / @secondts/bark 0.30.1: payment_amount is bitcoin::Amount serialized in satoshis.
+  const paymentAmount =
+    typeof rawAmount === "number" && Number.isSafeInteger(rawAmount) && rawAmount > 0 && rawAmount <= MAX_SATS ? rawAmount : null;
+
+  // Same type as payment_amount in bark, so satoshis as well.
+  const rawFee = Object.hasOwn(payload, "fee") ? payload.fee : undefined;
+  const feeSats = typeof rawFee === "number" && Number.isSafeInteger(rawFee) && rawFee >= 0 && rawFee <= MAX_SATS ? rawFee : null;
+
+  let amountSats: number | undefined;
+  if (pmMatchesInvoice && paymentAmount !== null && feeSats !== null) {
+    const invoiceAmount = decodeBolt11Amount(inv.normalized);
+    if (inv.hasAmount) {
+      if (
+        invoiceAmount !== null &&
+        Number.isSafeInteger(invoiceAmount) &&
+        invoiceAmount > 0 &&
+        invoiceAmount <= MAX_SATS &&
+        invoiceAmount === paymentAmount
+      ) {
+        amountSats = paymentAmount;
+      }
+    } else if (invoiceAmount === null) {
+      amountSats = paymentAmount;
+    }
+  }
+
+  return amountSats !== undefined && feeSats !== null ? { amountSats, feeSats, invoicePreview } : { invoicePreview };
+}
+
+export function describeRecord(store: string, rec: unknown): UnverifiedRecord {
+  let id = "?";
+  let kind: string | null = null;
+  let amountSats: number | undefined;
+  let feeSats: number | undefined;
+  let invoicePreview: string | undefined;
+
+  let r: Record<string, unknown> | null = null;
+  try {
+    if (rec !== null && typeof rec === "object" && !Array.isArray(rec)) {
+      r = rec as Record<string, unknown>;
+      const pk = bytesOf(r.pk);
+      // Printable ASCII only and bounded: the id is shown, and it is what accept() matches on, so listing and accepting agree.
+      if (pk) {
+        id = new TextDecoder().decode(pk.subarray(0, MAX_ID_CHARS * 4)).slice(0, MAX_ID_CHARS).replace(/[^\x20-\x7e]/g, "?");
+      }
+    }
+  } catch {
+    id = "?";
+  }
+
+  try {
+    const data = r ? bytesOf(r.data) : null;
+    if (data && data.byteLength <= MAX_RECORD_DATA_BYTES) {
+      const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data)) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        const keys = Object.keys(obj);
+        const first = keys[0];
+        kind = first !== undefined && KNOWN_RECORD_KINDS.includes(first) ? first : null;
+        if (store === LIGHTNING_SEND_STORE && kind === "LightningSend" && keys.length === 1) {
+          const detail = parseLightningSendDetail(obj.LightningSend);
+          amountSats = detail.amountSats;
+          feeSats = detail.feeSats;
+          invoicePreview = detail.invoicePreview;
+        }
+      }
+    }
+  } catch {
+    kind = null;
+    amountSats = undefined;
+    feeSats = undefined;
+    invoicePreview = undefined;
+  }
+
+  const out: UnverifiedRecord = { store, id, kind };
+  if (amountSats !== undefined) out.amountSats = amountSats;
+  if (feeSats !== undefined) out.feeSats = feeSats;
+  if (invoicePreview !== undefined) out.invoicePreview = invoicePreview;
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

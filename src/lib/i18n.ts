@@ -453,6 +453,8 @@ const DICT: Record<string, string> = {
   "Záznamy bez podpisu. Synchronizace stojí.": "Unsigned records. Sync is paused.",
   "Potvrď, jen pokud právě probíhala tvoje platba nebo obnova mincí.": "Confirm only if your payment or a coin refresh was in progress.",
   "Platba Lightning": "Lightning payment",
+  "Částka neznámá": "Amount unknown",
+  "+ poplatek {amount}": "+ {amount} fee",
   "Příjem Lightning": "Lightning receive",
   "Kolo": "Round",
   "Záznam": "Record",

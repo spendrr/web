@@ -1209,7 +1209,7 @@ export async function changeSpendLimits(change: LimitChange, auth?: SpendAuth): 
 // bark records that do not verify (recordSeal.ts). "status" is a plain read; "accept" signs them and needs the password.
 export interface RecordSealStatus {
   enabled: boolean;
-  unverified: { store: string; id: string; kind: string | null; ref: string }[];
+  unverified: { store: string; id: string; kind: string | null; ref: string; amountSats?: number; feeSats?: number; invoicePreview?: string }[];
   // False in a session whose seed the main thread can reach (typed mnemonic, biometric, device vault): no password to ask.
   needsPassword: boolean;
 }

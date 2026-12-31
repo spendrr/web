@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useT } from "../lib/i18n";
+import { localeFor, tf, useLang, useT } from "../lib/i18n";
+import { useBtcSymbol, withUnit } from "../lib/ui/unitSymbol";
 import { loadVaultOrPrompt, missingVaultText } from "../lib/vault/vaultAccess";
 import { acceptRecordSeal } from "../lib/wallet/bark";
 import { checkRecordSeal, sealNeedsPassword, useUnverifiedRecords } from "../lib/wallet/recordSealClient";
@@ -13,6 +14,8 @@ import "./RecordSealSheet.css";
 // it leaves them held back (sync stays blocked) and the sheet closed until the next unlock.
 export function RecordSealSheet() {
   const t = useT();
+  const lang = useLang();
+  const btc = useBtcSymbol();
   const records = useUnverifiedRecords();
   const [dismissed, setDismissed] = useState(false);
   const [password, setPassword] = useState("");
@@ -34,6 +37,8 @@ export function RecordSealSheet() {
         : store === "bark.v1.5"
           ? t("Kolo")
           : t("Záznam");
+
+  const formatAmount = (sats: number) => withUnit(sats.toLocaleString(localeFor(lang)), btc);
 
   const accept = async () => {
     if (busy || (needsPassword && password === "")) return;
@@ -64,8 +69,21 @@ export function RecordSealSheet() {
         <ul className="seal-list">
           {records.map((r) => (
             <li key={r.ref} className="seal-row">
-              <span className="seal-kind">{label(r.kind, r.store)}</span>
-              <span className="seal-id">{r.id.slice(-12)}</span>
+              <div className="seal-head">
+                <span className="seal-kind">{label(r.kind, r.store)}</span>
+                <span className="seal-id">{r.id.slice(-12)}</span>
+              </div>
+              {r.kind === "LightningSend" && (
+                <div className="seal-detail">
+                  <span className={r.amountSats !== undefined ? "seal-amount" : "seal-amount is-unknown"}>
+                    {r.amountSats !== undefined ? formatAmount(r.amountSats) : t("Částka neznámá")}
+                  </span>
+                  {r.feeSats !== undefined && r.feeSats > 0 && (
+                    <span className="seal-amount">{tf(t("+ poplatek {amount}"), { amount: formatAmount(r.feeSats) })}</span>
+                  )}
+                  {r.invoicePreview && <span className="seal-invoice">{r.invoicePreview}</span>}
+                </div>
+              )}
             </li>
           ))}
         </ul>
