@@ -10,8 +10,8 @@
 }
 .seal-row {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 4px;
   padding: 10px 14px;
   font-size: 15px;
   color: var(--text-h);
@@ -19,7 +19,38 @@
 .seal-row + .seal-row {
   border-top: 1px solid var(--limit-edge);
 }
+.seal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
 .seal-id {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+}
+.seal-detail {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.seal-amount {
+  color: var(--text-h);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.seal-amount.is-unknown {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+.seal-invoice {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
