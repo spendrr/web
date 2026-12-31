@@ -161,6 +161,8 @@ export function exitActionErrorText(code: ExitActionErrorCode, t: T): string {
       return t("Nepodařilo se zjistit, které mince jsou právě v obnově, tak exit nespouštím. Zkus to za chvíli znovu.");
     case "coins-changed":
       return t("Mince se mezitím změnily. Zkontroluj novou částku.");
+    case "start-read-timeout":
+      return t("Vypršel čas při načítání mincí, nic se nespustilo. Zkus to znovu.");
   }
 }
 

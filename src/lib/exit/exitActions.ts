@@ -23,7 +23,7 @@ import {
 import { classifyBroadcastError, type ExitClaimRecord } from "./exitModel";
 import { EXIT_ROUND_INPUTS_UNKNOWN, planExitStart, type ExitStartPlan, type ExitStartResult } from "./exitLocks";
 import { releaseEngineBatchesFor } from "../refreshEngine/runner";
-import { SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../wallet/walletCall";
+import { isWalletCallTimeout, SEND_WATCHDOG_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../wallet/walletCall";
 import { SPEND_AUTH_FAILED, SPEND_AUTH_REQUIRED, type CallAuth } from "../wallet/walletSession";
 
 export type ExitActionErrorCode =
@@ -40,7 +40,9 @@ export type ExitActionErrorCode =
   // Couldn't read which coins are inputs of a pending round.
   | "round-inputs-unknown"
   // The coins are not the ones the confirmation was about.
-  | "coins-changed";
+  | "coins-changed"
+  // Timed out reading coins before startExitForCoins was ever called: nothing started.
+  | "start-read-timeout";
 
 export class ExitActionError extends Error {
   readonly code: ExitActionErrorCode;
@@ -152,7 +154,13 @@ export async function startExit(
   } else if (address !== null) {
     await storeDestination(address, proof);
   }
-  const vtxos = await withTimeout(wallet.vtxos(), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+  let vtxos;
+  try {
+    vtxos = await withTimeout(wallet.vtxos(), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE);
+  } catch (e) {
+    if (isWalletCallTimeout(e)) throw new ExitActionError("start-read-timeout");
+    throw e;
+  }
   // Unknown: planExitStart still holds back every locked coin.
   const roundInputs = await withTimeout(pendingRoundInputIds(wallet), WALLET_CALL_TIMEOUT_MS, TIMEOUT_MESSAGE).catch(() => null);
   // A delegated round leaves its inputs Spendable: without the list, a start
