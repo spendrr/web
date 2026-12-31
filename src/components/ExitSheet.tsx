@@ -34,7 +34,7 @@ import { useNetState } from "../lib/connectivity/connectivity";
 import { EXIT_EXPIRY_WARN_BLOCKS, type ExitOverview } from "../lib/exit/exitModel";
 import { localeFor, tf, useLang, useT } from "../lib/i18n";
 import type { ExitTracker } from "../lib/exit/useExitTracker";
-import { ONCHAIN_SYNC_TIMEOUT_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, withTimeout } from "../lib/wallet/walletCall";
+import { ONCHAIN_SYNC_TIMEOUT_MS, TIMEOUT_MESSAGE, WALLET_CALL_TIMEOUT_MS, isWalletCallTimeout, withTimeout } from "../lib/wallet/walletCall";
 import { BigAmount, Collapse, Screen, Sheet, StatusMark, WaitingDots, useSheetClose } from "./sheet/PaySheet";
 import ExitJourney, { journeyStepFor } from "./ExitJourney";
 import { blocksToApproxDuration } from "../lib/ui/blocks";
@@ -405,6 +405,8 @@ function StartScreen({
   // bark returns OK without starting anything when every coin is
   // non-standard; the tracker then still reports no exit.
   const [startedNothing, setStartedNothing] = useState(false);
+  // startExit timed out and reloading tracker state did not confirm a running exit.
+  const [startUncertain, setStartUncertain] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [includeInRound, setIncludeInRound, arkDown] = useIncludeInRound();
 
@@ -472,10 +474,11 @@ function StartScreen({
     onCriticalOpChange?.(true);
     try {
       setStartedNothing(false);
+      setStartUncertain(false);
       const { result } = await startExit(wallet, gate.secret, address.trimmed, {
         includeInRound,
         addressFromStorage: prefilled !== "" && address.trimmed === prefilled.trim(),
-        confirmedIds: gate.passwordless ? info.coins.filter((c) => includeInRound || !c.inRound).map((c) => c.id) : undefined,
+        confirmedIds: info.coins.filter((c) => includeInRound || !c.inRound).map((c) => c.id),
       });
       if (result.started.length === 0) {
         // bark refused every coin (non-standard exit chains): nothing runs.
@@ -487,6 +490,15 @@ function StartScreen({
       // The sheet switches to the progress face once the tracker sees it.
       await tracker.refresh();
     } catch (e) {
+      if (isWalletCallTimeout(e)) {
+        gate.reset();
+        // Said before the read: it waits behind the start, and the watchdog may lock the wallet first.
+        setStartUncertain(true);
+        await tracker.refresh();
+        // It runs after all, or could not be read: an earlier exit's sums must not end up in this one's summary.
+        if (exitMayBeLive()) tracker.clearCompletion();
+        return;
+      }
       // A stored address that failed its check was just deleted; it must
       // not stay in the field either, one tap away from being confirmed.
       if (e instanceof ExitActionError && (e.code === "address-mismatch" || e.code === "unverified-address")) {
@@ -496,8 +508,10 @@ function StartScreen({
         setInfo(null);
         setFees(null);
         setReload((n) => n + 1);
+        gate.reset();
+      } else {
+        gate.back();
       }
-      gate.back();
       setError(errorText(e, t));
     } finally {
       setBusy(false);
@@ -679,23 +693,29 @@ function StartScreen({
             <InRoundChoice sats={info.inRoundSats} include={includeInRound} onChange={setIncludeInRound} arkDown={arkDown} />
           )}
 
-          <AddressInput field={address} t={t} />
-          <ExitGate gate={gate} onEnter={() => void submit()} t={t} />
-          {error && <p className="sht-error">{error}</p>}
-          {startedNothing && <p className="sht-error">{t("Exit se nespustil pro žádnou minci.")}</p>}
-          <button type="button" className="danger sht-wide" disabled={!canStart} onClick={() => (noOnchainForFees ? void submit() : gate.press(() => void submit()))}>
-            {busy ? (
-              <span className="sht-waiting">
-                {t("Spouštím")}
-                <WaitingDots />
-              </span>
-            ) : gate.asking ? (
-              t("Ano, spustit exit")
-            ) : (
-              t("Spustit nouzový exit")
-            )}
-          </button>
-          <GateBack gate={gate} busy={busy} t={t} />
+          {startUncertain ? (
+            <p className="sht-error">{t("Nevíme jistě, jestli exit začal. Zavři okno a za chvíli stav zkontroluj.")}</p>
+          ) : (
+            <>
+              <AddressInput field={address} t={t} />
+              <ExitGate gate={gate} onEnter={() => void submit()} t={t} />
+              {error && <p className="sht-error">{error}</p>}
+              {startedNothing && <p className="sht-error">{t("Exit se nespustil pro žádnou minci.")}</p>}
+              <button type="button" className="danger sht-wide" disabled={!canStart} onClick={() => (noOnchainForFees ? void submit() : gate.press(() => void submit()))}>
+                {busy ? (
+                  <span className="sht-waiting">
+                    {t("Spouštím")}
+                    <WaitingDots />
+                  </span>
+                ) : gate.asking ? (
+                  t("Ano, spustit exit")
+                ) : (
+                  t("Spustit nouzový exit")
+                )}
+              </button>
+              <GateBack gate={gate} busy={busy} t={t} />
+            </>
+          )}
         </>
       )}
       {/* One way out at a time: while it asks, that is Back. */}
@@ -846,6 +866,13 @@ function ClaimPanel({
         />
       </div>
       {!hasTag && address && <p className="ex-note">{t("Adresa není potvrzená, nastav ji znovu v „Změnit adresu“.")}</p>}
+      {!gate.passwordless && address && (
+        <p className="ex-hint ex-readback">
+          <strong>{address.slice(0, 6)}</strong>
+          {address.slice(6, -6)}
+          <strong>{address.slice(-6)}</strong>
+        </p>
+      )}
       <ExitGate gate={gate} address={address} onEnter={() => void submit()} t={t} />
       {error && <p className="sht-error">{error}</p>}
       {outcome?.kind === "rejected" && (
@@ -968,6 +995,7 @@ function AddCoinsPanel({
   const [includeInRound, setIncludeInRound, arkDown] = useIncludeInRound();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [startUncertain, setStartUncertain] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -987,19 +1015,28 @@ function AddCoinsPanel({
     setError(null);
     onCriticalOpChange?.(true);
     try {
+      setStartUncertain(false);
       const inRound = new Set(plan.inRoundIds);
       const { result } = await startExit(wallet, gate.secret, null, {
         includeInRound,
-        confirmedIds: gate.passwordless ? plan.ids.filter((id) => includeInRound || !inRound.has(id)) : undefined,
+        confirmedIds: plan.ids.filter((id) => includeInRound || !inRound.has(id)),
       });
       await tracker.refresh();
       if (result.started.length === 0) setError(t("Exit se nespustil pro žádnou minci."));
       else onDone();
     } catch (e) {
+      if (isWalletCallTimeout(e)) {
+        gate.reset();
+        setStartUncertain(true);
+        await tracker.refresh();
+        return;
+      }
       if (e instanceof ExitActionError && e.code === "coins-changed") {
-        gate.back();
+        gate.reset();
         setPlan(null);
         setReload((n) => n + 1);
+      } else {
+        gate.back();
       }
       setError(errorText(e, t));
     } finally {
@@ -1038,14 +1075,18 @@ function AddCoinsPanel({
       )}
       {plan.sats === 0 && <p className="ex-note">{t("Mimo exit teď nemáš žádné mince, které by šly přidat.")}</p>}
       {addSats > 0 && (
-        <>
-          <ExitGate gate={gate} address={destination} onEnter={() => void submit()} t={t} />
-          {error && <p className="sht-error">{error}</p>}
-          <button type="button" className="danger sht-wide" disabled={busy || !gate.filled} onClick={() => gate.press(() => void submit())}>
-            {gate.asking ? tf(t("Ano, přidat {amount}"), { amount: formatSats(addSats, lang) }) : tf(t("Přidat {amount} do exitu"), { amount: formatSats(addSats, lang) })}
-          </button>
-          <GateBack gate={gate} busy={busy} t={t} />
-        </>
+        startUncertain ? (
+          <p className="sht-error">{t("Nevíme jistě, jestli se mince přidaly. Zavři okno a za chvíli stav zkontroluj.")}</p>
+        ) : (
+          <>
+            <ExitGate gate={gate} address={destination} onEnter={() => void submit()} t={t} />
+            {error && <p className="sht-error">{error}</p>}
+            <button type="button" className="danger sht-wide" disabled={busy || !gate.filled} onClick={() => gate.press(() => void submit())}>
+              {gate.asking ? tf(t("Ano, přidat {amount}"), { amount: formatSats(addSats, lang) }) : tf(t("Přidat {amount} do exitu"), { amount: formatSats(addSats, lang) })}
+            </button>
+            <GateBack gate={gate} busy={busy} t={t} />
+          </>
+        )
       )}
     </div>
   );

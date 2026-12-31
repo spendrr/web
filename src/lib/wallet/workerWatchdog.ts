@@ -32,6 +32,8 @@ const MIN_DEADLINE_MS: Readonly<Record<string, number>> = {
   "wallet.sendOnchain": PAYMENT_DEADLINE_MS,
   "wallet.payLightningInvoice": PAYMENT_DEADLINE_MS,
   "wallet.payLightningOffer": PAYMENT_DEADLINE_MS,
+  // Its screen waits as long as a payment's and has the same thing to say before the wallet locks.
+  "wallet.startExitForCoins": PAYMENT_DEADLINE_MS,
 };
 
 // `label` is "target.method". An explicit timeout always wins; otherwise the shared width (the active override, or the
